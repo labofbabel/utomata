@@ -1,0 +1,32 @@
+/* Shared by the example pages. Presentation only: nothing here is needed to
+   embed utomata. */
+
+:root {
+  color-scheme: light dark;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --line: color-mix(in srgb, currentColor 18%, transparent);
+  --dim: color-mix(in srgb, currentColor 55%, transparent);
+  --ok: #3a9a4a;
+  --err: #d0433a;
+}
+body { font: 15px/1.55 system-ui, sans-serif; max-width: 980px; margin: 0 auto; padding: 16px 24px 64px; }
+h1 { font-size: 1.4rem; font-weight: 600; margin: 8px 0; }
+p, li { max-width: 72ch; }
+code, pre, input, .mono { font-family: var(--mono); font-size: 0.85rem; }
+canvas { display: block; max-width: 100%; height: auto; background: #000; image-rendering: pixelated; }
+nav { font-size: 0.9rem; }
+
+.stage { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; align-items: flex-start; }
+.card { border: 1px solid var(--line); padding: 8px; }
+.card .meta { font: 0.75rem/1.5 var(--mono); color: var(--dim); margin: 6px 0; white-space: pre; }
+
+#log { border: 1px solid var(--line); padding: 8px 10px; min-height: 4em; max-height: 240px; overflow: auto; white-space: pre-wrap; }
+#log .ok { color: var(--ok); }
+#log .err { color: var(--err); }
+#log .dim { color: var(--dim); }
+
+table { border-collapse: collapse; margin: 12px 0; font-size: 0.9rem; }
+.list { width: 100%; }
+.list td:first-child { width: 13em; }
+th, td { text-align: left; vertical-align: top; padding: 4px 14px 4px 0; border-bottom: 1px solid var(--line); }
+td img { display: block; image-rendering: pixelated; }

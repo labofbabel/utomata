@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>utomata examples</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>utomata examples</h1>
+<p>Small pages, each showing one way to use utomata. Every page is a single file: the sketch, the code and the
+markup are all in it. Read the source, copy what you need. Public domain (CC0).</p>
+
+<h2>Embedding</h2>
+<table class="list">
+  <tr><td><a href="one-canvas.html">One canvas</a></td><td>The simplest embed: one canvas, one sketch.</td></tr>
+  <tr><td><a href="many-canvases.html">Many canvases</a></td><td>Independent instances on one page; destroy one, the rest keep running.</td></tr>
+  <tr><td><a href="shared-device.html">Shared device</a></td><td>Many instances on one GPU device the page owns, and what happens when it is lost.</td></tr>
+  <tr><td><a href="single-file.html">One file, no build</a></td><td>The same API from the single built file, <code>utomata.min.js</code>.</td></tr>
+</table>
+
+<h2>No canvas</h2>
+<table class="list">
+  <tr><td><a href="headless-batch.html">Headless batch</a></td><td>Sweep expressions as fast as the GPU allows; collect numbers and frames with <code>log()</code>.</td></tr>
+  <tr><td><a href="worker.html">Off the main thread</a></td><td>The same, inside a Web Worker: no DOM at all.</td></tr>
+</table>
+
+<h2>Inputs</h2>
+<table class="list">
+  <tr><td><a href="webcam.html">Webcam</a></td><td>A live camera as an input stream.</td></tr>
+</table>
+
+<h2>With three.js</h2>
+<table class="list">
+  <tr><td><a href="three-texture.html">three.js texture</a></td><td>three draws a field straight from the GPU. Nothing is copied.</td></tr>
+  <tr><td><a href="three-waves.html">Waves</a></td><td>A wave simulation displaces a mesh. Click to drop stones.</td></tr>
+  <tr><td><a href="three-terrain.html">Terrain</a></td><td>A noise expression becomes a scrolling landscape. Edit it live.</td></tr>
+  <tr><td><a href="three-life-instances.html">Automaton as geometry</a></td><td>Life drives 9,216 instances, each reading its own cell.</td></tr>
+  <tr><td><a href="three-swarm.html">Swarm</a></td><td>16,384 agents stored in a field, drawn from their cells.</td></tr>
+</table>
+
+<h2>Running them</h2>
+<p>Serve the root of the repository (browsers do not load modules from <code>file://</code>) and open
+<code>/examples/</code>:</p>
+<pre>python3 -m http.server 8000</pre>
+<p>WebGPU: Chrome or Edge 113+, or Safari 26+. The three.js pages load three.js from a CDN. Each page loads the engine
+through an import map, so <code>import { Utomata } from "utomata"</code> reads the same as it would from npm; to use a
+page elsewhere, point the map at your copy of the engine.</p>
+<p>Also here: <code>html-project/</code>, a starter page. It needs the engine next to it, so it runs only after
+<code>npm run make:html-project</code> has filled it in with a sketch.</p>
+</body>
+</html>

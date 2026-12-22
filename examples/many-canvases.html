@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Many canvases · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "utomata": "../src/index.js" } }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Many canvases</h1>
+<p>Several fully independent instances on one page, each with its own device and clock. Destroy one and the rest
+keep running.</p>
+<div class="stage" id="stage"></div>
+<pre id="log"></pre>
+<script type="module">
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+const LIFE = `
+&n = add(#(-1,-1), #(0,-1), #(1,-1), #(-1,0), #(1,0), #(-1,1), #(0,1), #(1,1));
+#A { dim = (128,128,1); set = lrg(rand(1), 0.82); run = add(eql(&n, 3), mlt(eql(&n, 2), #)); }
+~screen { dim = (128,128,1); col = #A; }`;
+
+// Smoothing plus a per-channel drift, wrapped with frc: slow colour waves.
+const WAVES = `
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A { dim = (256,256,1); set = (C.x, C.y, 0.0); run = frc(add(mix(#, &n4, 0.5), (0.004, 0.0025, 0.006))); }
+~screen { dim = (256,256,1); col = #A; }`;
+
+// Unsharp diffusion from noise: settles into a high-contrast labyrinth.
+const LABYRINTH = `
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A { dim = (192,192,1); set = rand(1, 2, 3); run = min(max(add(&n4, mlt(sub(#, &n4), 1.85)), 0.0), 1.0); }
+~screen { dim = (192,192,1); col = #A; }`;
+
+const instances = [];
+for (const [name, source] of [["Life", LIFE], ["Waves", WAVES], ["Labyrinth", LABYRINTH]]) {
+  const card = document.createElement("div"); card.className = "card";
+  const canvas = document.createElement("canvas"); canvas.width = canvas.height = 240;
+  const meta = document.createElement("div"); meta.className = "meta";
+  const kill = document.createElement("button"); kill.textContent = "destroy";
+  card.append(canvas, meta, kill); document.getElementById("stage").append(card);
+
+  try {
+    const u = new Utomata({ canvas, overlay: false });   // its own device
+    await u.init();
+    u.compile(source, { set: true });
+    await u.whenCompiled();
+    u.start();
+    instances.push({ name, u, meta });
+    kill.onclick = () => { u.destroy(); kill.disabled = true; log(`${name}: destroyed`, "dim"); };  // frees its device too
+  } catch (err) { log(`${name}: ${err?.message || err}`, "err"); }
+}
+log(`${instances.length} instances, ${new Set(instances.map((i) => i.u.device)).size} GPU devices`, "ok");
+
+setInterval(() => {
+  for (const { name, u, meta } of instances) meta.textContent = `${name}\nstep: ${u.destroyed ? "-" : u.getRuntimeState().step}`;
+}, 250);
+</script>
+</body>
+</html>

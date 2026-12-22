@@ -1,0 +1,108 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Headless batch · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "utomata": "../src/index.js" } }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Headless batch</h1>
+<p>No canvas. Two instances on one device sweep a list of expressions as fast as the GPU allows. For each one the
+sketch measures the field with reducers, sends the numbers and a frame to the page with <code>log()</code>, and asks
+for the next expression with <code>next()</code>. Only <code>#A</code> recompiles between specimens.</p>
+<p><button id="run" disabled>run sweep</button></p>
+<table id="rows"><tr><th>instance</th><th>expression</th><th>mean</th><th>min</th><th>max</th><th>energy</th><th>frame</th><th>ms</th></tr></table>
+<pre id="log"></pre>
+<script type="module">
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// <expr> is replaced by each expression in the sweep. Reducers fold #A into
+// 1×1 fields; the trigger logs them on step 3, then asks for the next one.
+const TEMPLATE = `
+&func = LATT.RECT.QUINTIC[mlt(C, 8)]{ <expr> };
+#A { dim = (128,128,1); run = &func; }
+#stats  { dim = (1,1,1); val_dom = REAL; run = #A.AVG[(-1,-1,0),(1,1,0)]{ (V.x, pow(V.x,2), 0) }; }
+#limits { dim = (1,1,1); val_dom = REAL; run = (#A.MIN[(-1,-1,0),(1,1,0)]{V.x}, #A.MAX[(-1,-1,0),(1,1,0)]{V.x}, 0); }
+#frame  { dim = (128,128,1); run = add(mlt(#A, 0.5), 0.5); }
+@observe(#A.step == 3) {
+  log(#stats[0,0].x, mean);
+  log(#stats[0,0].y, energy);
+  log(#limits[0,0].x, min);
+  log(#limits[0,0].y, max);
+  log(#frame, frame);
+  next();
+  set(#A);
+}`;
+const sourceFor = (expr) => TEMPLATE.replace("<expr>", expr);
+
+const SWEEPS = {
+  left:  ["dot(R,D)", "abs(dot(R,D))", "sin(mlt(dot(R,D), 9))"],
+  right: ["mlt(dot(R,D), dot(R,R))", "sgn(dot(R,D))", "frc(mlt(dot(R,D), 4))"],
+};
+const KEYS = ["mean", "min", "max", "energy"];
+const table = document.getElementById("rows");
+const device = await Utomata.requestDevice();
+
+async function makeRunner(name, exprs) {
+  const u = new Utomata({ device });   // no canvas: rendering off, manual clock
+  await u.init();
+  let i = 0, row = {}, t0 = 0;
+
+  // log(…, key) in the sketch delivers to the binding of the same key.
+  for (const k of KEYS) u.setLogBinding(k, { format: "TXT", onData: (p) => { row[k] = p.samples?.[0]?.value; } });
+  u.setLogBinding("frame", { format: "PNG", onData: (p) => { row.frame = p.blob; } });
+
+  const emit = () => {
+    const tr = document.createElement("tr");
+    for (const c of [name, exprs[i], ...KEYS.map((k) => (row[k] ?? NaN).toFixed(4))]) {
+      const td = document.createElement("td"); td.className = "mono"; td.textContent = c; tr.append(td);
+    }
+    const img = document.createElement("img"); img.width = img.height = 64;
+    if (row.frame) img.src = URL.createObjectURL(row.frame);
+    const tdi = document.createElement("td"); tdi.append(img); tr.append(tdi);
+    const tdm = document.createElement("td"); tdm.className = "mono"; tdm.textContent = Math.round(performance.now() - t0); tr.append(tdm);
+    table.append(tr);
+  };
+
+  // DSL next() awaits this, so the recompile lands before the batch continues.
+  u.setInputNextHandler(async () => {
+    emit();
+    i += 1; row = {}; t0 = performance.now();
+    if (i >= exprs.length) { u.halt("sweep done"); return; }   // ends runBatch()
+    u.compile(sourceFor(exprs[i]));
+    await u.whenCompiled();
+  });
+
+  return async () => {
+    i = 0; row = {};
+    u.compile(sourceFor(exprs[0]), { set: true });
+    await u.whenCompiled();
+    u.reset();
+    t0 = performance.now();
+    const res = await u.runBatch({ ticks: 1000 });   // returns when halt() is called
+    log(`${name}: ${JSON.stringify(res)}`, "dim");
+  };
+}
+
+const runners = [await makeRunner("left", SWEEPS.left), await makeRunner("right", SWEEPS.right)];
+const btn = document.getElementById("run");
+btn.disabled = false;
+btn.onclick = async () => {
+  btn.disabled = true;
+  const t = performance.now();
+  await Promise.all(runners.map((run) => run()));
+  log(`both sweeps done in ${Math.round(performance.now() - t)} ms`, "ok");
+  btn.disabled = false;
+};
+btn.click();
+</script>
+</body>
+</html>

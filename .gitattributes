@@ -1,0 +1,21 @@
+# Line endings, pinned.
+#
+# Git for Windows can check text files out with CRLF line endings. That would
+# make the generated docs/LANGUAGE.md differ from what its generator writes and
+# fail `npm run check`. So: LF everywhere, on every OS.
+* text=auto eol=lf
+
+# Except Windows batch files, which genuinely require CRLF to run.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binaries git must never touch.
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.dmg binary
+*.zip binary

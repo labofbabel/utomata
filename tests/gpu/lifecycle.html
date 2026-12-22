@@ -1,0 +1,121 @@
+<!doctype html>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+  Copyright (c) 2026 Lior Ben-Gai
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lifecycle: create, destroy, leak check</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><a href="./">engine tests</a></nav>
+  <h1>Lifecycle: what an instance costs, and what it leaves behind</h1>
+  <p>Tiles that switch between 1/2/4/8 instances, or pages that open and close sketches, create and
+  destroy instances all the time. This page measures both halves: how long create → init → compile takes,
+  and — with a GPU resource ledger — whether <code>destroy()</code> really frees everything on a
+  <em>shared</em> device, where nothing gets cleaned up implicitly.</p>
+<main>
+  <p><button id="leakBtn">leak check</button> <button id="churnBtn">churn benchmark (40 cycles each)</button></p>
+  <h2>Leak check — one instance on a shared device</h2>
+  <table id="leak"><tr><th>variant</th><th>live while running</th><th>live after destroy()</th><th>still alive, by label</th><th>window listeners left</th></tr></table>
+  <h2>Churn — create, init, compile, run 10 frames, destroy</h2>
+  <table id="churn"><tr><th>variant</th><th>cycles</th><th>init ms (median)</th><th>compile ms (median)</th><th>destroy ms</th><th>left on shared device</th></tr></table>
+  <pre id="log"></pre>
+</main>
+<section>
+  <h2>Reading it</h2>
+  <ul>
+    <li><b>destroy()</b> returns a promise: textures are freed once the GPU finishes work already in flight, and
+      the promise resolves when that has happened. The ledger reads after awaiting it.</li>
+    <li><b>After destroy()</b> should be zero textures and zero buffers. Anything left is a line of work for
+      the real <code>destroy()</code> — the label column says which subsystem owns it.</li>
+    <li>On an <b>owned</b> device, <code>device.destroy()</code> frees everything regardless, so leaks only show
+      on a shared one. That is exactly the case that matters for tiles and three.js hosts.</li>
+    <li><b>Compile</b> cost drops after the first cycle: the browser caches compiled pipelines across devices.</li>
+  </ul>
+</section>
+<script type="module">
+import { liveOn, windowListeners } from "./ledger.js";
+import { Utomata } from "../../src/index.js";
+
+// Unsharp diffusion from noise: settles into a high-contrast labyrinth.
+const LABYRINTH = (dim = 192) => `
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A {
+  dim = (${dim},${dim},1);
+  set = rand(1, 2, 3);
+  run = min(max(add(&n4, mlt(sub(#, &n4), 1.85)), 0.0), 1.0);
+}
+~screen { dim = (${dim},${dim},1); col = #A; }
+`;
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+const row = (table, cells) => { const tr = document.createElement("tr"); for (const c of cells) { const td = document.createElement("td"); td.className = "mono"; td.textContent = c; tr.append(td); } document.getElementById(table).append(tr); };
+const fmt = (l) => `${l.textures} tex · ${l.buffers} buf`;
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const SOURCE = LABYRINTH(128) + `
+#mean { dim = (1,1,1); val_dom = REAL; run = #A.AVG[(-1,-1,0),(1,1,0)]{ V }; }`;
+
+async function runFrames(u, n, withCanvas) {
+  if (withCanvas) { await sleep(n * 17); return; }   // auto clock runs on its own
+  for (let i = 0; i < n; i++) { u.tick(performance.now() + i * 17); await sleep(1); }
+}
+
+async function makeInstance(device, withCanvas) {
+  const canvas = withCanvas ? Object.assign(document.createElement("canvas"), { width: 128, height: 128 }) : undefined;
+  const t0 = performance.now();
+  const u = new Utomata({ device, canvas, overlay: false });
+  await u.init();
+  const t1 = performance.now();
+  u.compile(SOURCE, { set: true });
+  await u.whenCompiled();
+  const t2 = performance.now();
+  u.start();
+  return { u, initMs: t1 - t0, compileMs: t2 - t1 };
+}
+
+document.getElementById("leakBtn").onclick = async () => {
+  const device = await Utomata.requestDevice();
+  for (const withCanvas of [false, true]) {
+    const base = liveOn(device), wl0 = windowListeners();
+    const { u } = await makeInstance(device, withCanvas);
+    await runFrames(u, 10, withCanvas);
+    const during = liveOn(device);
+    await u.destroy();                 // resolves once the GPU has released everything
+    const after = liveOn(device);
+    const left = Object.entries(after.labels).map(([k, v]) => `${k} ×${v}`).join(", ") || "—";
+    row("leak", [withCanvas ? "with canvas" : "canvas-less", fmt({ textures: during.textures - base.textures, buffers: during.buffers - base.buffers }),
+      fmt({ textures: after.textures - base.textures, buffers: after.buffers - base.buffers }), left, String(windowListeners() - wl0)]);
+  }
+  device.destroy();
+};
+
+document.getElementById("churnBtn").onclick = async () => {
+  const CYCLES = 40;
+  for (const [name, shared, withCanvas] of [["own device, canvas-less", false, false], ["shared device, canvas-less", true, false], ["shared device, with canvas", true, true]]) {
+    const device = shared ? await Utomata.requestDevice() : undefined;
+    const init = [], compile = [], destroy = [];
+    for (let i = 0; i < CYCLES; i++) {
+      const r = await makeInstance(device, withCanvas);
+      init.push(r.initMs); compile.push(r.compileMs);
+      await runFrames(r.u, 10, false);
+      const t = performance.now(); const released = r.u.destroy(); destroy.push(performance.now() - t);
+      await released;
+    }
+    const left = shared ? fmt(liveOn(device)) : "n/a (device destroyed)";
+    row("churn", [name, String(CYCLES), median(init).toFixed(1), median(compile).toFixed(1), median(destroy).toFixed(2), left]);
+    device?.destroy();
+  }
+  log("churn done", "ok");
+};
+</script>
+</body>
+</html>

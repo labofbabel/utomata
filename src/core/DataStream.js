@@ -1,0 +1,330 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Lior Ben-Gai
+ */
+
+// DataStream.js
+// ---------------------------------------------------------------------------
+// A single external input stream, surfaced to the sim as a read-only,
+// externally-fed field: it owns one GPU texture that outside data is uploaded
+// into, and which kernels/formations sample exactly like a field dependency
+// (size-agnostic — the sampler normalizes UV across the stream's native dims).
+//
+// One DataStream instance == one named input (`<myImg>`). It is deliberately
+// NOT a Field and NOT stored in the field map: streams are lib-level fed
+// resources, distinct from user-declared, sim-computed fields. The orchestrator
+// keeps them in their own `streams` map.
+//
+// Kinds:
+//   IMAGE  — a still image (PNG, etc). setData(ImageBitmap|...) uploads once.   [implemented]
+//   WEBCAM — a live video source. setSource(video) and the engine re-uploads    [implemented: Utomata.openWebcam /
+//            each new frame from its own tick.                                  setStreamSource]
+//   OSC    — a 1-D data line (audio / FFT). setData(Float32Array) writes texels. [stub: provisional]
+//
+// The texture format/usage are chosen per kind. `version` bumps on every
+// (re)allocation or upload so bind-group caches downstream can invalidate.
+// ---------------------------------------------------------------------------
+
+export const STREAM_KIND = Object.freeze({
+   IMAGE: "image",
+   WEBCAM: "webcam",
+   OSC: "osc",
+});
+
+// External-image uploads (IMAGE/WEBCAM via copyExternalImageToTexture) require
+// RENDER_ATTACHMENT; raw uploads (OSC via writeTexture) do not.
+const IMAGE_USAGE = () =>
+   GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+const RAW_USAGE = () =>
+   GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING;
+
+export class DataStream {
+   /**
+    * @param {object} utomata  the orchestrator (for device/queue).
+    * @param {string} name     stream name (the `<name>` authored in source).
+    * @param {object} [opts]
+    *   - kind:   STREAM_KIND.* (default IMAGE)
+    *   - format: GPUTextureFormat (default rgba8unorm for image/webcam,
+    *             rgba32float for osc)
+    *   - size:   [w, h, d] initial allocation (default [1, 1, 1]); IMAGE
+    *             reallocates to the uploaded image's size on setData.
+    */
+   constructor(utomata, name, opts = {}) {
+      this.utomata = utomata;
+      this.device = utomata?.device ?? null;
+      this.queue = utomata?.queue || utomata?.device?.queue || null;
+
+      this.name = name;
+      this.kind = opts.kind || STREAM_KIND.IMAGE;
+      this.format =
+         opts.format ||
+         (this.kind === STREAM_KIND.OSC ? "rgba32float" : "rgba8unorm");
+
+      const s = Array.isArray(opts.size) ? opts.size : [1, 1, 1];
+      this.size = [Math.max(1, s[0] | 0), Math.max(1, s[1] | 0), Math.max(1, s[2] | 0)];
+
+      this.texture = null;
+      this.textureView = null;
+
+      // Bumped on (re)allocation and on every successful upload. Downstream
+      // bind-group caches key on it so a new frame / resize invalidates them.
+      this.version = 0;
+
+      // True once real data has landed. Until then the texture is the cleared
+      // default (transparent/zero), so a field sampling it reads zeros rather
+      // than garbage.
+      this.ready = false;
+
+      // Live source (setSource): a <video>, canvas or other image-like source
+      // the engine re-uploads once per frame from its own tick(). _media is a
+      // MediaStream the ENGINE opened (openWebcam) — stopped on destroy; a
+      // source the page passed in is never stopped here, it belongs to the page.
+      this.source = null;
+      this._media = null;
+      this._sourceTime = -1;
+
+      this._allocate(this.size);
+   }
+
+   // -------------------------------------------------------------------------
+   // Live source (pumped by the engine each frame)
+   // -------------------------------------------------------------------------
+
+   /**
+    * Bind a live image-like source, or null to detach. The orchestrator calls
+    * pumpLive() at the start of every tick, so frames land in step with the
+    * simulation with no loop of the caller's own. `media` is a MediaStream the
+    * engine opened and therefore owns (stopped on detach/destroy).
+    */
+   setSource(source, media = null) {
+      if (this._media && this._media !== media) stopMedia(this._media);
+      this.source = source || null;
+      this._media = source ? media : null;
+      this._sourceTime = -1;
+   }
+
+   /**
+    * Upload the live source's current frame if it has a new one. A <video>
+    * uploads only when a frame is decoded and its time moved; anything else
+    * (canvas, OffscreenCanvas) uploads every call.
+    */
+   pumpLive() {
+      const src = this.source;
+      if (!src) return false;
+      if (typeof src.readyState === "number") {
+         if (src.readyState < 2) return false;            // HAVE_CURRENT_DATA
+         if (src.currentTime === this._sourceTime) return false;
+         this._sourceTime = src.currentTime;
+      }
+      return this._uploadExternalImage(src);
+   }
+
+   // -------------------------------------------------------------------------
+   // Texture lifecycle
+   // -------------------------------------------------------------------------
+
+   _usage() {
+      return this.kind === STREAM_KIND.OSC ? RAW_USAGE() : IMAGE_USAGE();
+   }
+
+   _allocate(size) {
+      if (!this.device) throw new Error(`DataStream(${this.name}): no device.`);
+      const [w, h, d] = size;
+
+      this._destroyTexture();
+
+      this.texture = this.device.createTexture({
+         label: `DataStream/${this.name}`,
+         size: [w, h, Math.max(1, d)],
+         format: this.format,
+         usage: this._usage(),
+      });
+      this.textureView = this.texture.createView();
+      this.size = [w, h, Math.max(1, d)];
+      this.version++;
+   }
+
+   _destroyTexture() {
+      this.texture?.destroy?.();
+      this.texture = null;
+      this.textureView = null;
+   }
+
+   /** Reallocate only if the requested size differs. */
+   _ensureSize(w, h, d = 1) {
+      if (w === this.size[0] && h === this.size[1] && d === this.size[2]) return;
+      this._allocate([w, h, d]);
+   }
+
+   // -------------------------------------------------------------------------
+   // Upload (kind-dispatched)
+   // -------------------------------------------------------------------------
+
+   /**
+    * Feed data into the stream. The accepted `source` depends on `kind`:
+    *   IMAGE/WEBCAM: an ImageBitmap / HTMLImageElement / HTMLVideoElement /
+    *                 VideoFrame / OffscreenCanvas (any GPUImageCopyExternalImage
+    *                 source). The texture resizes to the source.
+    *   OSC:          a Float32Array of length width*4 (rgba per texel).
+    * Returns true on success.
+    */
+   setData(source, opts = {}) {
+      switch (this.kind) {
+         case STREAM_KIND.IMAGE:
+         case STREAM_KIND.WEBCAM:
+            return this._uploadExternalImage(source, opts);
+         case STREAM_KIND.OSC:
+            return this._uploadRaw(source, opts);
+         default:
+            console.warn(`[DataStream] ${this.name}: unknown kind "${this.kind}".`);
+            return false;
+      }
+   }
+
+   /**
+    * Live-source convenience: re-upload the current frame of a video source.
+    * Prefer setSource(): the engine then pumps it from its own tick. Identical
+    * to setData for image-like sources.
+    */
+   pump(videoSource, opts = {}) {
+      return this._uploadExternalImage(videoSource, opts);
+   }
+
+   // IMAGE / WEBCAM upload. Resizes the texture to the source, then copies.
+   _uploadExternalImage(source, opts = {}) {
+      if (!this.device || !this.queue || !source) return false;
+
+      // Per-source-type dimensions. Use `||` (not `??`) so a falsy 0 falls
+      // through: an HTMLVideoElement's `.width`/`.height` are the HTML attributes
+      // (0 unless set) — the real frame size lives in videoWidth/videoHeight.
+      // ImageBitmap/canvas use width/height; <img> uses naturalWidth; VideoFrame
+      // uses displayWidth/codedWidth.
+      const w = Math.max(1, (source.videoWidth || source.naturalWidth || source.width || source.displayWidth || source.codedWidth || this.size[0]) | 0);
+      const h = Math.max(1, (source.videoHeight || source.naturalHeight || source.height || source.displayHeight || source.codedHeight || this.size[1]) | 0);
+      this._ensureSize(w, h, 1);
+
+      try {
+         this.queue.copyExternalImageToTexture(
+            { source, flipY: opts.flipY ?? true },
+            { texture: this.texture },
+            { width: w, height: h, depthOrArrayLayers: 1 }
+         );
+      } catch (err) {
+         console.warn(`[DataStream] ${this.name}: image upload failed —`, err?.message || err);
+         return false;
+      }
+
+      this.ready = true;
+      this.version++;
+      return true;
+   }
+
+   // OSC / raw 1-D upload (STUB — provisional). `data` is a Float32Array with 4
+   // floats per texel (rgba). Lays it out as a width×1 texture.
+   _uploadRaw(data, opts = {}) {
+      if (!this.device || !this.queue) return false;
+      if (!(data instanceof Float32Array)) {
+         console.warn(`[DataStream] ${this.name}: OSC setData expects a Float32Array (rgba per texel).`);
+         return false;
+      }
+      // One row of rgba texels, written straight to the stream's texture.
+      const width = Math.max(1, (opts.width ?? (data.length / 4)) | 0);
+      this._ensureSize(width, 1, 1);
+      try {
+         this.queue.writeTexture(
+            { texture: this.texture },
+            data,
+            { bytesPerRow: width * 16, rowsPerImage: 1 },
+            { width, height: 1, depthOrArrayLayers: 1 }
+         );
+      } catch (err) {
+         console.warn(`[DataStream] ${this.name}: raw upload failed —`, err?.message || err);
+         return false;
+      }
+      this.ready = true;
+      this.version++;
+      return true;
+   }
+
+   // -------------------------------------------------------------------------
+   // Accessors (mirror the field/logger surface)
+   // -------------------------------------------------------------------------
+
+   /** Texture view for binding into a kernel/shader dependency slot. */
+   getTextureView() {
+      return this.textureView;
+   }
+
+   getTexture() {
+      return this.texture;
+   }
+
+   // --- field-dependency shims -------------------------------------------------
+   // A stream binds on the same PRESENTABLE dep path a field uses (a read-only
+   // texture_2d<f32>, sampled size-agnostically). `epoch` (= version) is the
+   // bind-group cache key, bumped on every upload/realloc. These let the field
+   // runtime treat a DataStream exactly like a sampled field.
+
+   getPresentableRead() {
+      return { view: this.textureView, epoch: this.version };
+   }
+
+   getStateTextureView() {
+      return this.textureView;
+   }
+
+   // Compile-time dependency metadata (read by FieldKernel when a `#name` dep
+   // resolves to this stream). Streams are float-sampleable; their texels are
+   // the source dims. The rest (coordDom/stateDom/bound) take field defaults.
+   getMode() {
+      return "FLOAT";
+   }
+
+   getWidth() { return this.size[0]; }
+   getHeight() { return this.size[1]; }
+   get dim() { return [...this.size]; }
+
+   /** Streams are 2D today (OSC is width×1); never the 3D path. */
+   _is3D() {
+      return false;
+   }
+
+   /** Native source dimensions [w, h, d]. */
+   getDims() {
+      return [...this.size];
+   }
+
+   isReady() {
+      return this.ready;
+   }
+
+   /** Reconfigure (kind/format/size). Reallocates if the texture shape changes. */
+   update(opts = {}) {
+      let realloc = false;
+      if (opts.kind && opts.kind !== this.kind) { this.kind = opts.kind; realloc = true; }
+      if (opts.format && opts.format !== this.format) { this.format = opts.format; realloc = true; }
+      const s = Array.isArray(opts.size) ? opts.size : null;
+      if (s && (s[0] !== this.size[0] || s[1] !== this.size[1] || (s[2] ?? 1) !== this.size[2])) {
+         this.size = [Math.max(1, s[0] | 0), Math.max(1, s[1] | 0), Math.max(1, (s[2] ?? 1) | 0)];
+         realloc = true;
+      }
+      if (realloc) {
+         this.ready = false;
+         this._allocate(this.size);
+      }
+      return this;
+   }
+
+   destroy() {
+      this.setSource(null);
+      this._destroyTexture();
+      this.ready = false;
+   }
+}
+
+function stopMedia(media) {
+   try { media.getTracks().forEach((t) => t.stop()); } catch (_) { }
+}

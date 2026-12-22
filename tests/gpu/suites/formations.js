@@ -1,0 +1,81 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Lior Ben-Gai
+ */
+
+// tests/gpu/suites/formations.js — formations sample fields like fields do.
+//
+// A volume #vol (4 × 4 × 5, coord_dom = UNIT) holds its own layer's z in
+// every cell: layer k reads (k + 0.5) / 5, so 0.1, 0.3, 0.5, 0.7, 0.9. A
+// formation colours itself from #vol, a viewport renders it into a small
+// field, and the centre pixel says which layer the formation read.
+//
+// The rule is the field rule: a
+// single-layer formation, like a flat field, sits at its layer's centre, so
+// it reads the volume's middle plane; an omitted z is the element's own z;
+// an axis with one layer keeps a DEST z offset in that layer.
+
+import { runSketch } from "../harness.js";
+
+export const title = "Formations sample like fields";
+
+const VOL = `#vol { dim = (4, 4, 5); coord_dom = UNIT; val_dom = UNIT; run = z(C); }`;
+const VIEW = `^v { light = (0); fill = (1); }
+#img { dim = (9, 9); val_dom = UNIT; run = ^v; }`;
+
+const LAYER = (k) => (k + 0.5) / 5;
+
+// Drawn = grey, not the viewport's default background (0.05, 0.05, 0.15),
+// which shows until the formation's pipeline is ready. A UNIT formation
+// spans [0, 1], a quarter of the view, so its cases read a pixel there.
+const drawnAt = ([x, y]) => (f) => f.img && Math.abs(f.img.at(x, y)[2] - f.img.at(x, y)[0]) < 0.05;
+
+const CASES = [
+   { label: "bare #vol on a surface reads the middle plane",
+     form: `~s { col = #vol; }`, want: LAYER(2) },
+   { label: "absolute #vol[x, y] with z omitted reads the middle plane",
+     form: `~s { col = #vol[C.x, C.y]; }`, want: LAYER(2) },
+   { label: "absolute #vol[C] (UNIT C) reads the middle plane",
+     form: `~s { coord_dom = UNIT; col = #vol[C]; }`, want: LAYER(2), px: [6, 6] },
+   { label: "relative #vol(0, 0, 1), SOURCE, steps one layer up from the middle",
+     form: `~s { col = #vol(0, 0, 1); }`, want: LAYER(3) },
+   { label: "relative #vol(0, 0, 1), DEST, stays in a single-layer surface's layer",
+     form: `~s { sample = DEST; col = #vol(0, 0, 1); }`, want: LAYER(2) },
+   { label: "C.z of a single-layer surface (UNIT) is its layer centre",
+     form: `~s { coord_dom = UNIT; col = z(C); }`, want: 0.5, px: [6, 6] },
+   { label: "a flat instance lattice reads the middle plane",
+     form: `~i { type = INSTANCE; dim = (1, 1, 1); col = #vol; }`, want: LAYER(2) },
+];
+
+export default async function formations({ check }) {
+   // The field rule, for reference: a flat field reading the volume bare.
+   {
+      const { fields, rejected } = await runSketch(`${VOL}\n#f { dim = (1, 1); val_dom = UNIT; run = #vol; }`, {
+         ticks: 3, read: ["f"],
+      });
+      const got = rejected.f ? null : fields.f.at(0, 0)[2];
+      check(got != null && Math.abs(got - LAYER(2)) < 1e-4,
+         "reference: a flat field reads the volume's middle plane",
+         rejected.f ? `rejected: ${rejected.f[0]}` : `got ${got}, want ${LAYER(2)}`);
+   }
+
+   for (const c of CASES) {
+      const px = c.px ?? [4, 4];
+      let got = null, detail = "";
+      try {
+         const { fields, rejected } = await runSketch(`${VOL}\n${c.form}\n${VIEW}`, {
+            ticks: 4, read: ["img"], until: drawnAt(px),
+         });
+         if (rejected.img) detail = `rejected: ${rejected.img[0]}`;
+         else got = fields.img.at(...px);
+      } catch (err) {
+         detail = String(err?.message ?? err).slice(0, 400);
+      }
+      // 8-bit render target: allow one step.
+      const ok = got && got.every((v) => Math.abs(v - c.want) < 1.5 / 255);
+      check(ok, c.label, detail || `pixel (${px}) ${got?.map((v) => +v.toFixed(3))}, want ${c.want}`);
+   }
+}

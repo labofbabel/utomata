@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cellular automaton as geometry · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "utomata": "../src/index.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Cellular automaton as geometry</h1>
+<p>Conway's Life drives 9,216 three.js instances. Each instance reads its own cell on the GPU with an integer
+texture load: no sampler, no filtering, no copy.</p>
+<div class="stage"><canvas id="view" width="960" height="540"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+import * as THREE from "three/webgpu";
+import { textureLoad, instanceIndex, ivec2, int, positionLocal, vec3, mix, color } from "three/tsl";
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// #A is Life; #T is a fading trail of it, which sets each column's height.
+const W = 96;
+const SOURCE = `
+&n = add(#A(-1,-1), #A(0,-1), #A(1,-1), #A(-1,0), #A(1,0), #A(-1,1), #A(0,1), #A(1,1));
+#A { dim = (96,96,1); set = lrg(rand(1), 0.8); run = add(eql(&n, 3), mlt(eql(&n, 2), #)); }
+#T { dim = (96,96,1); run = max(mlt(#, 0.9), #A); }`;
+
+// One ExternalTexture per GPU texture: a self-reading field swaps two every step.
+function fieldTexture(u, name, make) {
+  const wrappers = new Map();
+  const wrap = (gpuTexture) => {
+    if (!wrappers.has(gpuTexture)) {
+      const t = new THREE.ExternalTexture(gpuTexture);
+      t.type = THREE.FloatType;
+      t.generateMipmaps = false;
+      wrappers.set(gpuTexture, t);
+    }
+    return wrappers.get(gpuTexture);
+  };
+  const node = make(wrap(u.getFieldTexture(name).texture));
+  return { node, update() { node.value = wrap(u.getFieldTexture(name).texture); } };
+}
+
+try {
+  const canvas = document.getElementById("view");
+  const device = await Utomata.requestDevice();
+  const renderer = new THREE.WebGPURenderer({ canvas, device, antialias: true });
+  await renderer.init();
+
+  const u = new Utomata({ device });
+  await u.init();
+  u.compile(SOURCE, { set: true });
+  await u.whenCompiled();
+  u.setRate(15);
+  u.start();
+
+  // instance i reads cell (i mod W, i div W)
+  const cell = ivec2(int(instanceIndex.mod(W)), int(instanceIndex.div(W)));
+  const trail = fieldTexture(u, "T", (t) => textureLoad(t, cell));
+  const h = trail.node.x;
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.5 });
+  material.positionNode = positionLocal.mul(vec3(1, h.mul(6).add(0.05), 1)).add(vec3(0, h.mul(3), 0));
+  material.colorNode = mix(color(0x26282b), color(0xc4453c), h);
+
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 1, 0.9), material, W * W);
+  const m = new THREE.Matrix4();
+  for (let i = 0; i < W * W; i++) {
+    m.makeTranslation((i % W) - W / 2 + 0.5, 0, Math.floor(i / W) - W / 2 + 0.5);
+    mesh.setMatrixAt(i, m);
+  }
+  mesh.scale.setScalar(0.06);
+
+  const scene = new THREE.Scene();
+  scene.add(mesh);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x202020, 1.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2, 4, 1); scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(40, canvas.width / canvas.height, 0.1, 50);
+
+  renderer.setAnimationLoop((t) => {
+    u.tick(t);
+    trail.update();
+    const a = t * 0.00012;
+    camera.position.set(Math.cos(a) * 6.5, 4.2, Math.sin(a) * 6.5);
+    camera.lookAt(0, 0, 0);
+    renderer.render(scene, camera);
+  });
+  log(`running: ${W * W} instances, Life at 15 steps/s`, "ok");
+  window.u = u;
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>

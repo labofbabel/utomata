@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Webcam · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "utomata": "../src/index.js" } }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Webcam</h1>
+<p>A live camera as an input stream, with motion painted on top. One <code>openWebcam()</code> call; utomata
+uploads each new frame from its own loop. Cameras need <code>https://</code> or <code>localhost</code>.</p>
+<div class="stage"><canvas id="view" width="640" height="480"></canvas></div>
+<p>
+  <button id="start">start camera</button>
+  <button id="stop" disabled>stop camera</button>
+  <label>trail <input id="fade" type="range" min="0.01" max="0.5" step="0.01" value="0.08"></label>
+</p>
+<pre id="log"></pre>
+<script type="module">
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// #cam    the live camera
+// #trail  a slow running average of it
+// #motion 1 where the camera differs from its trail
+// #view   the camera, dimmed, with motion painted on top
+const SOURCE = `
+$fade = (0.08, 0.0, 0.0);
+#cam    { dim = (160,120,1); run = INPUT(webcam); }
+#trail  { dim = (160,120,1); run = mix(#, #cam, $fade.x); }
+#motion { dim = (160,120,1); run = lrg(len(sub(#cam, #trail)), 0.12); }
+#view   { dim = (160,120,1); run = mix(mlt(#cam, 0.35), (1.0, 0.85, 0.2), #motion.x); }
+~screen { dim = (160,120,1); col = #view; }`;
+
+const startBtn = document.getElementById("start");
+const stopBtn = document.getElementById("stop");
+
+try {
+  const u = new Utomata({ canvas: document.getElementById("view"), overlay: false });
+  await u.init();
+  u.setStream("webcam", { kind: "webcam" });   // register before compiling so INPUT(webcam) binds;
+  u.compile(SOURCE, { set: true });            // it samples black until a camera is open
+  await u.whenCompiled();
+  u.start();
+  log("running: press start camera", "dim");
+  window.u = u;
+
+  document.getElementById("fade").oninput = (e) => u.setUniform("fade", [Number(e.target.value), 0, 0]);
+
+  startBtn.onclick = async () => {
+    startBtn.disabled = true;
+    try {
+      const cam = await u.openWebcam("webcam");   // asks permission; { width, height, deviceId, video }
+      log(`camera open: ${cam.width}×${cam.height}`, "ok");
+      stopBtn.disabled = false;
+    } catch (err) {
+      // The browser's own errors: NotAllowedError, NotFoundError, …
+      log(`camera unavailable: ${err?.name === "NotAllowedError" ? "permission was refused" : err?.name === "NotFoundError" ? "no camera found" : err?.message || err}`, "err");
+      startBtn.disabled = false;
+    }
+  };
+  stopBtn.onclick = () => {
+    u.setStreamSource("webcam", null);   // releases the camera, keeps the last frame
+    log("camera released", "dim");
+    stopBtn.disabled = true;
+    startBtn.disabled = false;
+  };
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>

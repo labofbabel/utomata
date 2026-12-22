@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  A utomata sketch as a plain web page. Everything here is yours to edit:
+
+    index.html      this page: the sketch (below), its settings, the layout
+    main.js         starts the engine and wires the keys — about 60 lines
+    utomata.min.js  the engine (https://utomata.net) — leave as is; it has its
+                    own license (MPL 2.0)
+
+  This page and main.js are public domain (CC0 1.0): copy, change and use freely.
+
+  Run it from a local web server; browsers won't load JavaScript modules from
+  a file:// address. In this folder, either of:
+
+    npx serve
+    python3 -m http.server
+
+  then open the address it prints. Keys: space = play/pause, r = reset,
+  . = one step. Drag to orbit, scroll to zoom.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>sketch</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #view { display: block; width: 100vw; height: 100vh; }
+  #message {
+    position: fixed; left: 16px; bottom: 16px; max-width: calc(100vw - 32px);
+    font: 13px/1.5 ui-monospace, Menlo, monospace; color: #f88; white-space: pre-wrap;
+  }
+  #message:empty { display: none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="message"></div>
+
+<!-- The sketch. Edit it and reload the page. -->
+<script type="text/utomata" id="sketch">
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A { dim = (256,256,1); set = (C.x, C.y, 0.0); run = frc(add(mix(#, &n4, 0.5), (0.004, 0.0025, 0.006))); }
+~screen { dim = (256,256,1); col = #A; }
+</script>
+
+<!-- Settings the sketch was saved with. All optional. -->
+<script type="application/json" id="settings">
+{}
+</script>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>

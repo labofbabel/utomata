@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waves · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "utomata": "../src/index.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Waves</h1>
+<p>A wave simulation displaces a three.js mesh every frame. Click the surface to drop a stone: a uniform write,
+not a recompile.</p>
+<div class="stage"><canvas id="view" width="900" height="520"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+import * as THREE from "three/webgpu";
+import { texture, uv, positionLocal, vec3, mix, color, smoothstep } from "three/tsl";
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// x = height, y = velocity. val_dom = REAL lets values go negative.
+// $stone = (x, y, strength), set by the page.
+const SOURCE = `
+$stone = (0.0, 0.0, 0.0);
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+&vel = add(mlt(#.y, 0.997), mlt(sub(&n4.x, #.x), 0.9));
+&hit = mlt($stone.z, lrg(0.02, dst(C, ($stone.x, $stone.y, 0.0))));
+#W {
+  dim = (256,256,1);
+  val_dom = REAL;
+  set = (0.0);
+  run = (add(#.x, &vel, &hit), &vel, 0.0);
+}`;
+
+// One ExternalTexture per GPU texture: a self-reading field swaps two every step.
+function fieldTexture(u, name, make) {
+  const wrappers = new Map();
+  const wrap = (gpuTexture) => {
+    if (!wrappers.has(gpuTexture)) {
+      const t = new THREE.ExternalTexture(gpuTexture);
+      t.type = THREE.FloatType;
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      wrappers.set(gpuTexture, t);
+    }
+    return wrappers.get(gpuTexture);
+  };
+  const node = make(wrap(u.getFieldTexture(name).texture));
+  return { node, update() { node.value = wrap(u.getFieldTexture(name).texture); } };
+}
+
+try {
+  const canvas = document.getElementById("view");
+  const device = await Utomata.requestDevice();
+  const renderer = new THREE.WebGPURenderer({ canvas, device, antialias: true });
+  await renderer.init();
+
+  const u = new Utomata({ device });
+  await u.init();
+  u.compile(SOURCE, { set: true });
+  await u.whenCompiled();
+  u.setRate(120);
+  u.start();
+
+  const field = fieldTexture(u, "W", (t) => texture(t, uv()));
+  const h = field.node.x;                        // sampled in the vertex stage
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.35, metalness: 0.1 });
+  material.positionNode = positionLocal.add(vec3(0, 0, h.mul(0.35)));
+  material.colorNode = mix(color(0x0d2a4a), color(0xbfe7ff), smoothstep(-0.25, 0.35, h));
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4, 255, 255), material);
+
+  const scene = new THREE.Scene();
+  scene.add(mesh);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x223344, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(-2, 1, 3); scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(38, canvas.width / canvas.height, 0.1, 20);
+  camera.position.set(0, -2.4, 1.9);
+  camera.lookAt(0, 0, 0);
+
+  // A stone is a uniform held for two frames, then cleared.
+  let stoneFrames = 0;
+  const drop = (x, y, s = 0.6) => { u.setUniform("stone", [x, y, s]); stoneFrames = 2; };
+  const ray = new THREE.Raycaster();
+  canvas.addEventListener("pointerdown", (ev) => {
+    const r = canvas.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+    const hit = ray.intersectObject(mesh)[0];
+    if (hit) drop(hit.uv.x * 2 - 1, hit.uv.y * 2 - 1, 0.9);
+  });
+
+  let last = 0;
+  renderer.setAnimationLoop((t) => {
+    if (t - last > 900) { drop(Math.random() * 1.6 - 0.8, Math.random() * 1.6 - 0.8); last = t; }
+    else if (stoneFrames > 0 && --stoneFrames === 0) u.setUniform("stone", [0, 0, 0]);
+    u.tick(t);
+    field.update();
+    mesh.rotation.z = t * 0.00006;
+    renderer.render(scene, camera);
+  });
+  log("running: click the surface to drop a stone", "ok");
+  window.u = u;
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>

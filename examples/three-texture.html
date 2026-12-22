@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three.js texture · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "utomata": "../src/index.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>three.js texture</h1>
+<p>three.js draws a utomata field straight from the GPU, on a shared device. Nothing is copied back to the CPU.
+utomata has no canvas here, so its clock is manual: three's animation loop calls <code>u.tick()</code>.</p>
+<div class="stage"><canvas id="view" width="720" height="480"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+import * as THREE from "three/webgpu";
+import { texture, uv } from "three/tsl";
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+const SOURCE = `
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A { dim = (256,256,1); set = (C.x, C.y, 0.0); run = frc(add(mix(#, &n4, 0.5), (0.004, 0.0025, 0.006))); }`;
+
+// A field that reads itself (#) keeps two GPU textures and swaps them every step.
+// three.js caches one view per Texture object, so keep one ExternalTexture per GPU
+// texture and point the node at the current one every frame.
+function fieldTexture(u, name, make) {
+  const wrappers = new Map();
+  const wrap = (gpuTexture) => {
+    if (!wrappers.has(gpuTexture)) {
+      const t = new THREE.ExternalTexture(gpuTexture);
+      t.type = THREE.FloatType;                          // fields are rgba32float
+      t.minFilter = t.magFilter = THREE.LinearFilter;    // needs float32-filterable
+      t.generateMipmaps = false;
+      wrappers.set(gpuTexture, t);
+    }
+    return wrappers.get(gpuTexture);
+  };
+  const node = make(wrap(u.getFieldTexture(name).texture));
+  return { node, update() { node.value = wrap(u.getFieldTexture(name).texture); } };
+}
+
+try {
+  const canvas = document.getElementById("view");
+  // Utomata.requestDevice() asks for the adapter's full limits and float32-filterable,
+  // which three needs to filter a float field. One device for both libraries.
+  const device = await Utomata.requestDevice();
+  const renderer = new THREE.WebGPURenderer({ canvas, device, antialias: true });
+  await renderer.init();
+
+  const u = new Utomata({ device });   // no canvas: manual clock
+  await u.init();
+  u.compile(SOURCE, { set: true });
+  await u.whenCompiled();
+  u.start();                           // arms the clock; nothing runs until tick()
+
+  const field = fieldTexture(u, "A", (t) => texture(t, uv()));
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.55 });
+  material.colorNode = field.node;
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), material);
+
+  const scene = new THREE.Scene();
+  scene.add(cube);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 2.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(2, 3, 4); scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(40, canvas.width / canvas.height, 0.1, 20);
+  camera.position.set(0, 0.4, 4.2);
+  camera.lookAt(0, 0, 0);
+
+  renderer.setAnimationLoop((t) => {
+    u.tick(t);          // 1. utomata runs the steps due
+    field.update();     // 2. point three at the texture holding the latest step
+    cube.rotation.set(t * 0.00021, t * 0.00033, 0);
+    renderer.render(scene, camera);   // 3. same queue, so it sees that step
+  });
+  log("running", "ok");
+  window.u = u;
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>

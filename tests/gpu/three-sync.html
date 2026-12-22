@@ -1,0 +1,181 @@
+<!doctype html>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+  Copyright (c) 2026 Lior Ben-Gai
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three.js: sync check and benchmark</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<nav><a href="./">engine tests</a></nav>
+  <h1>three.js + utomata: sync check and benchmark</h1>
+  <p>Two questions behind every zero-copy page here. <b>Does three.js see exactly the step utomata just
+  computed</b> — never a stale one, never a half-written one? And <b>what does it cost</b> at real field sizes, compared
+  with the usual route of copying the field back to the CPU and uploading it again?</p>
+<main>
+  <p><button id="syncBtn">run sync check</button> <button id="benchBtn">run benchmark</button></p>
+  <h2>Sync check</h2>
+  <table id="sync"><tr><th>steps per frame</th><th>frames</th><th>three.js saw</th><th>utomata holds</th><th>mismatches</th></tr></table>
+  <h2>Benchmark</h2>
+  <table id="bench"><tr><th>field</th><th>steps / frame</th><th>zero-copy frame (ms, median)</th><th>CPU round trip of the field (ms, median)</th><th>bytes per round trip</th></tr></table>
+  <div class="stage"><canvas id="view" width="480" height="270"></canvas></div>
+  <pre id="log"></pre>
+</main>
+<section>
+  <h2>How the sync check works</h2>
+  <p>A 1×1 field counts its own steps (<code>run = add(#, 1)</code>). Every frame: <code>u.tick()</code>, then three.js
+  renders that field into a 1×1 float render target. We read back <em>both</em> — what three.js drew and what utomata
+  holds — and compare. Any stale view, any off-by-one in the texture swap, shows up as a mismatch. It runs once with one
+  step per frame and once with three, so both texture parities are exercised. (The readbacks exist only to check; the
+  pages that draw never read back.)</p>
+  <h2>How the benchmark works</h2>
+  <p>A self-reading field (two textures, swapping) at 256² to 2048², drawn by three.js on a plane. "Zero-copy frame" is
+  the time until the GPU has finished utomata's steps <em>and</em> three's render. "CPU round trip" is what it costs just
+  to bring that field to the CPU once — the step a non-shared setup would pay every frame, before uploading it again.</p>
+  <p>Numbers depend on the GPU. Keep this tab visible while it runs.</p>
+</section>
+<script type="module">
+import * as THREE from "three/webgpu";
+import { texture, vec4 } from "three/tsl";
+import { Utomata } from "../../src/index.js";
+
+// Follows a ping-pong field's texture swap with one ExternalTexture per GPU texture.
+function fieldTexture({ THREE, texture }, u, name, { filter = "linear", uvNode, make } = {}) {
+  const wrappers = new Map();   // GPUTexture -> THREE.ExternalTexture
+  const wrap = (gpuTexture) => {
+    let t = wrappers.get(gpuTexture);
+    if (!t) {
+      t = new THREE.ExternalTexture(gpuTexture);
+      t.type = THREE.FloatType;                     // utomata fields are rgba32float
+      t.minFilter = t.magFilter = filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+      t.generateMipmaps = false;
+      wrappers.set(gpuTexture, t);
+    }
+    return t;
+  };
+
+  const first = u.getFieldTexture(name);
+  if (!first) throw new Error(`fieldTexture: no field "${name}" (compile and await whenCompiled() first)`);
+  const node = make ? make(wrap(first.texture))
+    : uvNode ? texture(wrap(first.texture), uvNode)
+    : texture(wrap(first.texture));
+
+  return {
+    node,
+    /** Re-point at the current texture. Call once per frame, after u.tick(). */
+    update() {
+      const f = u.getFieldTexture(name);
+      if (f) node.value = wrap(f.texture);
+      return f;
+    },
+    /** The ExternalTexture currently in use (e.g. for textureLoad nodes). */
+    get value() { return node.value; },
+    get wrappers() { return wrappers.size; },
+  };
+}
+
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+const row = (id, cells) => { const tr = document.createElement("tr"); for (const c of cells) { const td = document.createElement("td"); td.className = "mono"; td.textContent = c; tr.append(td); } document.getElementById(id).append(tr); };
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+const rawValues = (p) => new Float32Array((p.bytes ?? p.values).buffer ?? p.values);
+
+const device = await Utomata.requestDevice();
+const canvas = document.getElementById("view");
+const renderer = new THREE.WebGPURenderer({ canvas, device, antialias: false });
+await renderer.init();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+document.getElementById("syncBtn").onclick = async () => {
+  const u = new Utomata({ device });
+  await u.init();
+  u.compile(`#S { dim = (1,1,1); val_dom = REAL; set = (0.0); run = add(#, 1.0); }`, { set: true });
+  await u.whenCompiled();
+  u.setRate(60);
+  u.start();
+
+  const field = fieldTexture({ THREE, texture }, u, "S", { filter: "nearest" });
+  const material = new THREE.MeshBasicNodeMaterial();
+  material.fragmentNode = vec4(field.node.x, field.node.x, field.node.x, 1);   // raw value, no colour management
+  const scene = new THREE.Scene();
+  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+  const target = new THREE.RenderTarget(1, 1, { type: THREE.FloatType });
+
+  for (const k of [1, 3]) {
+    let t = performance.now(), mismatches = 0, lastThree = 0, lastUto = 0;
+    const FRAMES = 90;
+    for (let i = 0; i < FRAMES; i++) {
+      t += k * (1000 / 60);
+      u.tick(t);
+      field.update();
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      const seen = (await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1))[0];
+      const holds = rawValues(await u.log("#S", "RAW", { download: false, print: false }))[0];
+      if (seen !== holds) mismatches++;
+      lastThree = seen; lastUto = holds;
+    }
+    row("sync", [String(k), String(FRAMES), String(lastThree), String(lastUto), String(mismatches)]);
+  }
+  await u.destroy();
+  log("sync check done", "ok");
+};
+
+document.getElementById("benchBtn").onclick = async () => {
+  for (const size of [256, 512, 1024, 2048]) {
+    const u = new Utomata({ device });
+    await u.init();
+    u.compile(`
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A { dim = (${size},${size},1); set = rand(1,2,3); run = frc(add(mix(#, &n4, 0.5), vec(0.003, 0.002, 0.005))); }`, { set: true });
+    await u.whenCompiled();
+    u.setRate(60);
+    u.start();
+    const field = fieldTexture({ THREE, texture }, u, "A");
+    const material = new THREE.MeshBasicNodeMaterial();
+    material.colorNode = field.node;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+
+    let t = performance.now();
+    for (const k of [1, 4]) {
+      const frames = [];
+      for (let i = 0; i < 40; i++) {
+        t += k * (1000 / 60);
+        const t0 = performance.now();
+        u.tick(t);
+        field.update();
+        renderer.render(scene, camera);
+        await device.queue.onSubmittedWorkDone();
+        frames.push(performance.now() - t0);
+      }
+      const trips = [];
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        await u.log("#A", "RAW", { download: false, print: false });
+        trips.push(performance.now() - t0);
+      }
+      const bytes = size * size * 16;
+      row("bench", [`${size}²`, String(k), median(frames.slice(5)).toFixed(2), median(trips).toFixed(2), `${(bytes / 1048576).toFixed(0)} MB`]);
+    }
+    await u.destroy();
+  }
+  log("benchmark done", "ok");
+};
+</script>
+</body>
+</html>

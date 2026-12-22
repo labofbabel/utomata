@@ -1,0 +1,103 @@
+<!doctype html>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+  Copyright (c) 2026 Lior Ben-Gai
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>utomata · engine tests</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .row { display: flex; gap: 12px; padding: 2px 0; font-family: var(--mono); font-size: 13px; }
+  .row .mark { width: 3.5em; flex: none; }
+  .ok .mark { color: var(--ok); }
+  .fail .mark { color: var(--err); }
+  .fail .detail { color: var(--dim); white-space: pre-wrap; }
+  .summary { font-family: var(--mono); margin: 12px 0; }
+  label { margin-right: 16px; font-family: var(--mono); font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>Engine tests on this GPU</h1>
+  <p>Known answers for the engine, run on this browser's GPU from <code>src/</code>.
+  Each suite compiles sketches, runs them, reads the fields back and compares them with answers
+  computed here on the CPU. Serve the repository root (<code>python3 -m http.server</code>) and open
+  this page. <code>?suite=bounds</code> runs one suite; <code>?failures</code> lists only failures.</p>
+<p>Also here: <a href="lifecycle.html">lifecycle</a> (what <code>destroy()</code> frees, and what an instance costs) and
+<a href="three-sync.html">three.js sync</a> (three sees exactly the step utomata computed; what zero-copy saves).</p>
+<main>
+  <p id="pick"></p>
+  <p><button id="runBtn">run</button></p>
+  <div class="summary" id="summary">not run</div>
+  <div id="out"></div>
+</main>
+<script type="module">
+import { createReport } from "./harness.js";
+
+// Each suite: export const title; export default async function ({ check }).
+const SUITES = {
+   reducers: () => import("./suites/reducers.js"),
+   bounds: () => import("./suites/bounds.js"),
+   "reducers-3d": () => import("./suites/reducers-3d.js"),
+   formations: () => import("./suites/formations.js"),
+   pick: () => import("./suites/pick.js"),
+};
+
+const params = new URLSearchParams(location.search);
+const onlyFailures = params.has("failures");
+const pick = document.getElementById("pick");
+for (const name of Object.keys(SUITES)) {
+   const want = !params.get("suite") || params.get("suite").split(",").includes(name);
+   pick.insertAdjacentHTML("beforeend", `<label><input type="checkbox" value="${name}" ${want ? "checked" : ""}> ${name}</label>`);
+}
+
+const out = document.getElementById("out");
+const summary = document.getElementById("summary");
+
+function row(r) {
+   if (onlyFailures && r.ok) return;
+   const d = document.createElement("div");
+   d.className = `row ${r.ok ? "ok" : "fail"}`;
+   d.innerHTML = `<span class="mark">${r.ok ? "ok" : "FAIL"}</span><span></span>`;
+   d.lastChild.textContent = r.label + (r.detail ? `\n${r.detail}` : "");
+   if (r.detail) d.lastChild.className = "detail";
+   out.append(d);
+}
+
+async function run() {
+   out.textContent = "";
+   const chosen = [...pick.querySelectorAll("input:checked")].map((i) => i.value);
+   const report = createReport(row);
+   const t0 = performance.now();
+   summary.textContent = "running…";
+   for (const name of chosen) {
+      const suite = await SUITES[name]();
+      const h = document.createElement("h2");
+      h.textContent = suite.title ?? name;
+      out.append(h);
+      try {
+         await suite.default({ check: report.check });
+      } catch (err) {
+         report.check(false, `${name}: suite threw`, err?.stack ?? String(err));
+      }
+   }
+   const ms = Math.round(performance.now() - t0);
+   summary.textContent = `${report.passed} passed, ${report.failed} failed · ${ms} ms`;
+   // For automation: a compact result the page publishes.
+   window.__testResults = {
+      passed: report.passed,
+      failed: report.failed,
+      ms,
+      failures: report.results.filter((r) => !r.ok),
+   };
+}
+
+document.getElementById("runBtn").onclick = run;
+if (!params.has("manual")) run();
+</script>
+</body>
+</html>

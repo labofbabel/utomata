@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terrain · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "utomata": "../src/index.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Terrain</h1>
+<p>A gradient-noise expression becomes a scrolling three.js landscape. Type a new expression over the lattice
+built-ins <code>P</code>, <code>D</code> and <code>R</code> and press enter: the terrain reshapes in place, without
+restarting.</p>
+<div class="stage"><canvas id="view" width="960" height="540"></canvas></div>
+<p><input id="expr" value="dot(R,D)" size="40" spellcheck="false"> <button id="apply">apply</button></p>
+<p id="presets"></p>
+<pre id="log"></pre>
+<script type="module">
+import * as THREE from "three/webgpu";
+import { texture, positionLocal, vec3, mix, color, smoothstep } from "three/tsl";
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); logEl.scrollTop = logEl.scrollHeight; };
+
+// Three octaves of the same LATT expression. $offset slides the noise under a
+// still mesh: a uniform write every frame, never a recompile. #H does not read
+// itself, so it has a single GPU texture.
+const TEMPLATE = `
+$offset = (0.0, 0.0, 0.0);
+&p  = add(mlt(C, 3.0), $offset);
+&n1 = LATT.RECT.QUINTIC[&p]{ <expr> };
+&n2 = LATT.RECT.QUINTIC[mlt(&p, 2.0)]{ <expr> };
+&n3 = LATT.RECT.QUINTIC[mlt(&p, 4.0)]{ <expr> };
+#H { dim = (256,256,1); val_dom = REAL; run = add(&n1, mlt(&n2, 0.5), mlt(&n3, 0.25)); }`;
+const sourceFor = (expr) => TEMPLATE.replaceAll("<expr>", expr);
+
+const PRESETS = ["dot(R,D)", "sub(0.4, abs(dot(R,D)))", "mlt(dot(R,D), 1.6)", "div(flr(mlt(dot(R,D), 6)), 6)", "sin(mlt(dot(R,D), 5))", "mlt(dot(R,D), dot(R,R))"];
+
+function fieldTexture(u, name, make) {
+  const wrappers = new Map();
+  const wrap = (gpuTexture) => {
+    if (!wrappers.has(gpuTexture)) {
+      const t = new THREE.ExternalTexture(gpuTexture);
+      t.type = THREE.FloatType;
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      wrappers.set(gpuTexture, t);
+    }
+    return wrappers.get(gpuTexture);
+  };
+  const node = make(wrap(u.getFieldTexture(name).texture));
+  return { node, update() { node.value = wrap(u.getFieldTexture(name).texture); } };
+}
+
+try {
+  const canvas = document.getElementById("view");
+  const device = await Utomata.requestDevice();
+  const renderer = new THREE.WebGPURenderer({ canvas, device, antialias: true });
+  await renderer.init();
+
+  const u = new Utomata({ device });
+  await u.init();
+  // Compile problems arrive as events; a rejected block keeps its last good version.
+  u.onSystemEvent("compile.result", (r) => {
+    if (r.status === "rejected") log(`#${r.target}: ${(r.diagnostics || []).map((d) => d.message).join("; ")}`, "err");
+  });
+  u.compile(sourceFor(PRESETS[0]), { set: true });
+  await u.whenCompiled();
+  u.start();
+
+  const apply = async (expr) => {
+    const t0 = performance.now();
+    const res = u.compile(sourceFor(expr));
+    if (res?.ok === false) { log((res.errors || []).map((e) => e.message).join("; "), "err"); return; }
+    await u.whenCompiled();
+    log(`${expr}: ${Math.round(performance.now() - t0)} ms`, "ok");
+  };
+
+  const field = fieldTexture(u, "H", (t) => texture(t));
+  const h = field.node.x;
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
+  material.positionNode = positionLocal.add(vec3(0, 0, h.mul(0.45)));
+  material.colorNode = mix(mix(color(0x1d3b2a), color(0x7a6b52), smoothstep(-0.2, 0.25, h)), color(0xeeeeee), smoothstep(0.35, 0.6, h));
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9fb3c2);
+  scene.fog = new THREE.Fog(0x9fb3c2, 1.6, 4.2);
+  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(4, 4, 255, 255), material));
+  scene.add(new THREE.HemisphereLight(0xdfe8ee, 0x3a3020, 1.6));
+  const sun = new THREE.DirectionalLight(0xfff2dd, 2.4); sun.position.set(-1.5, 1, 1.2); scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(50, canvas.width / canvas.height, 0.05, 20);
+  camera.position.set(0, -1.9, 0.75);
+  camera.lookAt(0, 0.2, 0.1);
+
+  let travelled = 0, last = 0;
+  renderer.setAnimationLoop((t) => {
+    travelled += Math.min(50, t - last) * 0.00025; last = t;
+    u.setUniform("offset", [0, travelled, 0]);
+    u.tick(t);
+    field.update();
+    renderer.render(scene, camera);
+  });
+
+  const input = document.getElementById("expr");
+  document.getElementById("apply").onclick = () => apply(input.value.trim());
+  input.onkeydown = (e) => { if (e.key === "Enter") apply(input.value.trim()); };
+  for (const p of PRESETS) {
+    const b = document.createElement("button"); b.textContent = p;
+    b.onclick = () => { input.value = p; apply(p); };
+    document.getElementById("presets").append(b, " ");
+  }
+  log("running: edit the expression and press enter", "ok");
+  window.u = u;
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>

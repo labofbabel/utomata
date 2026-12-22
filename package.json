@@ -1,0 +1,67 @@
+{
+  "name": "utomata",
+  "version": "0.2.0-beta.0",
+  "description": "A GPU engine and small language for cellular automata, procedural fields and generative systems. WebGPU, no dependencies.",
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "gpu",
+    "cellular-automata",
+    "generative",
+    "generative-art",
+    "creative-coding",
+    "procedural",
+    "simulation",
+    "reaction-diffusion",
+    "dsl",
+    "livecoding"
+  ],
+  "homepage": "https://utomata.net",
+  "bugs": {
+    "url": "https://github.com/labofbabel/utomata/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/labofbabel/utomata.git"
+  },
+  "license": "MPL-2.0",
+  "author": "Lior Ben-Gai",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./codec": "./src/core/UtoBlobCodec.js",
+    "./utomata.js": "./dist/utomata.js",
+    "./utomata.min.js": "./dist/utomata.min.js",
+    "./feeder.json": "./dist/feeder.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "dist",
+    "docs",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node scripts/update-lib.mjs",
+    "build:lib": "node scripts/build-lib.mjs",
+    "build:feed": "node scripts/export-feed.mjs",
+    "build:lang": "node scripts/build-lang-ref.mjs",
+    "check": "npm run check:feed && npm run check:lang && npm run check:import",
+    "check:feed": "node scripts/export-feed.mjs --check",
+    "check:lang": "node scripts/build-lang-ref.mjs --check",
+    "check:import": "node -e \"import('./src/index.js').then(()=>console.log('ok')).catch(e=>{console.error(e);process.exit(1)})\"",
+    "test": "node tests/node/test-version.mjs && node tests/node/test-init-options.mjs && node tests/node/test-png.mjs && node tests/node/test-lexicon.mjs && node tests/node/test-source-index.mjs && node tests/node/test-compiler-diagnostics.mjs && node tests/node/test-wgsl-registry.mjs && node tests/node/test-int-emit.mjs && node tests/node/test-field-params.mjs && node tests/node/test-3d-boundary.mjs && node tests/node/test-scheduler-triggers.mjs && node tests/node/test-log-drain.mjs && node tests/node/test-log-readback.mjs && node tests/node/test-when-compiled.mjs && node tests/node/test-load-gate.mjs && node tests/node/test-capsule.mjs && node tests/node/test-blobcodec.mjs && node tests/node/test-examples.mjs",
+    "test:gpu": "deno run -A --unstable-webgpu tests/gpu/run-tests.mjs",
+    "snapshot:reducers": "deno run -A --unstable-webgpu tests/gpu/snapshot-reducers.mjs",
+    "update:lib": "node scripts/update-lib.mjs",
+    "make:html-project": "node scripts/make-html-project.mjs",
+    "prepublishOnly": "npm run build && npm run check && npm test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

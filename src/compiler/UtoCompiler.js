@@ -1,0 +1,3331 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Lior Ben-Gai
+ */
+
+// UtoCompiler.js
+//
+// Centralized compiler for a full Utomata program.
+//
+// Responsibilities:
+//  1. Take the full program text.
+//  2. Split into:
+//       - $uniform = vec(...);
+//       - &alias   = expr;
+//       - #Field{ size = ..., set = ..., run = ...; ... }
+//       - ~Forma{ type = ..., size = ..., ... }
+//  3. Compare against last "good" compiled program,
+//     ignoring whitespace in expressions where appropriate.
+//  4. For changed blocks:
+//       - parse expressions with UtoAST into ASTs,
+//       - collect AST errors with text ranges,
+//       - keep only the blocks that fully compile.
+//  5. For good blocks:
+//       - update the internal "good" program representation.
+//  6. Return to Utomata:
+//       a. `errors`      – diagnostics with text coordinates & metadata
+//       b. `updates`     – compiled defs that should be (re)applied
+//       c. `deletions`   – blocks that should be deleted
+//
+// NOTE: This class is backend-agnostic and runtime-agnostic. It knows
+//       nothing about WebGPU, Fields, or Formations. It just returns
+//       structured data + ASTs.
+
+
+import { buildFieldProgram } from "./FieldProgramBuilder.js";
+import { buildFormationProgram } from "./FormationProgramBuilder.js";
+import { buildViewportProgram } from "./ViewportProgramBuilder.js";
+
+import { UtoMacroPreprocessor } from "./UtoMacroPreprocessor.js";
+
+import { WGSL_FUNCTIONS } from '../wgsl/WGSLRegistry.js';
+import { UtoAST } from './UtoAST.js';
+import { UtoSourceIndex } from './UtoSourceIndex.js';
+import { UtoSourceError } from './UtoSourceError.js';
+import { TriggerParser } from './TriggerParser.js';
+import { sizeDims } from '../core/fieldDims.js';
+
+// UTO_DEFAULTS is the config/default surface (viewport camera, default
+// expressions, etc.), itself derived from the lexicon. Language vocabulary
+// (identifiers, enum spellings, trigger verbs) comes straight from the
+// lexicon / lexiconQueries so the compiler carries none of it.
+import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from '../lang/UtoDefaults.js'
+import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME } from '../lang/UtoLexicon.js'
+import {
+   normalizeEnum,
+   resolveFieldMode,
+   enumDefault,
+   enumAcceptedNames,
+   enumDisplayName,
+   getTriggerActionNames,
+   getTriggerPredicateProps,
+   canonicalPropName,
+   propAcceptedNames,
+   resolvePropName,
+   readAuthoredProp,
+} from '../lang/lexiconQueries.js'
+
+
+// DSL / WGSL built-in functions that the backend actually implements.
+// Single source of truth: all valid DSL functions = keys of WGSL_FUNCTIONS
+const UTO_KNOWN_FUNCTIONS = new Set(Object.keys(WGSL_FUNCTIONS));
+
+
+const DEFAULT_FIELD_EXPR = "vec(0)";
+
+function diagnosticPropName(entityKind, propName) {
+   if (propName == null) return propName;
+   return propAcceptedNames(entityKind, propName)?.[0] ?? propName;
+}
+
+
+/**
+ * The error for a log() action whose coordinates don't match its field's
+ * axes, or null. A single row also accepts [x, y], as it always has.
+ */
+function logCoordsError(action, fields) {
+   if (action?.verb !== "log" || !action.coords) return null;
+   const name = String(action.field).replace(/^#/, "");
+   const size = fields?.[name]?.size?.value;
+   if (!size) return null;
+
+   const given = action.coords.z !== undefined ? 3 : action.coords.y !== undefined ? 2 : 1;
+   const dims = sizeDims(size);
+   if (given === dims || (dims === 1 && given === 2)) return null;
+
+   const shape = { 1: "[x]", 2: "[x, y]", 3: "[x, y, z]" }[dims];
+   const kind = { 1: "a single row", 2: "2D", 3: "3D" }[dims];
+   return `log(#${name}[...]): #${name} is ${kind}, so its coordinates are ${shape}`;
+}
+
+export class UtoCompiler {
+   constructor() {
+      /** @type {CompiledProgram} */
+      this._goodProgram = UtoCompiler._makeEmptyCompiledProgram('');
+      /**
+       * Candidate program from the most recent compile, awaiting an explicit
+       * `commitProgram()` from the orchestrator once it has been applied.
+       * @type {CompiledProgram|null}
+       */
+      this._pendingProgram = null;
+   }
+
+   /**
+    * Main entrypoint.
+    *
+    * @param {string} sourceText
+    * @returns {CompileResult}
+    *
+    * Semantics:
+    *   - `ok === false` only for catastrophic/internal failures.
+    *   - User syntax/semantic errors are reported in `errors[]`,
+    *     but `ok` stays true. Blocks with errors simply do not
+    *     enter the new "good" compiled program.
+    */
+
+   compileUtoProgram(sourceText, utomata) {
+      const rawSource = sourceText || "";
+      const sourceIndex = UtoSourceIndex.fromSource(rawSource);
+
+      // --- Phase 0: macro expansion (pure text) --------------------------------
+      // Macro definitions are collected from the source index so incomplete
+      // macro blocks cannot swallow following top-level blocks.
+      const macroResult = UtoMacroPreprocessor.expand(rawSource, sourceIndex);
+      const source = macroResult.expandedSource;
+      const indexMap = macroResult.indexMap;
+      const macroErrors = macroResult.errors || [];
+
+      const prevGood =
+         this._goodProgram || UtoCompiler._makeEmptyCompiledProgram("");
+
+      /** @type {CompilerError[]} */
+      const errors = [];
+
+      // Record macro-expansion level errors too:
+      for (const macroError of macroErrors) {
+         const detail = typeof macroError === "string"
+            ? { entityKind: "program", message: macroError }
+            : macroError;
+         errors.push(UtoSourceError.macro({
+            entityKind: detail.entityKind || "program",
+            name: detail.name,
+            code: detail.code,
+            message: detail.message || String(macroError),
+            from: detail.from,
+            to: detail.to,
+            blockId: detail.blockId,
+            extra: detail.extra,
+         }));
+      }
+
+
+      // --- Phase 1: parse text → textModel (using expanded `source`) -----------
+      let textModel;
+      try {
+         textModel = this._parseProgramTextModel(source);
+
+      } catch (err) {
+         const msg = String(err);
+         errors.push(UtoSourceError.internal({
+            stage: "parse",
+            entityKind: "program",
+            message: msg,
+         }));
+
+         const result = {
+            ok: false,
+            error: msg,
+            // the host should always see the *raw* text
+            source: rawSource,
+            sourceIndex,
+            textModel: UtoCompiler._makeEmptyTextModel(source),
+            compiledProgram: prevGood,
+            errors,
+            updates: [],
+            deletions: [],
+            indexMap,
+         };
+
+         // map parser error positions back through macro indexMap
+         this._remapErrorsInPlace(errors, indexMap);
+         UtoSourceError.attachSourceIndex(errors, sourceIndex);
+
+         return result;
+      }
+
+      if (!textModel) {
+         textModel = UtoCompiler._makeEmptyTextModel(source);
+      }
+
+      if (Array.isArray(textModel.errors) && textModel.errors.length) {
+         errors.push(...textModel.errors);
+      }
+
+      // --- Phase 2: compile changed blocks → ASTs, numeric checks --------------
+      const { compiledBlocks, errors: astErrors } =
+         this._compileBlocksToAST(textModel, prevGood);
+
+
+      if (astErrors && astErrors.length) {
+         errors.push(...astErrors);
+      }
+
+      // --- Phase 3: merge into nextProgram + diff ------------------------------
+      const { nextProgram, updates, deletions } =
+         this._buildDiff(prevGood, textModel, compiledBlocks);
+
+      // NOTE: the diff baseline (`_goodProgram`) is NOT advanced here. The
+      // orchestrator decides whether this compile is safe to apply to runtime
+      // (e.g. it blocks when the source has transient parse errors). If we
+      // committed the baseline unconditionally, a block whose change was never
+      // applied would still be folded into the baseline, so the next compile's
+      // diff would see "no change" and the edit would be silently lost until
+      // the source changed again. Instead we stage the candidate and let the
+      // orchestrator commit it via `commitProgram()` only once it has applied.
+      this._pendingProgram = nextProgram;
+
+      // --- Phase 3b: semantic check for unknown functions ----------------------
+      const funcErrors = this._checkUnknownFunctions(nextProgram, textModel);
+      if (funcErrors.length) {
+         errors.push(...funcErrors);
+      }
+
+      const authoringWarnings = this._checkAuthoringWarnings(nextProgram, textModel);
+      if (authoringWarnings.length) {
+         errors.push(...authoringWarnings);
+      }
+
+      // --- Phase 4: upgrade field / formation defs to runtime configs ----------
+      // `utomata` is optional: config building tolerates a null runtime (it
+      // only reads it for a few live defaults), so compileUtoProgram(source,
+      // null) is a complete, runtime-free validator — e.g. for server-side
+      // validation of blob programs. (Blob encode/decode itself lives in
+      // src/core/UtoBlobCodec.js, a peer of the compiler, not here.)
+      const runtimeUpdates = updates.map((upd) => {
+         const { kind, name, def } = upd;
+
+         switch (kind) {
+            case "field":
+               return {
+                  kind,
+                  name,
+                  def: this._withStructuralMeta(this._buildRuntimeFieldConfig(utomata, name, def), def),
+               };
+
+            case "formation":
+               return {
+                  kind,
+                  name,
+                  def: this._withStructuralMeta(this._buildRuntimeFormationConfig(utomata, name, def), def),
+               };
+
+            case "viewport":
+
+               return {
+                  kind,
+                  name,
+                  def: this._withStructuralMeta(this._buildRuntimeViewportConfig(utomata, name, def), def),
+               };
+
+            case "trigger":
+               return {
+                  kind,
+                  name,
+                  def: this._withStructuralMeta(def, def),
+               };
+
+            // uniforms/macros are already “runtime ready”
+            default:
+               return upd;
+         }
+      });
+
+      // --- Phase 5: remap error positions expanded → raw -----------------------
+      this._remapErrorsInPlace(errors, indexMap);
+      UtoSourceError.attachSourceIndex(errors, sourceIndex);
+
+      // Lenient: only internal or fatal errors stop the compile; other bad
+      // blocks are omitted from it.
+      const hasFatal = errors.some(
+         (e) => e.kind === "internal" || e.severity === "fatal"
+      );
+
+
+      const primaryMessage =
+         hasFatal && errors[0]
+            ? errors[0].message || String(errors[0])
+            : null;
+
+      return {
+         ok: !hasFatal,
+         error: hasFatal ? primaryMessage || "Internal compile error" : null,
+         source: rawSource,           // raw text (what the author wrote)
+         sourceIndex,                 // authored-source block/property index
+         textModel,                   // still in expanded coordinates
+         compiledProgram: nextProgram,
+         errors,
+         updates: runtimeUpdates,
+         deletions,
+         indexMap,
+      };
+   }
+
+   _withStructuralMeta(target, source) {
+      if (!target || !source) return target;
+
+      target.sourceBlockId = source.sourceBlockId || null;
+      target.structurallySound = source.structurallySound !== false;
+      target.structuralStatus = source.structuralStatus || "complete";
+      target.structuralErrors = Array.isArray(source.structuralErrors)
+         ? source.structuralErrors
+         : [];
+
+      return target;
+   }
+
+
+   getLastGoodProgram() {
+      return this._goodProgram;
+   }
+
+   /**
+    * Commit the program staged by the most recent `compileUtoProgram` as the
+    * new diff baseline. Called by the orchestrator only after it has actually
+    * applied the compile to runtime, so the baseline stays in lockstep with
+    * live state. `program` must be the `compiledProgram` returned from that
+    * compile; passing it explicitly guards against committing a baseline from
+    * a different (e.g. interleaved) compile.
+    */
+   commitProgram(program) {
+      if (program && program === this._pendingProgram) {
+         this._goodProgram = program;
+         this._pendingProgram = null;
+      }
+   }
+
+   reset() {
+      this._goodProgram = UtoCompiler._makeEmptyCompiledProgram('');
+      this._pendingProgram = null;
+   }
+
+
+   // ---------------------------------------------------------------------------
+   // Runtime config builders
+   // ---------------------------------------------------------------------------
+
+   /**
+    * Turn a compiled field def (from text model) into a runtime config
+    * that Field can consume directly via Utomata.setField(name, config).
+    */
+   _buildRuntimeFieldConfig(utomata, name, def) {
+      const D = UTO_DEFAULTS.field;
+
+      const dim = this._readDim(def, {
+         fallback: D.dim,
+         label: `field ${name}`,
+      });
+
+      const [sx, sy, sz] = dim;
+
+      const setSrc = def.set?.src ?? D.set;
+      const hasRun = !!def.run;
+      const runSrc = hasRun ? def.run.src : D.run;
+
+      // Unified numeric type: the authored `mode` knob (F32/I32/F16/U8) fans
+      // out into the internal (mode, store) pair. Everything downstream stays
+      // two-knob — only the authored surface is unified.
+      const { mode, store } = this._readFieldNumericType(def);
+      const scale = this._readFieldScale(def);
+      const eps = this._readFieldEps(def);
+
+      const sample = this._readFieldSample(def);
+      const coordDom = this._readFieldCoordDom(def);
+      const stateDom = this._readFieldStateDom(def);
+      const bound = this._readFieldBound(def);
+
+      const every = this._readFieldEvery(def);
+
+      const program = buildFieldProgram({
+         utomata,
+         fieldName: name,
+         size: [sx, sy, sz],
+         state: D.state,
+         setSource: setSrc,
+         runSource: runSrc,
+         setAST: def.set?.ast ?? null,
+         runAST: hasRun ? def.run?.ast ?? null : null,
+         mode,
+         store,
+         sample,
+         coordDom,
+         stateDom,
+         bound,
+         scale,
+      });
+
+      program.__source = "compiler";
+
+      return {
+         name,
+
+         dim: [sx, sy, sz],
+         size: [sx, sy, sz],
+
+         mode,
+         store,
+         scale,
+         eps,
+         sample,
+         coordDom,
+         stateDom,
+         bound,
+
+         every,
+         rate: every,
+
+         state: D.state,
+
+         program,
+
+         setSrc,
+         runSrc,
+         hasRun,
+         setAST: def.set?.ast ?? null,
+         runAST: hasRun ? def.run?.ast ?? null : null,
+
+         __compiledDef: def,
+      };
+   }
+
+   /**
+    * Turn a compiled formation def (from text model) into a complete runtime config
+    * that Formation can consume directly via Utomata.setFormation(name, config).
+    *
+    * Important:
+    * - The compiler emits a full normalized config, not a sparse patch.
+    * - Removed source properties become explicit defaults/nulls.
+    * - dim is the preferred language name; size is kept as runtime compatibility.
+    */
+   _buildRuntimeFormationConfig(utomata, name, def) {
+      const props = def.props || {};
+      const D = UTO_DEFAULTS.formation;
+
+      const dim = this._readDim(def, {
+         fallback: D.dim,
+         label: `formation ${name}`,
+      });
+
+      const [sx, sy, sz] = dim;
+
+      const type = this._readFormationType(def);
+
+      const rotationUnit = this._readFormationRotationUnit(def);
+      const coordDom = this._readFormationCoordDom(def);
+      const shade = this._readFormationShade(def);
+      const sampleFilter = this._readFormationSampleFilter(def);
+      const sample = this._readFormationSample(def);
+      const cull = this._readFormationCull(def);
+
+      // Custom instance geometry. When either i_geo or i_res is authored, the
+      // instance uses playtoh fromVectors(form, lattice) instead of the `shape`
+      // preset; an unauthored counterpart falls back to its default.
+      const customGeometry = !!(props.iGeo || props.iRes);
+      const iGeo = this._readVec3Prop(props.iGeo, D.iGeo);
+      const iRes = this._readVec3Prop(props.iRes, D.iRes);
+
+      const slotsFromCompiler = this._makeSlotsFromDefaults("formation", props);
+
+      if (props.primitive?.src && !normalizeEnum("shape", props.primitive.src)) {
+         slotsFromCompiler.primitive = null;
+      }
+
+      // dim is the language name; size is the older internal one.
+      // If either exists, expose both slots to the builder.
+      const dimSlot = props.dim ?? props.size ?? null;
+      slotsFromCompiler.dim = dimSlot;
+      slotsFromCompiler.size = dimSlot;
+
+      const program = buildFormationProgram({
+         utomata,
+         formationName: name,
+         type,
+         slotsFromCompiler,
+         rotationUnit,
+         coordDom,
+         shade,
+         sampleFilter,
+         sample,
+      });
+
+      program.__source = "compiler";
+
+      return {
+         name,
+         type,
+         dim: [sx, sy, sz],
+         size: [sx, sy, sz],
+
+         rotationUnit,
+         coordDom,
+         shade,
+         sampleFilter,
+         sample,
+         cull,
+
+         customGeometry,
+         iGeo,
+         iRes,
+
+         program,
+
+         __compiledDef: def,
+      };
+   }
+
+   /**
+    * Turn a compiled viewport def (from text model) into a complete runtime config
+    * that the engine / VUport can consume via Utomata.setViewport(name, config).
+    *
+    * Important:
+    * - The compiler emits a full normalized config, not a sparse patch.
+    * - Removed source properties become explicit defaults/nulls.
+    */
+   _buildRuntimeViewportConfig(utomata, name, def) {
+      const props = def.props || {};
+
+      const slotsFromCompiler = this._makeSlotsFromDefaults("viewport", props);
+
+      const program = buildViewportProgram({
+         utomata,
+         viewportName: name,
+         def: {
+            ...def,
+            props,
+            slotsFromCompiler,
+         },
+      });
+
+      program.__source = "compiler";
+
+      return {
+         name,
+         program: program.spec,
+         __compiledDef: def,
+      };
+   }
+
+   // =====================================================================
+   // Phase 1: text parsing (blocks + defs, NO ASTs)
+   // =====================================================================
+   /**
+    * Parse full source text into a *text model*:
+    *   - uniforms / aliases / fields / formations / viewports
+    *   - each block contains raw slices for all properties
+    *   - includes syntax-level errors only (missing braces, ';', etc.)
+    *
+    * Phase 1: text-level only, no ASTs.
+    *
+    * IMPORTANT:
+    *   Before parsing block bodies, we ask UtoSourceIndex to assert top-level
+    *   block ranges. This keeps block detection in one structural scanner
+    *   instead of duplicating newline/sigil heuristics here.
+    *
+    * @param {string} src
+    * @returns {ProgramTextModel}
+    */
+   _parseProgramTextModel(src) {
+
+      /** @type {ProgramTextModel} */
+      const model = {
+         source: src,
+         uniforms: {},
+         aliases: {},
+         fields: {},
+         formations: {},
+         viewports: {},
+         triggers: {},
+         errors: []
+      };
+
+
+      const errors = model.errors;
+      const len = src.length;
+
+      // Phase 0.5: use the source-index scanner as the authoritative source
+      // of top-level block ranges for this expanded compiler source.
+      const ranges = this._topLevelRangesFromSourceIndex(src);
+
+      for (const range of ranges) {
+         const { start, end } = range;
+         if (start >= end || start < 0 || end > len) continue;
+
+         const declStart = start;   // we start at the sigil
+         const localLen = end;      // upper bound for this def
+         let i = start;
+         const ch = src[i];
+
+         if (ch === "$") {
+            this._parseUniformDecl(src, localLen, i, declStart, model, errors, range);
+            continue;
+         }
+
+
+         if (ch === "^") {
+            this._parseViewportDecl(src, localLen, i, declStart, model, errors, range);
+            continue;
+         }
+
+         if (ch === "#" || ch === "~") {
+            this._parseFieldOrFormationDecl(src, localLen, i, declStart, ch, model, errors, range);
+            continue;
+         }
+
+         if (ch === "@") {
+            this._parseTriggerDecl(src, localLen, i, declStart, model, errors, range);
+            continue;
+         }
+
+         // If a range somehow starts with something else, we ignore it.
+      }
+
+      return model;
+   }
+
+   /**
+    * Phase 0.5: extract compiler parser ranges from the same source-index
+    * block scanner used by tooling. The compiler still owns body/property
+    * parsing, but top-level block assertion is centralized here.
+    *
+    * @param {string} src
+    * @returns {{start:number, end:number}[]}
+    */
+   _topLevelRangesFromSourceIndex(src) {
+      const index = UtoSourceIndex.fromSource(src);
+      return (index.blocks || []).map((block) => ({
+         start: block.from,
+         end: block.to,
+         sourceBlockId: block.id,
+         structurallySound: block.structurallySound !== false,
+         structuralStatus: block.structuralStatus || "complete",
+         structuralErrors: Array.isArray(block.structuralErrors)
+            ? block.structuralErrors
+            : [],
+      }));
+   }
+
+   _attachStructuralMeta(target, range) {
+      if (!target || !range) return target;
+      target.sourceBlockId = range.sourceBlockId || null;
+      target.structurallySound = range.structurallySound !== false;
+      target.structuralStatus = range.structuralStatus || "complete";
+      target.structuralErrors = Array.isArray(range.structuralErrors)
+         ? range.structuralErrors
+         : [];
+      return target;
+   }
+
+   /* ===================================================================== */
+   /* Helpers: character classes, skipping, scanning                        */
+   /* ===================================================================== */
+
+   _isIdentStart(c) {
+      return /[A-Za-z_]/.test(c);
+   }
+
+   _isIdentChar(c) {
+      return /[A-Za-z0-9_]/.test(c);
+   }
+
+   _skipWhitespace(src, len, idx) {
+      while (idx < len && /\s/.test(src[idx])) idx++;
+      return idx;
+   }
+
+   _skipWhitespaceAndComments(src, len, idx) {
+      for (; ;) {
+         idx = this._skipWhitespace(src, len, idx);
+         if (idx >= len) break;
+
+         // // comment → skip to end of line
+         if (src[idx] === "/" && src[idx + 1] === "/") {
+            while (idx < len && src[idx] !== "\n") idx++;
+            continue;
+         }
+         break;
+      }
+      return idx;
+   }
+
+   _scanIdent(src, len, idx) {
+      if (idx >= len || !this._isIdentStart(src[idx])) return null;
+      const start = idx;
+      idx++;
+      while (idx < len && this._isIdentChar(src[idx])) idx++;
+      return { name: src.slice(start, idx), end: idx };
+   }
+
+   _scanUntilSemicolon(src, startIdx, limit) {
+      const end = src.indexOf(";", startIdx);
+      if (end === -1 || end > limit) {
+         return { end: limit, hasSemicolon: false };
+      }
+      return { end, hasSemicolon: true };
+   }
+
+   _findMatchingBrace(src, len, openIndex) {
+      let depth = 0;
+      for (let j = openIndex; j < len; j++) {
+         const ch = src[j];
+         if (ch === "{") depth++;
+         else if (ch === "}") {
+            depth--;
+            if (depth === 0) return j;
+         }
+      }
+      return -1;
+   }
+
+   _findMatchingDelim(src, len, openIndex, openChar, closeChar) {
+      let depth = 0;
+
+      for (let i = openIndex; i < len; i++) {
+         const ch = src[i];
+
+         if (ch === openChar) {
+            depth++;
+         } else if (ch === closeChar) {
+            depth--;
+            if (depth === 0) return i;
+         }
+      }
+
+      return -1;
+   }
+
+   _findMatchingParen(src, len, openIndex) {
+      return this._findMatchingDelim(src, len, openIndex, "(", ")");
+   }
+
+
+   /* ===================================================================== */
+   /* $uniformName = expr;                                                  */
+   /* ===================================================================== */
+
+   _parseUniformDecl(src, len, i, declStart, model, errors, range = null) {
+      // NOTE: i points at '$' on entry
+      i++; // skip '$'
+      const id = this._scanIdent(src, len, i);
+      if (!id) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind: "uniform",
+            message: "Expected uniform name after '$'",
+            from: declStart,
+            to: i + 1,
+         }));
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+      const name = id.name;
+      i = id.end;
+
+      i = this._skipWhitespaceAndComments(src, len, i);
+      if (src[i] !== "=") {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind: "uniform",
+            name,
+            propName: "value",
+            message: `Expected '=' after $${name}`,
+            from: declStart,
+            to: i + 1,
+         }));
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      i++; // skip '='
+      i = this._skipWhitespaceAndComments(src, len, i);
+      const exprStart = i;
+
+      const { end: exprEndRaw, hasSemicolon } = this._scanUntilSemicolon(src, i, len);
+      const exprEnd = exprEndRaw;
+      const expr = src.slice(exprStart, exprEnd).trim();
+      const defEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
+
+      if (!hasSemicolon) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind: "uniform",
+            name,
+            propName: "value",
+            message: `Missing ';' after uniform ${name}`,
+            from: exprStart,
+            to: exprEnd,
+         }));
+      }
+
+      model.uniforms[name] = this._attachStructuralMeta({
+         kind: "uniform",
+         name,
+         src: expr,
+         start: declStart,
+         end: defEnd,
+         exprStart,
+         exprEnd,
+      }, range);
+
+      return defEnd;
+   }
+
+   /* ===================================================================== */
+   /* @triggerName(...) { ... }                                              */
+   /* ===================================================================== */
+
+   _parseTriggerDecl(src, len, i, declStart, model, errors, range = null) {
+
+      const entityKind = "trigger";
+
+      // NOTE: i points at '@'
+      i++; // skip '@'
+
+      const id = this._scanIdent(src, len, i);
+      if (!id) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            message: `Expected trigger name after '@'`,
+            from: declStart,
+            to: i + 1,
+         }));
+
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const blockName = id.name;
+      i = id.end;
+
+      i = this._skipWhitespaceAndComments(src, len, i);
+
+      if (src[i] !== "(") {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Expected '(' after @${blockName}`,
+            from: declStart,
+            to: i + 1,
+         }));
+
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const parenOpen = i;
+      const parenClose = this._findMatchingParen
+         ? this._findMatchingParen(src, len, parenOpen)
+         : this._findMatchingDelim(src, len, parenOpen, "(", ")");
+
+      if (parenClose === -1) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Unmatched '(' for @${blockName}`,
+            from: declStart,
+            to: len,
+         }));
+
+         return len;
+      }
+
+      i = parenClose + 1;
+      i = this._skipWhitespaceAndComments(src, len, i);
+
+      if (src[i] !== "{") {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Expected '{' after @${blockName}(...)`,
+            from: declStart,
+            to: i + 1,
+         }));
+
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const braceOpen = i;
+      const braceClose = this._findMatchingBrace(src, len, braceOpen);
+
+      if (braceClose === -1) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Unmatched '{' for @${blockName}`,
+            from: declStart,
+            to: len,
+         }));
+
+         return len;
+      }
+
+      const fullStart = declStart;
+      const fullEnd = braceClose + 1;
+
+      const predicateStart = parenOpen + 1;
+      const predicateEnd = parenClose;
+      const bodyStart = braceOpen + 1;
+      const bodyEnd = braceClose;
+
+      const fullSrc = src.slice(fullStart, fullEnd);
+      const predicateSrc = src.slice(predicateStart, predicateEnd);
+      const bodySrc = src.slice(bodyStart, bodyEnd);
+
+      model.triggers[blockName] = this._attachStructuralMeta({
+         kind: "trigger",
+         name: blockName,
+
+         // Full block, suitable for TriggerParser.
+         src: fullSrc,
+
+         start: fullStart,
+         end: fullEnd,
+
+         predicate: {
+            src: predicateSrc,
+            start: predicateStart,
+            end: predicateEnd,
+         },
+
+         body: {
+            src: bodySrc,
+            start: bodyStart,
+            end: bodyEnd,
+         },
+      }, range);
+
+      return fullEnd;
+   }
+
+
+   /* ===================================================================== */
+   /* ^viewportName { ... }                                                 */
+   /* ===================================================================== */
+
+   _parseViewportDecl(src, len, i, declStart, model, errors, range = null) {
+      const entityKind = "viewport";
+
+      // NOTE: i points at '^'
+      i++; // skip '^'
+      const id = this._scanIdent(src, len, i);
+      if (!id) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            message: "Expected viewport name after '^'",
+            from: declStart,
+            to: i + 1,
+         }));
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const blockName = id.name;
+      i = id.end;
+
+      i = this._skipWhitespaceAndComments(src, len, i);
+      if (src[i] !== "{") {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Expected '{' after ^${blockName}`,
+            from: declStart,
+            to: i + 1,
+         }));
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const braceOpen = i;
+      const braceClose = this._findMatchingBrace(src, len, braceOpen);
+      const hasClosingBrace = braceClose !== -1;
+      if (!hasClosingBrace) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Unmatched '{' for ^${blockName}`,
+            from: declStart,
+            to: len,
+         }));
+      }
+
+      const fullStart = declStart;
+      const fullEnd = hasClosingBrace ? braceClose + 1 : len;
+      const bodyStart = braceOpen + 1;
+      const bodyEnd = hasClosingBrace ? braceClose : len;
+      const bodySrc = src.slice(bodyStart, bodyEnd);
+
+      /** @type {ViewportTextDef} */
+      const info = {
+         kind: entityKind,
+         name: blockName,
+         src: bodySrc,
+         start: fullStart,
+         end: fullEnd,
+         bodyStart,
+         bodyEnd,
+         props: {}, // propName -> { src, start, end }
+      };
+
+      // Parse "name = expr;" statements inside viewport block
+      let j = bodyStart;
+
+      while (j < bodyEnd) {
+         j = this._skipWhitespaceAndComments(src, len, j);
+         if (j >= bodyEnd) break;
+
+         const c2 = src[j];
+         if (!this._isIdentStart(c2)) {
+            // Junk – skip to end of line / ';'
+            const nl = src.indexOf("\n", j);
+            const semi = src.indexOf(";", j);
+            let skipTo = bodyEnd;
+            if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
+            if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            j = skipTo;
+            continue;
+         }
+
+         const propStart = j;
+         const propId = this._scanIdent(src, len, j);
+         if (!propId) break;
+         const propName = propId.name;
+         j = propId.end;
+
+         // Strict lexicon gate: only declared DSL spellings are authorable.
+         // Internal names and wrong-entity props (e.g. coordDom on a viewport)
+         // resolve to null and are rejected here.
+         const canonicalProp = resolvePropName("viewport", propName);
+         if (canonicalProp == null) {
+            errors.push(UtoSourceError.semantic({
+               stage: "parse",
+               entityKind,
+               name: blockName,
+               propName,
+               code: "UNKNOWN_PROPERTY",
+               message: `Unknown property '${propName}' in viewport '${blockName}'`,
+               from: propStart,
+               to: propId.end,
+            }));
+            const nl = src.indexOf("\n", j);
+            const semi = src.indexOf(";", j);
+            let skipTo = bodyEnd;
+            if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
+            if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            j = skipTo;
+            continue;
+         }
+
+         j = this._skipWhitespaceAndComments(src, len, j);
+         if (src[j] !== "=") {
+            const displayProp = diagnosticPropName("viewport", canonicalProp);
+            errors.push(UtoSourceError.syntax({
+               stage: "parse",
+               entityKind,
+               name: blockName,
+               propName: displayProp,
+               message: `Expected '=' after '${displayProp}' in viewport ${blockName}`,
+               from: j,
+               to: j + 1,
+            }));
+            const nl = src.indexOf("\n", j);
+            const semi = src.indexOf(";", j);
+            let skipTo = bodyEnd;
+            if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
+            if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            j = skipTo;
+            continue;
+         }
+
+         j++; // skip '='
+         j = this._skipWhitespaceAndComments(src, len, j);
+         const exprStart = j;
+
+         const { end: exprEndRaw, hasSemicolon } =
+            this._scanUntilSemicolon(src, j, bodyEnd);
+         const exprEnd = exprEndRaw;
+         const expr = src.slice(exprStart, exprEnd).trim();
+         const stmtEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
+
+         if (!hasSemicolon) {
+            const displayProp = diagnosticPropName("viewport", canonicalProp);
+            errors.push(UtoSourceError.syntax({
+               stage: "parse",
+               entityKind,
+               name: blockName,
+               propName: displayProp,
+               message: `Missing ';' after '${displayProp}' in viewport ${blockName}`,
+               from: exprStart,
+               to: exprEnd,
+            }));
+         }
+
+         const propInfo = {
+            src: expr,
+            start: exprStart,
+            end: exprEnd,
+         };
+
+         // Parse boundary: store under the internal name (DSL spelling -> key).
+         info.props[canonicalProp] = propInfo;
+
+         j = stmtEnd;
+      }
+
+      model.viewports[blockName] = this._attachStructuralMeta(info, range);
+
+      return fullEnd;
+   }
+
+   /* ===================================================================== */
+   /* #fieldName { ... } / ~formationName { ... }                           */
+   /* ===================================================================== */
+
+   _parseFieldOrFormationDecl(src, len, i, declStart, sigil, model, errors, range = null) {
+      const entityKind = sigil === "#" ? "field" : "formation";
+
+      // NOTE: i points at '#' or '~'
+      i++; // skip sigil
+      const id = this._scanIdent(src, len, i);
+      if (!id) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            message: `Expected ${entityKind} name after '${sigil}'`,
+            from: declStart,
+            to: i + 1,
+         }));
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const blockName = id.name;
+      i = id.end;
+
+      i = this._skipWhitespaceAndComments(src, len, i);
+      if (src[i] !== "{") {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Expected '{' after ${sigil}${blockName}`,
+            from: declStart,
+            to: i + 1,
+         }));
+         const nl = src.indexOf("\n", i);
+         return nl === -1 ? len : nl + 1;
+      }
+
+      const braceOpen = i;
+      const braceClose = this._findMatchingBrace(src, len, braceOpen);
+      const hasClosingBrace = braceClose !== -1;
+      if (!hasClosingBrace) {
+         errors.push(UtoSourceError.syntax({
+            stage: "parse",
+            entityKind,
+            name: blockName,
+            message: `Unmatched '{' for ${sigil}${blockName}`,
+            from: declStart,
+            to: len,
+         }));
+      }
+
+      const fullStart = declStart;
+      const fullEnd = hasClosingBrace ? braceClose + 1 : len;
+      const bodyStart = braceOpen + 1;
+      const bodyEnd = hasClosingBrace ? braceClose : len;
+      const bodySrc = src.slice(bodyStart, bodyEnd);
+
+      /** @type {FieldTextDef|FormationTextDef} */
+      const info = {
+         kind: entityKind,
+         name: blockName,
+         src: bodySrc,
+         start: fullStart,
+         end: fullEnd,
+         bodyStart,
+         bodyEnd,
+         // per-property slices:
+         size: null,
+         dim: null,
+         set: null,
+         run: null,
+         type: null,   // for formations (INSTANCE / SURFACE / etc.)
+         props: {},    // any other property: { propName: { src, start, end } }
+      };
+
+      // Parse "name = expr;" statements inside block
+      let j = bodyStart;
+
+      while (j < bodyEnd) {
+         j = this._skipWhitespaceAndComments(src, len, j);
+         if (j >= bodyEnd) break;
+
+         const c2 = src[j];
+         if (!this._isIdentStart(c2)) {
+            // Junk – skip to end of line / ';'
+            const nl = src.indexOf("\n", j);
+            const semi = src.indexOf(";", j);
+            let skipTo = bodyEnd;
+            if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
+            if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            j = skipTo;
+            continue;
+         }
+
+         const propStart = j;
+         const propId = this._scanIdent(src, len, j);
+         if (!propId) break;
+         const propName = propId.name;
+         j = propId.end;
+
+         // Strict lexicon gate: only declared DSL spellings are authorable.
+         // Internal names (color/position/scale → col/pos/scl) and unknown props
+         // resolve to null and are rejected here.
+         const canonicalProp = resolvePropName(entityKind, propName);
+         if (canonicalProp == null) {
+            errors.push(UtoSourceError.semantic({
+               stage: "parse",
+               entityKind,
+               name: blockName,
+               propName,
+               code: "UNKNOWN_PROPERTY",
+               message: `Unknown property '${propName}' in ${entityKind} '${blockName}'`,
+               from: propStart,
+               to: propId.end,
+            }));
+            const nl = src.indexOf("\n", j);
+            const semi = src.indexOf(";", j);
+            let skipTo = bodyEnd;
+            if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
+            if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            j = skipTo;
+            continue;
+         }
+
+         j = this._skipWhitespaceAndComments(src, len, j);
+         if (src[j] !== "=") {
+            const displayProp = diagnosticPropName(entityKind, canonicalProp);
+            errors.push(UtoSourceError.syntax({
+               stage: "parse",
+               entityKind,
+               name: blockName,
+               propName: displayProp,
+               message: `Expected '=' after '${displayProp}' in ${entityKind} ${blockName}`,
+               from: j,
+               to: j + 1,
+            }));
+            const nl = src.indexOf("\n", j);
+            const semi = src.indexOf(";", j);
+            let skipTo = bodyEnd;
+            if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
+            if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            j = skipTo;
+            continue;
+         }
+
+         j++; // skip '='
+         j = this._skipWhitespaceAndComments(src, len, j);
+         const exprStart = j;
+
+         const { end: exprEndRaw, hasSemicolon } =
+            this._scanUntilSemicolon(src, j, bodyEnd);
+         const exprEnd = exprEndRaw;
+         const expr = src.slice(exprStart, exprEnd).trim();
+         const stmtEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
+
+         if (!hasSemicolon) {
+            const displayProp = diagnosticPropName(entityKind, canonicalProp);
+            errors.push(UtoSourceError.syntax({
+               stage: "parse",
+               entityKind,
+               name: blockName,
+               propName: displayProp,
+               message: `Missing ';' after '${displayProp}' in ${entityKind} ${blockName}`,
+               from: exprStart,
+               to: exprEnd,
+            }));
+         }
+
+         const propInfo = {
+            src: expr,
+            start: exprStart,
+            end: exprEnd,
+         };
+
+         // Resolve the authored property name to its canonical form using the
+         // lexicon (e.g. authored `size` -> canonical `dim`).
+
+         if (canonicalProp === "dim") {
+            const incomingIsCanonical = propName === canonicalProp;
+
+            const nextSizeInfo = {
+               ...propInfo,
+               sourceName: propName,
+               aliasOf: incomingIsCanonical ? "size" : null,
+            };
+
+            const storedSource = info.size?.sourceName ?? null;
+            const storedIsCanonical = storedSource === canonicalProp;
+
+            // The canonical name (dim) wins over an alias (size) if both appear.
+            if (!incomingIsCanonical && storedIsCanonical) {
+               const displayCanonical = diagnosticPropName(entityKind, canonicalProp);
+               errors.push(UtoSourceError.warning({
+                  stage: "parse",
+                  entityKind,
+                  name: blockName,
+                  propName: displayCanonical,
+                  message: `${entityKind} ${blockName}: both ${displayCanonical} and ${propName} are defined; ${displayCanonical} wins`,
+                  from: exprStart,
+                  to: exprEnd,
+               }));
+            } else {
+               if (incomingIsCanonical && storedSource && !storedIsCanonical) {
+                  const displayCanonical = diagnosticPropName(entityKind, canonicalProp);
+                  errors.push(UtoSourceError.warning({
+                     stage: "parse",
+                     entityKind,
+                     name: blockName,
+                     propName: displayCanonical,
+                     message: `${entityKind} ${blockName}: both ${storedSource} and ${displayCanonical} are defined; ${displayCanonical} wins`,
+                     from: exprStart,
+                     to: exprEnd,
+                  }));
+               }
+
+               // Canonical internal property (+ mirror for transition).
+               info.size = nextSizeInfo;
+               info.dim = nextSizeInfo;
+            }
+         } else if (canonicalProp === "set") {
+            info.set = propInfo;
+         } else if (canonicalProp === "run") {
+            info.run = propInfo;
+         } else if (canonicalProp === "type") {
+            info.type = propInfo;
+         } else {
+            // Parse boundary: store under the internal name so every reader
+            // (which keys off internal names) sees the property regardless of
+            // its authored DSL spelling.
+            info.props[canonicalProp] = propInfo;
+         }
+
+         j = stmtEnd;
+      }
+
+      if (entityKind === "field") {
+         model.fields[blockName] = this._attachStructuralMeta(info, range);
+      } else {
+         model.formations[blockName] = this._attachStructuralMeta(info, range);
+      }
+
+      return fullEnd;
+   }
+
+   // =====================================================================
+   // Phase 2: AST compilation for changed blocks
+   // =====================================================================
+
+
+   /**
+ * Walk a single AST and produce semantic errors for unknown functions.
+ *
+ * @param {any} ast          - AST root
+ * @param {object} ctx       - context
+ *   - entityKind: "field" | "formation"
+ *   - entityName: string
+ *   - blockKind: "set" | "run" | slotName (e.g. "position")
+ *   - blockStart: number    // global char index where this block's src starts
+ *
+ * @returns {CompilerError[]}
+ */
+
+   /**
+    * Semantic pass over the compiledProgram: validate that all call targets are
+    * known DSL/WGSL functions and that bare identifiers resolve. The valid set
+    * is keyed off WGSL_FUNCTIONS / UTO_IDENTIFIERS — the same registry the
+    * backend emits from — so the compiler and backend agree on what's valid.
+    *
+    * This emits non-blocking `semantic` diagnostics by design. Utomata is
+    * live-coded: a bad symbol surfaces an error but never blocks
+    * the rest of the program. The offending block still applies and degrades
+    * gracefully at the backend (last-good kernel / emit-zero / #default),
+    * so detection and graceful degradation are deliberately separate concerns.
+    * Hard per-block gating (rejecting the block before it reaches the backend)
+    * is intentionally not done here — it would conflict with that model and is
+    * only worth revisiting as part of a full compiler error-pipeline overhaul.
+    *
+    * @param {any} compiledProgram
+    * @param {any} textModel
+    * @returns {CompilerError[]}
+    */
+   _checkUnknownFunctions(compiledProgram, textModel) {
+      const errs = [];
+
+      const fields = compiledProgram.fields || {};
+      const formations = compiledProgram.formations || {};
+
+      // ---- Fields: set + run -------------------------------------
+      for (const [name, fieldDef] of Object.entries(fields)) {
+         const tmField = textModel.fields?.[name] || {};
+         const tmSet = tmField.set || {};
+         const tmRun = tmField.run || {};
+
+         if (fieldDef.set?.ast) {
+            errs.push(
+               ...this._checkUnknownFunctionsInAST(fieldDef.set.ast, {
+                  entityKind: "field",
+                  entityName: name,
+                  blockKind: "set",
+                  blockStart: tmSet.start ?? 0,
+               })
+            );
+         }
+
+         if (fieldDef.run?.ast) {
+            errs.push(
+               ...this._checkUnknownFunctionsInAST(fieldDef.run.ast, {
+                  entityKind: "field",
+                  entityName: name,
+                  blockKind: "run",
+                  blockStart: tmRun.start ?? 0,
+               })
+            );
+         }
+      }
+
+      // ---- Formations: each slot prop (position, rotation, ...) ----------
+      for (const [name, formDef] of Object.entries(formations)) {
+         const tmForm = textModel.formations?.[name] || {};
+         const tmProps = tmForm.props || {};
+         const props = formDef.props || {};
+
+         for (const [slotName, slotDef] of Object.entries(props)) {
+            if (!slotDef?.ast) continue;
+
+            const tmSlot = tmProps[slotName] || {};
+            errs.push(
+               ...this._checkUnknownFunctionsInAST(slotDef.ast, {
+                  entityKind: "formation",
+                  entityName: name,
+                  blockKind: slotName,
+                  blockStart: tmSlot.start ?? 0,
+               })
+            );
+         }
+      }
+
+      return errs;
+   }
+
+   _checkAuthoringWarnings(compiledProgram, textModel) {
+      const warnings = [];
+      const fields = new Set(Object.keys(textModel.fields || {}));
+      const viewports = new Set(Object.keys(textModel.viewports || {}));
+
+      const warnInvalidEnum = ({
+         entityKind,
+         entityName,
+         propName,
+         enumKind,
+         rec,
+         fallback,
+      }) => {
+         if (!rec?.src) return;
+         if (normalizeEnum(enumKind, rec.src)) return;
+
+         const displayProp = diagnosticPropName(entityKind, propName);
+         const accepted = enumAcceptedNames(enumKind);
+         const acceptedText = accepted.length ? ` Expected: ${accepted.join(", ")}.` : "";
+         const displayFallback = enumDisplayName(enumKind, fallback);
+         warnings.push(UtoSourceError.warning({
+            stage: "authoring",
+            entityKind,
+            name: entityName,
+            propName: displayProp,
+            code: "INVALID_ENUM_VALUE",
+            message: `${entityKind} ${entityName}: invalid ${displayProp} value "${rec.src}", using default "${displayFallback}".${acceptedText}`,
+            from: rec.start,
+            to: rec.end,
+            extra: {
+               enum: enumKind,
+               value: rec.src,
+               fallback,
+               displayFallback,
+               accepted,
+            },
+         }));
+      };
+
+      const warnMissingRefs = ({ entityKind, entityName, propName, rec }) => {
+         if (!rec?.ast) return;
+
+         const displayProp = diagnosticPropName(entityKind, propName);
+         const seenFields = new Set();
+         const seenViewports = new Set();
+
+         UtoAST.walk(rec.ast, (node) => {
+            if (node.type === "lookup" || node.type === "fieldParam" || node.type === "reducer") {
+               const fieldName = node.fieldName;
+               // `<name>` (node.stream) is a data-stream reference, not a field —
+               // it resolves to a registered stream at bind time, so it is never
+               // a "missing field".
+               if (fieldName != null && !node.stream && !fields.has(fieldName)) seenFields.add(fieldName);
+            } else if (node.type === "viewportLookup") {
+               const viewportName = node.viewportName;
+               // ^default is infrastructure: always present at runtime but
+               // never declared in source (unlike #default, which IS injected
+               // as a declaration), so it must not trip the missing-reference
+               // warning.
+               if (
+                  viewportName != null &&
+                  viewportName !== DEFAULT_VIEWPORT_NAME &&
+                  !viewports.has(viewportName)
+               ) seenViewports.add(viewportName);
+            }
+         });
+
+         for (const fieldName of seenFields) {
+            warnings.push(UtoSourceError.warning({
+               stage: "authoring",
+               entityKind,
+               name: entityName,
+               propName: displayProp,
+               code: "MISSING_FIELD_REFERENCE",
+               message: `${entityKind} ${entityName}.${displayProp}: field #${fieldName} is not defined; using #${DEFAULT_FIELD_NAME} at runtime.`,
+               from: rec.start,
+               to: rec.end,
+               extra: { field: fieldName },
+            }));
+         }
+
+         for (const viewportName of seenViewports) {
+            warnings.push(UtoSourceError.warning({
+               stage: "authoring",
+               entityKind,
+               name: entityName,
+               propName: displayProp,
+               code: "MISSING_VIEWPORT_REFERENCE",
+               message: `${entityKind} ${entityName}.${displayProp}: viewport ^${viewportName} is not defined; using ^${DEFAULT_VIEWPORT_NAME} at runtime.`,
+               from: rec.start,
+               to: rec.end,
+               extra: { viewport: viewportName },
+            }));
+         }
+      };
+
+      // Numeric props: same loud-on-the-bus policy as enums. The
+      // _readField* readers still console.warn as a backstop, but the
+      // authoring warning is the one that reaches the diagnostics surface
+      // with a source range.
+      const warnInvalidInt = ({ entityKind, entityName, propName, rec, min, fallback }) => {
+         if (!rec?.src) return;
+         const n = parseInt(rec.src, 10);
+         if (Number.isFinite(n) && n >= min) return;
+
+         const displayProp = diagnosticPropName(entityKind, propName);
+         warnings.push(UtoSourceError.warning({
+            stage: "authoring",
+            entityKind,
+            name: entityName,
+            propName: displayProp,
+            code: "INVALID_NUMBER_VALUE",
+            message: `${entityKind} ${entityName}: invalid ${displayProp} value "${rec.src}", using default ${fallback ?? "(none)"}. Expected an integer >= ${min}.`,
+            from: rec.start,
+            to: rec.end,
+            extra: { value: rec.src, fallback, min },
+         }));
+      };
+
+      for (const [name, def] of Object.entries(compiledProgram.fields || {})) {
+         const props = def.props || {};
+
+         // Scale is project-locked:
+         // surface the coercion at AUTHORING time with a source range, not
+         // only as the runtime diagnostic Field._normalizeScale emits.
+         if (props.scale?.src != null && Number(props.scale.src) !== UTO_DEFAULTS.field.scale) {
+            warnings.push(UtoSourceError.warning({
+               stage: "authoring",
+               entityKind: "field",
+               name,
+               propName: "scale",
+               code: "SCALE_LOCKED",
+               message: `field ${name}: scale is locked to ${UTO_DEFAULTS.field.scale} in this version; "${props.scale.src}" is ignored.`,
+               from: props.scale.start,
+               to: props.scale.end,
+               extra: { value: props.scale.src, locked: UTO_DEFAULTS.field.scale },
+            }));
+         }
+
+         warnInvalidInt({ entityKind: "field", entityName: name, propName: "every", rec: props.every, min: 1, fallback: UTO_DEFAULTS.field.every });
+
+         warnInvalidEnum({ entityKind: "field", entityName: name, propName: "mode", enumKind: "mode", rec: props.mode, fallback: enumDefault("mode") });
+         warnInvalidEnum({ entityKind: "field", entityName: name, propName: "coordDom", enumKind: "coordDom", rec: props.coordDom, fallback: UTO_DEFAULTS.field.coordDom });
+         warnInvalidEnum({ entityKind: "field", entityName: name, propName: "stateDom", enumKind: "stateDom", rec: props.stateDom, fallback: UTO_DEFAULTS.field.stateDom });
+         warnInvalidEnum({ entityKind: "field", entityName: name, propName: "sample", enumKind: "sample", rec: props.sample, fallback: UTO_DEFAULTS.field.sample });
+         warnInvalidEnum({ entityKind: "field", entityName: name, propName: "bound", enumKind: "bound", rec: props.bound, fallback: UTO_DEFAULTS.field.bound });
+         warnMissingRefs({ entityKind: "field", entityName: name, propName: "set", rec: def.set });
+         warnMissingRefs({ entityKind: "field", entityName: name, propName: "run", rec: def.run });
+      }
+
+      for (const [name, def] of Object.entries(compiledProgram.formations || {})) {
+         const props = def.props || {};
+         warnInvalidEnum({ entityKind: "formation", entityName: name, propName: "type", enumKind: "formationType", rec: textModel.formations?.[name]?.type, fallback: UTO_DEFAULTS.formation.type });
+         warnInvalidEnum({ entityKind: "formation", entityName: name, propName: "primitive", enumKind: "shape", rec: props.primitive, fallback: UTO_DEFAULTS.formation.primitive });
+         warnInvalidEnum({ entityKind: "formation", entityName: name, propName: "rotationUnit", enumKind: "rotationUnit", rec: props.rotationUnit, fallback: UTO_DEFAULTS.formation.rotationUnit });
+
+         for (const [propName, rec] of Object.entries(props)) {
+            warnMissingRefs({ entityKind: "formation", entityName: name, propName, rec });
+         }
+      }
+
+      for (const [name, def] of Object.entries(compiledProgram.viewports || {})) {
+         for (const [propName, rec] of Object.entries(def.props || {})) {
+            warnMissingRefs({ entityKind: "viewport", entityName: name, propName, rec });
+         }
+      }
+
+      return warnings;
+   }
+
+   _checkUnknownFunctionsInAST(ast, ctx) {
+      const out = [];
+      if (!ast) return out;
+      const displayProp = diagnosticPropName(ctx.entityKind, ctx.blockKind);
+
+      UtoAST.walk(ast, (node) => {
+         // -------------------------------------------------
+         // 1) Function calls: same as before
+         // -------------------------------------------------
+         if (node.type === "call" && node.name) {
+            const fn = node.name;
+            if (!UTO_KNOWN_FUNCTIONS.has(fn)) {
+               const range = node.range || node.loc || {};
+               const localStart = range.from ?? range.start ?? null;
+               const localEnd = range.to ?? range.end ?? null;
+
+               const start = localStart != null
+                  ? ctx.blockStart + localStart
+                  : ctx.blockStart;
+
+               const end = localEnd != null
+                  ? ctx.blockStart + localEnd
+                  : start + fn.length;
+
+               out.push(UtoSourceError.semantic({
+                  stage: "function-check",
+                  entityKind: ctx.entityKind,
+                  name: ctx.entityName,
+                  propName: displayProp,
+                  code: "UNKNOWN_FUNCTION",
+                  message: `Unknown function '${fn}' in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+                  from: start,
+                  to: end,
+                  extra: { function: fn },
+               }));
+            }
+            return; // done with this node
+         }
+
+         // -------------------------------------------------
+         // 2) Free identifiers: unknown variables
+         // -------------------------------------------------
+         if (node.type === "identifier" && typeof node.name === "string") {
+            const name = node.name;
+
+            // Skip uniform syntax ($time, etc.) – handled elsewhere
+            if (name.startsWith("$")) return;
+
+            // Skip macro-style names (&A, etc.). At this stage, they shouldn't
+            // really appear, but if they do we don't treat them as variables.
+            if (name.startsWith("&")) return;
+
+            // Built-in identifiers (cell, coord, etc.)
+            if (UTO_IDENTIFIERS.has(name)) return;
+
+            // If you later add real local variables / parameters,
+            // you can extend this with a context-specific "allowedNames" set.
+
+            // Otherwise: this is an unknown variable
+            const range = node.range || node.loc || {};
+            const localStart = range.from ?? range.start ?? null;
+            const localEnd = range.to ?? range.end ?? null;
+
+            const start = localStart != null
+               ? ctx.blockStart + localStart
+               : ctx.blockStart;
+
+            const end = localEnd != null
+               ? ctx.blockStart + localEnd
+               : start + name.length;
+
+            out.push(UtoSourceError.semantic({
+               stage: "identifier-check",
+               entityKind: ctx.entityKind,
+               name: ctx.entityName,
+               propName: displayProp,
+               code: "UNKNOWN_IDENTIFIER",
+               message: `Unknown identifier '${name}' in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+               from: start,
+               to: end,
+               extra: { identifier: name },
+            }));
+         }
+      });
+
+      return out;
+   }
+   /**
+    * Given a textModel and previous compiled program, compile only the
+    * blocks whose *text* changed (ignoring trivial whitespace in exprs).
+    *
+    * @param {ProgramTextModel} textModel
+    * @param {CompiledProgram} prevGood
+    * @returns {{
+    *   compiledBlocks: Partial<CompiledProgram>,
+    *   errors: CompilerError[]
+    * }}
+    */
+
+   /**
+    * Given a textModel and previous compiled program, compile only the
+    * blocks whose *text* changed (ignoring trivial whitespace in exprs).
+    *
+    * @param {ProgramTextModel} textModel
+    * @param {CompiledProgram} prevGood
+    * @returns {{
+    *   compiledBlocks: Partial<CompiledProgram>,
+    *   errors: CompilerError[]
+    * }}
+    */
+   _compileBlocksToAST(textModel, prevGood) {
+
+      // All AST / numeric / symbol errors for this compile step
+      const errors = [];
+
+      /** @type {CompiledProgram} */
+      const compiledBlocks = UtoCompiler._makeEmptyCompiledProgram(textModel.source);
+
+      // Known symbol sets – start with last-good program
+      const knownAliases = new Set(Object.keys(prevGood.aliases || {}));
+      const knownUniforms = new Set(Object.keys(prevGood.uniforms || {}));
+
+      const structuralMeta = (def) => ({
+         sourceBlockId: def?.sourceBlockId || null,
+         structurallySound: def?.structurallySound !== false,
+         structuralStatus: def?.structuralStatus || "complete",
+         structuralErrors: Array.isArray(def?.structuralErrors)
+            ? def.structuralErrors
+            : [],
+      });
+
+      // Small helper to normalize AST errors into our error shape
+      const pushAstErrors = (ast, {
+         entityKind,
+         blockName,
+         propName,
+         baseStart
+      }) => {
+         if (!ast || !Array.isArray(ast.errors) || !ast.errors.length) return;
+         const displayProp = diagnosticPropName(entityKind, propName);
+
+         for (const e of ast.errors) {
+            const r = e.range || {};
+            const localFrom = typeof r.from === "number" ? r.from : 0;
+            const localTo = typeof r.to === "number" ? r.to : 0;
+
+            errors.push(new UtoSourceError({
+               kind: e.kind || "semantic",
+               stage: e.stage || "ast",
+               entityKind,
+               name: blockName,
+               propName: displayProp,
+               code: e.code,
+               message: e.message,
+               severity: e.severity || "error",
+               extra: e.extra,
+               from: baseStart + localFrom,
+               to: baseStart + localTo
+            }));
+         }
+      };
+
+      /**
+       * Text-level scan for &alias and $uniform references in a single expression.
+       * Emits compiler errors for unknown names and returns `true` if any error.
+       */
+      /**
+ * Text-level scan for &alias and $uniform references in a single expression.
+ * Emits compiler errors for unknown or malformed symbols and returns `true`
+ * if any error was found.
+ */
+      const scanSymbolRefs = (expr, {
+         entityKind,
+         blockName,
+         propName,
+         baseStart
+      }) => {
+         if (!expr || typeof expr !== "string") return false;
+
+         let hasError = false;
+         const displayProp = diagnosticPropName(entityKind, propName);
+
+         // ----------------------------------------------------
+         // 1) Well-formed alias references: &name
+         // ----------------------------------------------------
+         const aliasRe = /&([A-Za-z_][A-Za-z0-9_]*)/g;
+         let m;
+         while ((m = aliasRe.exec(expr)) !== null) {
+            const aliasName = m[1];
+            if (!knownAliases.has(aliasName)) {
+               const localFrom = m.index;
+               const localTo = m.index + m[0].length;
+
+               errors.push(UtoSourceError.semantic({
+                  stage: "resolve",
+                  entityKind,
+                  name: blockName,
+                  propName: displayProp,
+                  code: "UNKNOWN_ALIAS",
+                  message: `Unknown alias &${aliasName}`,
+                  extra: { alias: aliasName },
+                  from: baseStart + localFrom,
+                  to: baseStart + localTo
+               }));
+
+               hasError = true;
+            }
+         }
+
+         // ----------------------------------------------------
+         // 2) Malformed alias refs: a bare '&' not followed by an identifier
+         //    e.g. "&", "& ", "&+", etc. This is exactly your half-typed case.
+         // ----------------------------------------------------
+         const bareAliasRe = /&(?=[^A-Za-z_]|$)/g;
+         while ((m = bareAliasRe.exec(expr)) !== null) {
+            const localFrom = m.index;
+            const localTo = m.index + 1; // just the '&'
+
+            errors.push(UtoSourceError.syntax({
+               stage: "resolve",
+               entityKind,
+               name: blockName,
+               propName: displayProp,
+               code: "MALFORMED_ALIAS",
+               message: "Incomplete alias reference '&' (expected &name)",
+               from: baseStart + localFrom,
+               to: baseStart + localTo
+            }));
+
+            hasError = true;
+         }
+
+         // ----------------------------------------------------
+         // 3) Uniform references: $name
+         // ----------------------------------------------------
+         const uniRe = /\$([A-Za-z_][A-Za-z0-9_]*)/g;
+         while ((m = uniRe.exec(expr)) !== null) {
+            const uniName = m[1];
+            if (!knownUniforms.has(uniName)) {
+               const localFrom = m.index;
+               const localTo = m.index + m[0].length;
+
+               errors.push(UtoSourceError.semantic({
+                  stage: "resolve",
+                  entityKind,
+                  name: blockName,
+                  propName: displayProp,
+                  code: "UNKNOWN_UNIFORM",
+                  message: `Unknown uniform $${uniName}`,
+                  extra: { uniform: uniName },
+                  from: baseStart + localFrom,
+                  to: baseStart + localTo
+               }));
+
+               hasError = true;
+            }
+         }
+
+         return hasError;
+      };
+
+      // -------------------------------------------------------
+      // Uniforms: numeric validation only (no AST)
+      // -------------------------------------------------------
+      for (const [name, u] of Object.entries(textModel.uniforms)) {
+         const value = UtoCompiler._parseUniformLiteral(u.src, {
+            entityKind: "uniform",
+            name,
+            propName: "value",
+            from: u.exprStart,
+            to: u.exprEnd,
+            errors
+         });
+
+         if (!value) {
+            // Invalid uniform literal → error already recorded; keep last-good
+            continue;
+         }
+
+         compiledBlocks.uniforms[name] = {
+            kind: "uniform",
+            name,
+            src: u.src,
+            start: u.start,
+            end: u.end,
+            value,
+            ...structuralMeta(u),
+         };
+
+         // NEW: this uniform is now a known symbol for later expressions
+         knownUniforms.add(name);
+      }
+
+
+      // -------------------------------------------------------
+      // Fields: size + set/run AST + raw props
+      // -------------------------------------------------------
+      for (const [name, f] of Object.entries(textModel.fields)) {
+         // 1) size: numeric only
+         let sizeValue = null;
+         if (f.size) {
+            sizeValue = UtoCompiler._parseSizeLiteral(f.size.src, {
+               entityKind: "field",
+               name,
+               propName: "dim",
+               from: f.size.start,
+               to: f.size.end,
+               errors
+            });
+
+            if (!sizeValue) {
+               // size syntax error → we already have an error entry; skip this field
+               continue;
+            }
+         } else {
+            // Default size if not specified
+            sizeValue = [1, 1, 1];
+         }
+
+         // 2) set / run ASTs
+         const setInfo = f.set || null;
+         const runInfo = f.run || null;
+
+         let setCompiled = null;
+         let runCompiled = null;
+         let fieldHasError = false;
+
+         if (setInfo) {
+            const expr = setInfo.src || DEFAULT_FIELD_EXPR;
+            const ast = UtoAST.parse(expr || DEFAULT_FIELD_EXPR);
+
+            if (ast.errors && ast.errors.length) {
+               fieldHasError = true;
+               pushAstErrors(ast, {
+                  entityKind: "field",
+                  blockName: name,
+                  propName: "set",
+                  baseStart: setInfo.start
+               });
+            } else {
+               const badRefs = scanSymbolRefs(expr, {
+                  entityKind: "field",
+                  blockName: name,
+                  propName: "set",
+                  baseStart: setInfo.start
+               });
+
+               if (badRefs) {
+                  fieldHasError = true;
+               } else {
+                  setCompiled = { src: expr, ast, start: setInfo.start, end: setInfo.end };
+               }
+            }
+         }
+
+         if (runInfo) {
+            const expr = runInfo.src || DEFAULT_FIELD_EXPR;
+            const ast = UtoAST.parse(expr || DEFAULT_FIELD_EXPR);
+
+            if (ast.errors && ast.errors.length) {
+               fieldHasError = true;
+               pushAstErrors(ast, {
+                  entityKind: "field",
+                  blockName: name,
+                  propName: "run",
+                  baseStart: runInfo.start
+               });
+            } else {
+               const badRefs = scanSymbolRefs(expr, {
+                  entityKind: "field",
+                  blockName: name,
+                  propName: "run",
+                  baseStart: runInfo.start
+               });
+
+               if (badRefs) {
+                  fieldHasError = true;
+               } else {
+                  runCompiled = { src: expr, ast, start: runInfo.start, end: runInfo.end };
+               }
+            }
+         }
+
+         if (fieldHasError) {
+            // Any AST or symbol error in set/run → skip this field, keep last-good
+            continue;
+         }
+
+         compiledBlocks.fields[name] = {
+            kind: "field",
+            name,
+            start: f.start,
+            end: f.end,
+            ...structuralMeta(f),
+            size: {
+               value: sizeValue,
+               src: f.size ? f.size.src : null,
+               start: f.size ? f.size.start : f.start,
+               end: f.size ? f.size.end : f.start
+            },
+            set: setCompiled,
+            run: runCompiled,
+            // Raw props (rate, etc.). They’re scalar/strings, not AST-parsed here.
+            props: f.props || {}
+         };
+      }
+
+      // -------------------------------------------------------
+      // Formations: size + type + props (selected props get AST)
+      // -------------------------------------------------------
+      for (const [name, fm] of Object.entries(textModel.formations)) {
+         // 1) size
+         let sizeValue = null;
+         if (fm.size) {
+            sizeValue = UtoCompiler._parseSizeLiteral(fm.size.src, {
+               entityKind: "formation",
+               name,
+               propName: "dim",
+               from: fm.size.start,
+               to: fm.size.end,
+               errors
+            });
+
+            if (!sizeValue) {
+               // size syntax error → already recorded; skip this formation
+               continue;
+            }
+         } else {
+            sizeValue = [1, 1, 1];
+         }
+
+         // 2) type (INSTANCE, SURFACE, etc.) – pure string for now
+         const typeSrc = fm.type ? fm.type.src.trim() : null;
+
+         // 3) props: some are expressions → AST, others left as strings
+         const expressionProps = new Set(FORMATION_EXPR_SLOTS);
+
+         const compiledProps = {};
+         let formationHasError = false;
+
+         for (const [propName, p] of Object.entries(fm.props || {})) {
+            const expr = p.src || "";
+
+            if (!expr.trim()) {
+               compiledProps[propName] = {
+                  src: expr,
+                  ast: null,
+                  start: p.start,
+                  end: p.end
+               };
+               continue;
+            }
+
+            if (!expressionProps.has(propName)) {
+               // Non-expression props stay as raw strings
+               compiledProps[propName] = {
+                  src: expr,
+                  ast: null,
+                  start: p.start,
+                  end: p.end
+               };
+               continue;
+            }
+
+            const ast = UtoAST.parse(expr || DEFAULT_FIELD_EXPR);
+            if (ast.errors && ast.errors.length) {
+               formationHasError = true;
+               pushAstErrors(ast, {
+                  entityKind: "formation",
+                  blockName: name,
+                  propName,
+                  baseStart: p.start
+               });
+            } else {
+               const badRefs = scanSymbolRefs(expr, {
+                  entityKind: "formation",
+                  blockName: name,
+                  propName,
+                  baseStart: p.start
+               });
+
+               if (badRefs) {
+                  formationHasError = true;
+               } else {
+                  compiledProps[propName] = {
+                     src: expr,
+                     ast,
+                     start: p.start,
+                     end: p.end
+                  };
+               }
+            }
+         }
+
+         if (formationHasError) {
+            // Any AST or symbol error in these props → skip this formation
+            continue;
+         }
+
+         compiledBlocks.formations[name] = {
+            kind: "formation",
+            name,
+            start: fm.start,
+            end: fm.end,
+            ...structuralMeta(fm),
+            size: {
+               value: sizeValue,
+               src: fm.size ? fm.size.src : null,
+               start: fm.size ? fm.size.start : fm.start,
+               end: fm.size ? fm.size.end : fm.start
+            },
+            type: typeSrc,
+            props: compiledProps
+         };
+      }
+
+      // -------------------------------------------------------
+      // Viewports: props (all props are expression ASTs)
+      // -------------------------------------------------------
+      if (textModel.viewports) {
+         for (const [name, vp] of Object.entries(textModel.viewports)) {
+            const compiledProps = {};
+            let viewportHasError = false;
+
+            for (const [propName, p] of Object.entries(vp.props || {})) {
+               const expr = p.src || "";
+
+               // Allow empty expressions (treat as "not set")
+               if (!expr.trim()) {
+                  compiledProps[propName] = {
+                     src: expr,
+                     ast: null,
+                     start: p.start,
+                     end: p.end,
+                  };
+                  continue;
+               }
+
+               const ast = UtoAST.parse(expr || DEFAULT_FIELD_EXPR);
+
+               if (ast.errors && ast.errors.length) {
+                  viewportHasError = true;
+                  pushAstErrors(ast, {
+                     entityKind: "viewport",
+                     blockName: name,
+                     propName,
+                     baseStart: p.start,
+                  });
+                  continue;
+               }
+
+               const badRefs = scanSymbolRefs(expr, {
+                  entityKind: "viewport",
+                  blockName: name,
+                  propName,
+                  baseStart: p.start,
+               });
+
+               if (badRefs) {
+                  viewportHasError = true;
+                  continue;
+               }
+
+               compiledProps[propName] = {
+                  src: expr,
+                  ast,
+                  start: p.start,
+                  end: p.end,
+               };
+            }
+
+            if (viewportHasError) {
+               // Any AST or symbol error in these props → skip this viewport
+               continue;
+            }
+
+            compiledBlocks.viewports[name] = {
+               kind: "viewport",
+               name,
+               start: vp.start,
+               end: vp.end,
+               ...structuralMeta(vp),
+               props: compiledProps,
+            };
+         }
+      }
+
+      // -------------------------------------------------------
+      // Triggers: named scheduler predicates + actions
+      // -------------------------------------------------------
+      if (textModel.triggers) {
+         const validFields = Object.keys(textModel.fields || {});
+
+         // Trigger predicate properties and action verbs are sourced from the
+         // canonical lexicon (UTO.triggers) via the bridge.
+         const validTriggerProperties = getTriggerPredicateProps();
+         const validTriggerActions = getTriggerActionNames();
+
+         const triggerParser = new TriggerParser();
+         triggerParser.setValidFields(validFields.map(name => `#${name}`));
+         triggerParser.setValidProperties(validTriggerProperties);
+         triggerParser.setValidActions(validTriggerActions);
+
+         for (const [name, tr] of Object.entries(textModel.triggers)) {
+            const result = triggerParser.parse(tr.src || "");
+
+            const triggerErrors = result.errors || [];
+            const triggerWarnings = result.warnings || [];
+
+            let hasTriggerError = false;
+
+            for (const e of triggerErrors) {
+               hasTriggerError = true;
+               const isObject = e && typeof e === "object";
+
+               errors.push(new UtoSourceError({
+                  kind: isObject && e.kind ? e.kind : "syntax",
+                  stage: isObject && e.stage ? e.stage : "trigger",
+                  entityKind: "trigger",
+                  name,
+                  propName: isObject ? e.propName : null,
+                  code: isObject ? e.code : undefined,
+                  message: isObject ? e.message : String(e),
+                  severity: isObject && e.severity ? e.severity : "error",
+                  extra: isObject ? e.extra : undefined,
+
+                  // Fallback to whole trigger block until TriggerParser emits precise ranges.
+                  from: tr.start,
+                  to: tr.end
+               }));
+            }
+
+            for (const w of triggerWarnings) {
+               const isObject = w && typeof w === "object";
+               errors.push(new UtoSourceError({
+                  kind: isObject && w.kind ? w.kind : "warning",
+                  stage: isObject && w.stage ? w.stage : "trigger",
+                  entityKind: "trigger",
+                  name,
+                  propName: isObject ? w.propName : null,
+                  code: isObject ? w.code : undefined,
+                  message: isObject ? w.message : String(w),
+                  severity: isObject && w.severity ? w.severity : "warning",
+                  extra: isObject ? w.extra : undefined,
+                  from: tr.start,
+                  to: tr.end
+               }));
+            }
+
+            if (hasTriggerError) {
+               // Broken trigger block does not enter last-good compiled program.
+               continue;
+            }
+
+            if (!result.triggers || result.triggers.length !== 1) {
+               errors.push(UtoSourceError.syntax({
+                  stage: "trigger",
+                  entityKind: "trigger",
+                  name,
+                  code: "INVALID_TRIGGER_BLOCK",
+                  message: `Trigger @${name} did not produce exactly one trigger node`,
+                  from: tr.start,
+                  to: tr.end
+               }));
+
+               continue;
+            }
+
+            const node = result.triggers[0];
+
+            // Defensive consistency check. Since _parseTriggerDecl already names this
+            // block, do not allow the internal parser to disagree.
+            if (node.name !== name) {
+               errors.push(UtoSourceError.semantic({
+                  stage: "trigger",
+                  entityKind: "trigger",
+                  name,
+                  code: "TRIGGER_NAME_MISMATCH",
+                  message: `Trigger parser returned name "${node.name}" for block @${name}`,
+                  from: tr.start,
+                  to: tr.end
+               }));
+
+               continue;
+            }
+
+            // log(#F[...]) coordinates: one per axis of #F. A volume needs
+            // [x, y, z]; a flat field [x, y]; a single row [x] (or [x, y]).
+            const coordError = (node.actions || [])
+               .map((a) => logCoordsError(a, compiledBlocks.fields))
+               .find(Boolean);
+            if (coordError) {
+               errors.push(UtoSourceError.semantic({
+                  stage: "trigger",
+                  entityKind: "trigger",
+                  name,
+                  code: "LOG_COORDS",
+                  message: coordError,
+                  from: tr.start,
+                  to: tr.end
+               }));
+               continue;
+            }
+
+            compiledBlocks.triggers[name] = {
+               ...node,
+               start: tr.start,
+               end: tr.end,
+               src: tr.src,
+               ...structuralMeta(tr),
+            };
+         }
+      }
+
+      return {
+         compiledBlocks,
+         errors
+      };
+   }
+
+   // =====================================================================
+   // Phase 3: merge & diff
+   // =====================================================================
+
+   /**
+ * Merge prevGood + newly compiled blocks, and produce:
+ *  - nextProgram: new compiled program (last-good)
+ *  - updates: blocks that Utomata should (re)apply
+ *  - deletions: blocks that Utomata should delete
+ *
+ * For now we simply overwrite per name; later you can add structural
+ * comparison that ignores whitespace & shallow-equal checks.
+ *
+ * @param {CompiledProgram} prevGood
+ * @param {ProgramTextModel} textModel
+ * @param {CompiledProgram} compiledBlocks
+ */
+   _buildDiff(prevGood, textModel, compiledBlocks) {
+      /** @type {CompiledProgram} */
+      const nextProgram = {
+         source: textModel.source,
+         uniforms: { ...(prevGood.uniforms || {}) },
+         aliases: { ...(prevGood.aliases || {}) },
+         fields: { ...(prevGood.fields || {}) },
+         formations: { ...(prevGood.formations || {}) },
+         viewports: { ...(prevGood.viewports || {}) },
+         triggers: { ...(prevGood.triggers || {}) },
+         errors: [] // not used here
+      };
+
+      /** @type {CompilerUpdate[]} */
+      const updates = [];
+
+      /** @type {CompilerDeletion[]} */
+      const deletions = [];
+
+      // Map kind -> key on nextProgram
+      const sectionKey = (kind) => {
+         switch (kind) {
+            case "uniform": return "uniforms";
+            case "alias": return "aliases";
+            case "field": return "fields";
+            case "formation": return "formations";
+            case "viewport": return "viewports";
+            case "trigger": return "triggers";
+
+            default:
+               throw new Error(`UtoCompiler._buildDiff: unknown kind '${kind}'`);
+         }
+      };
+
+      // Helper to update one section.
+      const diffSection = (kind, prevMap, compiledMap, textMap) => {
+         const prev = prevMap || {};
+         const compiled = compiledMap || {};
+         const text = textMap || {};
+
+         const key = sectionKey(kind);
+
+         if (!nextProgram[key]) {
+            nextProgram[key] = {};
+         }
+
+         const prevNames = new Set(Object.keys(prev));
+         const newNames = new Set(Object.keys(text)); // what is present in TEXT
+
+         // 1) Deletions: existed in prev, no longer present in TEXT
+         for (const name of prevNames) {
+            if (!newNames.has(name)) {
+               delete nextProgram[key][name];
+               deletions.push({ kind, name });
+            }
+         }
+
+         // 2) Additions / changes:
+         // compiled only contains blocks that parsed + compiled cleanly.
+         // If a block is in text but missing in compiled, we keep last-good.
+         for (const [name, compiledDef] of Object.entries(compiled)) {
+            const prevDef = prev[name];
+
+            const changed =
+               !prevDef || !UtoCompiler._defsEqual(kind, prevDef, compiledDef);
+
+            if (changed) {
+               nextProgram[key][name] = compiledDef;
+               updates.push({ kind, name, def: compiledDef });
+            }
+         }
+      };
+
+      diffSection("uniform", prevGood.uniforms, compiledBlocks.uniforms, textModel.uniforms);
+      diffSection("alias", prevGood.aliases, compiledBlocks.aliases, textModel.aliases);
+      diffSection("field", prevGood.fields, compiledBlocks.fields, textModel.fields);
+      diffSection("formation", prevGood.formations, compiledBlocks.formations, textModel.formations);
+      diffSection("viewport", prevGood.viewports, compiledBlocks.viewports, textModel.viewports);
+      diffSection("trigger", prevGood.triggers, compiledBlocks.triggers, textModel.triggers);
+
+      return { nextProgram, updates, deletions };
+   }
+
+   // =====================================================================
+   // Helpers
+   // =====================================================================
+
+   static _makeEmptyTextModel(source = '') {
+      return {
+         source,
+         uniforms: {},
+         aliases: {},
+         fields: {},
+         formations: {},
+         viewports: {},
+         triggers: {},
+         errors: []
+      };
+   }
+
+   static _makeEmptyCompiledProgram(source = '') {
+      return {
+         source,
+         uniforms: {},
+         aliases: {},
+         fields: {},
+         formations: {},
+         viewports: {},
+         triggers: {},
+         errors: []
+      };
+   }
+
+   /**
+    * Parse uniform literal:
+    *   - (x,y,z) → [x,y,z]
+    *   - (x)     → [x,x,x]
+    *   - (x,y)   → [x,y,y]
+    */
+   static _parseUniformLiteral(expr, ctx) {
+      const { entityKind, name, propName, from, to, errors } = ctx;
+      const trimmed = String(expr ?? "").trim();
+
+      const fail = (message) => {
+         errors.push(UtoSourceError.syntax({
+            stage: "literal",
+            entityKind,
+            name,
+            propName,
+            message,
+            from,
+            to,
+         }));
+         return null;
+      };
+
+      const parenMatch = trimmed.match(/^\(([^)]*)\)\s*$/);
+      if (!parenMatch) {
+         return fail(`${entityKind} ${name} must be a numeric tuple like (x,y,z)`);
+      }
+
+      const parts = parenMatch[1]
+         .split(",")
+         .map(s => s.trim())
+         .filter(Boolean);
+
+      if (parts.length < 1 || parts.length > 3) {
+         return fail(`${entityKind} ${name}: tuple must have 1, 2, or 3 components`);
+      }
+
+      const nums = parts.map(p => Number(p));
+
+      if (nums.some(n => !Number.isFinite(n))) {
+         return fail(`${entityKind} ${name}: tuple must contain only numbers`);
+      }
+
+      return [
+         nums[0],
+         nums[1] ?? nums[0],
+         nums[2] ?? nums[1] ?? nums[0],
+      ];
+   }
+
+   /**
+ * Parse dimension literal:
+ *   - vec(x,y,z) → pad to 3; missing components default to 1
+ *   - (x,y,z)    → alias for vec(x,y,z)
+ *   - scalar N   → [N,1,1]
+ *
+ * Internally this still returns the old "size" value shape.
+ */
+   static _parseSizeLiteral(expr, ctx) {
+      const { entityKind, name, propName, from, to, errors } = ctx;
+      const trimmed = String(expr ?? "").trim();
+
+      const fail = (message) => {
+         errors.push(UtoSourceError.syntax({
+            stage: "literal",
+            entityKind,
+            name,
+            propName,
+            message,
+            from,
+            to,
+         }));
+         return null;
+      };
+
+      const parseParts = (inner) => {
+         const parts = inner
+            .split(",")
+            .map(s => s.trim())
+            .filter(Boolean);
+
+         if (parts.length < 1 || parts.length > 3) {
+            return {
+               ok: false,
+               message: `${entityKind} ${name}: size/dim vector must have 1, 2, or 3 components`,
+            };
+         }
+
+         const nums = parts.map(p => Number(p));
+
+         if (nums.some(n => Number.isNaN(n))) {
+            return {
+               ok: false,
+               message: `${entityKind} ${name}: size/dim vector must contain only numbers`,
+            };
+         }
+
+         return {
+            ok: true,
+            value: [
+               nums[0] ?? 1,
+               nums[1] ?? 1,
+               nums[2] ?? 1,
+            ],
+         };
+      };
+
+      // vec(...)
+      const vecMatch = trimmed.match(/^vec\s*\(([^)]*)\)\s*$/);
+      if (vecMatch) {
+         const parsed = parseParts(vecMatch[1]);
+         return parsed.ok
+            ? parsed.value
+            : fail(parsed.message);
+      }
+
+      // (...)
+      const parenMatch = trimmed.match(/^\(([^)]*)\)\s*$/);
+      if (parenMatch) {
+         const parsed = parseParts(parenMatch[1]);
+         return parsed.ok
+            ? parsed.value
+            : fail(parsed.message);
+      }
+
+      // scalar
+      if (/^[+-]?\d+(\.\d+)?$/.test(trimmed)) {
+         const n = Number(trimmed);
+         return [n, 1, 1];
+      }
+
+      return fail(
+         `${entityKind} ${name}: size/dim must be vec(...), (...), or a number literal`
+      );
+   }
+
+   // Collapse whitespace + trim
+   static _normSrc(s) {
+      return (s || "")
+         .replace(/\s+/g, " ")   // collapse all whitespace to single spaces
+         .trim();
+   }
+
+   // For numeric triples we already have value, but sometimes we want text
+   static _normSizeSrc(size) {
+      if (!size) return "";
+      if (size.src != null) {
+         return UtoCompiler._normSrc(size.src);
+      }
+      if (Array.isArray(size.value)) {
+         const [x, y, z] = size.value;
+         return `vec(${x ?? 1},${y ?? 1},${z ?? 1})`;
+      }
+      return "";
+   }
+
+   static _fieldSignature(def) {
+      if (!def) return "";
+
+      const sizeSig = UtoCompiler._normSizeSrc(def.size);
+
+      const setSrc = def.set ? UtoCompiler._normSrc(def.set.src) : "";
+      const runSrc = def.run ? UtoCompiler._normSrc(def.run.src) : "";
+
+      const props = def.props || {};
+      const propKeys = Object.keys(props).sort();
+      const propsSig = propKeys
+         .map(k => `${k}=${UtoCompiler._normSrc(props[k]?.src)}`)
+         .join("|");
+
+      return [
+         "field",
+         def.name || "",
+         `size:${sizeSig}`,
+         `set:${setSrc}`,
+         `run:${runSrc}`,
+         `props:${propsSig}`
+      ].join(";");
+   }
+
+   static _formationSignature(def) {
+      if (!def) return "";
+
+      const sizeSig = UtoCompiler._normSizeSrc(def.size);
+      const typeSig = UtoCompiler._normSrc(def.type || "");
+
+      const props = def.props || {};
+      const propKeys = Object.keys(props).sort();
+      const propsSig = propKeys
+         .map(k => `${k}=${UtoCompiler._normSrc(props[k]?.src)}`)
+         .join("|");
+
+      return [
+         "formation",
+         def.name || "",
+         `size:${sizeSig}`,
+         `type:${typeSig}`,
+         `props:${propsSig}`
+      ].join(";");
+   }
+
+   static _viewportSignature(def) {
+      if (!def) return "";
+
+      const props = def.props || {};
+      const propKeys = Object.keys(props).sort();
+
+      const propsSig = propKeys
+         .map(k => `${k}=${UtoCompiler._normSrc(props[k]?.src)}`)
+         .join("|");
+
+      return [
+         "viewport",
+         def.name || "",
+         `props:${propsSig}`
+      ].join(";");
+   }
+
+   static _uniformSignature(def) {
+      if (!def) return "";
+      const v = def.value || [];
+      // numeric-only; no need to normalize text
+      const x = Number(v[0] ?? 0);
+      const y = Number(v[1] ?? 0);
+      const z = Number(v[2] ?? 0);
+      return `uniform;${def.name || ""};${x},${y},${z}`;
+   }
+
+   static _aliasSignature(def) {
+      if (!def) return "";
+      const src = UtoCompiler._normSrc(def.src || "");
+      return `alias;${def.name || ""};${src}`;
+   }
+
+   static _defsEqual(kind, a, b) {
+      if (a === b) return true;
+      if (!a || !b) return false;
+
+      switch (kind) {
+         case "field":
+            return UtoCompiler._fieldSignature(a) === UtoCompiler._fieldSignature(b);
+
+         case "formation":
+            return UtoCompiler._formationSignature(a) === UtoCompiler._formationSignature(b);
+
+         case "viewport":
+            return UtoCompiler._viewportSignature(a) === UtoCompiler._viewportSignature(b);
+
+         case "uniform":
+            return UtoCompiler._uniformSignature(a) === UtoCompiler._uniformSignature(b);
+
+         case "alias":
+            return UtoCompiler._aliasSignature(a) === UtoCompiler._aliasSignature(b);
+
+         default:
+            return false;
+      }
+   }
+
+   // Helper: map a single index from expanded → raw source
+   static _remapIndex(indexMap, idx) {
+      if (!Array.isArray(indexMap) || indexMap.length === 0) return idx;
+      if (typeof idx !== "number" || !Number.isFinite(idx)) return idx;
+
+      let i = idx;
+      if (i < 0) i = 0;
+      if (i >= indexMap.length) i = indexMap.length - 1;
+
+      const mapped = indexMap[i];
+      return typeof mapped === "number" ? mapped : idx;
+   }
+
+   // Helper: map a {from,to} or {start,end} object
+   static _remapRange(indexMap, range) {
+      if (!range) return range;
+
+      const hasFromTo = ("from" in range) || ("to" in range);
+      const hasStartEnd = ("start" in range) || ("end" in range);
+
+      const fromIn = hasFromTo ? range.from : range.start;
+      const toIn = hasFromTo ? range.to : range.end;
+
+      const from = UtoCompiler._remapIndex(indexMap, fromIn ?? 0);
+      const to = UtoCompiler._remapIndex(indexMap, toIn ?? from);
+
+      const out = { ...range };
+
+      if (hasFromTo) {
+         out.from = from;
+         out.to = to;
+      }
+      if (hasStartEnd) {
+         out.start = from;
+         out.end = to;
+      }
+
+      return out;
+   }
+
+   /**
+    * Mutate error objects so their positional info (pos, start/end, from/to, range)
+    * is expressed in *raw* source indices instead of expanded indices.
+    */
+   _remapErrorsInPlace(errors, indexMap) {
+      if (!Array.isArray(errors) || !Array.isArray(indexMap) || indexMap.length === 0) {
+         return;
+      }
+
+      for (const err of errors) {
+         if (!err || typeof err !== "object") continue;
+         if (err.extra?.rawSourceCoords) continue;
+
+         // Single index fields
+         if (typeof err.pos === "number") {
+            err.pos = UtoCompiler._remapIndex(indexMap, err.pos);
+         }
+         if (typeof err.index === "number") {
+            err.index = UtoCompiler._remapIndex(indexMap, err.index);
+         }
+
+         // start/end
+         if (typeof err.start === "number" || typeof err.end === "number") {
+            const mapped = UtoCompiler._remapRange(indexMap, {
+               start: err.start,
+               end: err.end,
+            });
+            err.start = mapped.start;
+            err.end = mapped.end;
+         }
+
+         // from/to
+         if (typeof err.from === "number" || typeof err.to === "number") {
+            const mapped = UtoCompiler._remapRange(indexMap, {
+               from: err.from,
+               to: err.to,
+            });
+            err.from = mapped.from;
+            err.to = mapped.to;
+         }
+
+         // nested err.range
+         if (err.range && typeof err.range === "object") {
+            err.range = UtoCompiler._remapRange(indexMap, err.range);
+         }
+      }
+   }
+
+
+   /**
+    * Resolve the authored `mode` knob (F32/I32/F16/U8) into the internal field
+    * config pair { mode, store } — the single fan-out point. An authored-but-
+    * invalid spelling falls back to the default pair (the invalid spelling is
+    * surfaced separately by the authoring-time validator).
+    */
+   _readFieldNumericType(def) {
+      const raw = def.props?.mode?.src ?? null;
+      return resolveFieldMode(raw) ?? resolveFieldMode(null);
+   }
+
+   _readFieldScale(def) {
+      const raw = def.props?.scale?.src ?? null;
+      const fallback = UTO_DEFAULTS.field.scale;
+
+      if (raw == null) return fallback;
+
+      const n = Number(String(raw).trim().replace(/^["']|["']$/g, ""));
+
+      if (Number.isFinite(n) && Number.isInteger(n) && n > 0) return n;
+
+      console.warn(`[UtoCompiler] Invalid field scale "${raw}", falling back to ${fallback}.`);
+      return fallback;
+   }
+
+   /**
+    * Per-channel comparison tolerance for eql/lrg/sml. A vec3 (no scalar type):
+    *   eps = (0.001)             -> splat (0.001, 0.001, 0.001)
+    *   eps = (0.001, 0.001, 0.1) -> per channel
+    * A bare numeric is accepted and splat too. Channels are clamped to >= 0;
+    * unspecified channels (in a 2-tuple) keep the default tolerance.
+    */
+   _readFieldEps(def) {
+      const fallback = UTO_DEFAULTS.field.eps;
+      const src = (typeof def.props?.eps?.src === "string") ? def.props.eps.src.trim() : "";
+      if (!src) return [...fallback];
+
+      const m = src.match(/^\(([^)]*)\)$/);
+      const parts = (m ? m[1] : src)
+         .split(",")
+         .map((s) => Number(s.trim()))
+         .filter((n) => Number.isFinite(n));
+
+      if (parts.length === 0) return [...fallback];
+
+      const clamp = (n) => Math.max(0, n);
+      if (parts.length === 1) {
+         const v = clamp(parts[0]);
+         return [v, v, v];
+      }
+      return [
+         clamp(parts[0] ?? fallback[0]),
+         clamp(parts[1] ?? fallback[1]),
+         Number.isFinite(parts[2]) ? clamp(parts[2]) : fallback[2],
+      ];
+   }
+
+   _readFieldCoordDom(def) {
+      const raw = def.props?.coordDom?.src ?? null;
+      const fallback = UTO_DEFAULTS.field.coordDom;
+
+      if (raw == null) return fallback;
+
+      const v = normalizeEnum("coordDom", raw);
+      if (v) return v;
+
+      return fallback;
+   }
+
+   _readFieldStateDom(def) {
+      const raw = def.props?.stateDom?.src ?? null;
+      const fallback = UTO_DEFAULTS.field.stateDom;
+
+      if (raw == null) return fallback;
+
+      const v = normalizeEnum("stateDom", raw);
+      if (v) return v;
+
+      return fallback;
+   }
+
+   _readFieldSample(def) {
+      const raw = def.props?.sample?.src ?? null;
+      const fallback = UTO_DEFAULTS.field.sample;
+
+      if (raw == null) return fallback;
+
+      const v = normalizeEnum("sample", raw);
+      if (v) return v;
+
+      return fallback;
+   }
+
+   _readFieldBound(def) {
+      const raw = def.props?.bound?.src ?? null;
+      const fallback = UTO_DEFAULTS.field.bound;
+
+      if (raw == null) return fallback;
+
+      const v = normalizeEnum("bound", raw);
+      if (v) return v;
+
+      return fallback;
+   }
+
+
+   _readFieldEvery(def) {
+      // props are canonicalized to internal names at the scan boundary.
+      const raw = def.props?.every?.src ?? null;
+      const fallback = UTO_DEFAULTS.field.every;
+
+      if (raw == null) return fallback;
+
+      const n = parseInt(raw, 10);
+
+      if (Number.isFinite(n) && n >= 1) return n;
+
+      console.warn(`[UtoCompiler] Invalid every/rate "${raw}", falling back to ${fallback}.`);
+      return fallback;
+   }
+
+
+   // Instance-only formation props (internal names). Authoring any of these —
+   // or `shape` (-> primitive) — implies an instance formation.
+   static _INSTANCE_PROPS = ["iPos", "iRot", "iScl", "iPiv", "iGeo", "iRes", "primitive"];
+
+   _readFormationType(def) {
+      const raw = def.props?.type?.src ?? def.type ?? null;
+      const fallback = UTO_DEFAULTS.formation.type;
+
+      // Explicit `type` always wins.
+      if (raw != null) {
+         const v = normalizeEnum("formationType", raw);
+         if (v) return v;
+         return fallback;
+      }
+
+      // Implicit: any instance-only prop ⇒ INSTANCE (default quad grid);
+      // otherwise SURFACE.
+      const props = def.props || {};
+      if (UtoCompiler._INSTANCE_PROPS.some((p) => props[p] != null)) {
+         return "INSTANCE";
+      }
+
+      return fallback;
+   }
+
+   _readDim(def, {
+      fallback = [1, 1, 1],
+      label = "construct",
+   } = {}) {
+      const hasDim = !!(def.dim ?? def.props?.dim);
+      const hasSize = !!(def.size ?? def.props?.size);
+
+      const dimDef =
+         def.dim ??
+         def.props?.dim ??
+         def.size ??
+         def.props?.size ??
+         null;
+
+      if (hasDim && hasSize) {
+         console.warn(`[UtoCompiler] ${label} defines both dim and size; dim wins.`);
+      }
+
+      if (dimDef && Array.isArray(dimDef.value)) {
+         return [
+            dimDef.value[0] ?? fallback[0],
+            dimDef.value[1] ?? fallback[1],
+            dimDef.value[2] ?? fallback[2],
+         ];
+      }
+
+      return [...fallback];
+   }
+
+
+   // Read a static numeric vec3 from a formation prop's AST (a literal vector of
+   // scalars), falling back per-channel. Non-constant expressions fall back to
+   // the default — i_geo/i_res are static geometry params.
+   _readVec3Prop(prop, fallback = [0, 0, 0]) {
+      // Raw block props carry a `.src` string (e.g. "(1, 0.5, 0.2)"), not a
+      // pre-parsed AST. iGeo/iRes are static numeric tuples, so parse the
+      // literal directly. (Reading `.ast` here was the i_geo/i_res regression:
+      // it never matched, so custom geometry silently fell back to the default
+      // — which mirrors the QUAD preset, hence "reverts to default quad".)
+      const src = (typeof prop?.src === "string") ? prop.src.trim() : "";
+      const m = src.match(/^\(([^)]*)\)$/);
+      if (m) {
+         const parts = m[1].split(",").map((s) => Number(s.trim()));
+         return [
+            Number.isFinite(parts[0]) ? parts[0] : (fallback[0] ?? 0),
+            Number.isFinite(parts[1]) ? parts[1] : (fallback[1] ?? 0),
+            Number.isFinite(parts[2]) ? parts[2] : (fallback[2] ?? 0),
+         ];
+      }
+
+      // Back-compat: honour a pre-parsed AST vector if one is ever supplied.
+      const node = prop?.ast;
+      if (node && node.type === "vector" && Array.isArray(node.elements)) {
+         const out = [];
+         for (let i = 0; i < 3; i++) {
+            const el = node.elements[i];
+            const v = el && el.type === "scalar" ? parseFloat(el.value) : NaN;
+            out.push(Number.isFinite(v) ? v : (fallback[i] ?? 0));
+         }
+         return out;
+      }
+
+      return [...fallback];
+   }
+
+   _readViewportType(def) {
+      const raw =
+         def.props?.type?.src ??
+         def.kind ??
+         def.type ??
+         UTO_VIEWPORT_DEFAULTS.type ??
+         "VIEWPORT";
+
+      const v = String(raw || "")
+         .trim()
+         .replace(/^["']|["']$/g, "")
+         .toUpperCase();
+
+      return v || "VIEWPORT";
+   }
+
+   _readStringProp(prop, fallback = null) {
+      const raw = prop?.src ?? prop?.value ?? null;
+
+      if (raw == null) return fallback;
+
+      return String(raw)
+         .trim()
+         .replace(/^["']|["']$/g, "");
+   }
+
+   _readFormationRotationUnit(def) {
+      // props are canonicalized to internal names at the scan boundary.
+      const raw = def.props?.rotationUnit?.src ?? null;
+
+      if (raw == null) return UTO_DEFAULTS.formation.rotationUnit;
+
+      const v = normalizeEnum("rotationUnit", raw);
+      if (v) return v;
+
+      return UTO_DEFAULTS.formation.rotationUnit;
+   }
+
+   _readFormationCoordDom(def) {
+      const raw = def.props?.coordDom?.src ?? null;
+
+      if (raw == null) return UTO_DEFAULTS.formation.coordDom;
+
+      const v = normalizeEnum("coordDom", raw);
+      if (v) return v;
+
+      return UTO_DEFAULTS.formation.coordDom;
+   }
+
+   _readFormationShade(def) {
+      const raw = def.props?.shade?.src ?? null;
+
+      if (raw == null) return UTO_DEFAULTS.formation.shade;
+
+      const v = normalizeEnum("shade", raw);
+      if (v) return v;
+
+      return UTO_DEFAULTS.formation.shade;
+   }
+
+   _readFormationCull(def) {
+      const raw = def.props?.cull?.src ?? null;
+
+      if (raw == null) return UTO_DEFAULTS.formation.cull;
+
+      const v = normalizeEnum("cull", raw);
+      if (v) return v;
+
+      return UTO_DEFAULTS.formation.cull;
+   }
+
+   _readFormationSampleFilter(def) {
+      const raw = def.props?.sampleFilter?.src ?? null;
+
+      if (raw == null) return UTO_DEFAULTS.formation.sampleFilter;
+
+      const v = normalizeEnum("sampleFilter", raw);
+      if (v) return v;
+
+      return UTO_DEFAULTS.formation.sampleFilter;
+   }
+
+   _readFormationSample(def) {
+      const raw = def.props?.sample?.src ?? null;
+
+      if (raw == null) return UTO_DEFAULTS.formation.sample;
+
+      const v = normalizeEnum("sample", raw);
+      if (v) return v;
+
+      return UTO_DEFAULTS.formation.sample;
+   }
+
+   _makeSlotsFromDefaults(kind, props = {}) {
+      const defaults = UTO_DEFAULTS[kind] || {};
+
+      return Object.fromEntries(
+         Object.keys(defaults).map((key) => [
+            key,
+            props[key] ?? null,
+         ])
+      );
+   }
+
+}// end class
+
+/**
+ * Types (JSDoc)
+ */
+
+/**
+ * @typedef {Object} ProgramTextModel
+ * @property {string} source
+ * @property {Record<string, UniformTextDef>} uniforms
+ * @property {Record<string, AliasTextDef>} aliases
+ * @property {Record<string, FieldTextDef>} fields
+ * @property {Record<string, FormationTextDef>} formations
+ * @property {UtoSourceError[]} errors
+ */
+
+/**
+ * @typedef {Object} UniformTextDef
+ * @property {'uniform'} kind
+ * @property {string} name
+ * @property {string} src         // expression string inside "=" ... ";"
+ * @property {number} start       // declaration start (at "$")
+ * @property {number} end         // semicolon (or end-of-text) + 1
+ * @property {number} exprStart   // expression slice start
+ * @property {number} exprEnd     // expression slice end
+ */
+
+/**
+ * @typedef {Object} AliasTextDef
+ * @property {'alias'} kind
+ * @property {string} name
+ * @property {string} src
+ * @property {number} start
+ * @property {number} end
+ * @property {number} exprStart
+ * @property {number} exprEnd
+ */
+
+/**
+ * @typedef {Object} FieldTextDef
+ * @property {'field'} kind
+ * @property {string} name
+ * @property {string} src           // body text only
+ * @property {number} start         // start of "#N1"
+ * @property {number} end           // "}" + 1
+ * @property {number} bodyStart
+ * @property {number} bodyEnd
+ * @property {{src:string,start:number,end:number}|null} size
+ * @property {{src:string,start:number,end:number}|null} set
+ * @property {{src:string,start:number,end:number}|null} run
+ * @property {{[propName:string]: {src:string,start:number,end:number}}} props
+ */
+
+/**
+ * @typedef {Object} FormationTextDef
+ * @property {'formation'} kind
+ * @property {string} name
+ * @property {string} src
+ * @property {number} start
+ * @property {number} end
+ * @property {number} bodyStart
+ * @property {number} bodyEnd
+ * @property {{src:string,start:number,end:number}|null} size
+ * @property {{src:string,start:number,end:number}|null} set
+ * @property {{src:string,start:number,end:number}|null} run
+ * @property {{src:string,start:number,end:number}|null} type
+ * @property {{[propName:string]: {src:string,start:number,end:number}}} props
+ */
+
+/**
+ * @typedef {Object} CompiledProgram
+ * @property {string} source
+ * @property {Record<string, CompiledUniformDef>} uniforms
+ * @property {Record<string, CompiledAliasDef>} aliases
+ * @property {Record<string, CompiledFieldDef>} fields
+ * @property {Record<string, CompiledFormationDef>} formations
+ * @property {UtoSourceError[]} errors
+ */
+
+/**
+ * @typedef {Object} CompiledUniformDef
+ * @property {'uniform'} kind
+ * @property {string} name
+ * @property {string} src
+ * @property {number} start
+ * @property {number} end
+ * @property {number[]} value   // vec3
+ */
+
+/**
+ * @typedef {Object} CompiledAliasDef
+ * @property {'alias'} kind
+ * @property {string} name
+ * @property {string} src
+ * @property {number} start
+ * @property {number} end
+ * @property {any} ast          // UtoAST root node
+ */
+
+/**
+ * @typedef {Object} CompiledFieldDef
+ * @property {'field'} kind
+ * @property {string} name
+ * @property {number} start
+ * @property {number} end
+ * @property {{value:number[],src:string|null,start:number,end:number}} size
+ * @property {{src:string,ast:any,start:number,end:number}|null} set
+ * @property {{src:string,ast:any,start:number,end:number}|null} run
+ * @property {{[propName:string]: {src:string,ast:any|null,start:number,end:number}}} props
+ */
+
+/**
+ * @typedef {Object} CompiledFormationDef
+ * @property {'formation'} kind
+ * @property {string} name
+ * @property {number} start
+ * @property {number} end
+ * @property {{value:number[],src:string|null,start:number,end:number}} size
+ * @property {string|null} type
+ * @property {{[propName:string]: {src:string,ast:any|null,start:number,end:number}}} props
+ */
+
+/**
+ * @typedef {UtoSourceError} CompilerError
+ *
+ * @typedef {Object} CompilerErrorShape
+ * @property {'syntax'|'semantic'|'internal'|'macro'|'warning'} kind
+ * @property {string} [stage]
+ * @property {'uniform'|'alias'|'field'|'formation'|'viewport'|'trigger'|'macro'|'program'} [entityKind]
+ * @property {string} [name]
+ * @property {string} [propName]
+ * @property {string} [blockId]
+ * @property {string} [propertyId]
+ * @property {string} [sourcePath]
+ * @property {string} message
+ * @property {number} [from]
+ * @property {number} [to]
+ * @property {string} [code]
+ * @property {'error'|'warning'} [severity]
+ * @property {any} [extra]
+ */
+
+/**
+ * @typedef {Object} CompilerUpdate
+ * @property {'uniform'|'alias'|'field'|'formation'} kind
+ * @property {string} name
+ * @property {CompiledUniformDef|CompiledAliasDef|CompiledFieldDef|CompiledFormationDef} def
+ */
+
+/**
+ * @typedef {Object} CompilerDeletion
+ * @property {'uniform'|'alias'|'field'|'formation'} kind
+ * @property {string} name
+ */
+
+/**
+ * @typedef {Object} CompileResult
+ * @property {boolean} ok
+ * @property {string|null} error
+ * @property {string} source
+ * @property {import('./UtoSourceIndex.js').UtoSourceIndex} sourceIndex
+ * @property {ProgramTextModel} textModel
+ * @property {CompiledProgram} compiledProgram
+ * @property {CompilerError[]} errors
+ * @property {CompilerUpdate[]} updates
+ * @property {CompilerDeletion[]} deletions
+ */

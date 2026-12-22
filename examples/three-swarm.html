@@ -1,0 +1,111 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Swarm · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "utomata": "../src/index.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Swarm</h1>
+<p>16,384 agents stored in one field, one agent per cell, drawn by three.js straight from their cells.</p>
+<div class="stage"><canvas id="view" width="960" height="540"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+import * as THREE from "three/webgpu";
+import { textureLoad, instanceIndex, ivec2, int, positionLocal, vec3, color, mix, sin, cos } from "three/tsl";
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// Per cell: x, y = position in [0, 1), wrapped with frc; z = heading.
+// The heading follows a noise current sampled at the agent's own position,
+// plus a fixed per-agent bias (rand(7) is constant per cell). About one agent
+// in 250 respawns at a random spot each step, so the swarm keeps streaming.
+const W = 128;
+const SOURCE = `
+&bias = mlt(sub(rand(7).x, 0.5), 2.5);
+&flow = LATT.RECT.QUINTIC[(add(mlt(#.x, 2.0), mlt(step, 0.004)), mlt(#.y, 2.0), 0.0)]{ dot(R,D) };
+&ang  = add(mlt(&flow.x, 7.0), &bias);
+&jump = lrg(rand(step).x, 0.996);
+#P {
+  dim = (128,128,1);
+  val_dom = REAL;
+  set = rand(1, 2, 3);
+  run = (
+    mix(frc(add(#.x, mlt(cos(&ang), 0.0015))), rand(add(step, 11)).x, &jump),
+    mix(frc(add(#.y, mlt(sin(&ang), 0.0015))), rand(add(step, 23)).x, &jump),
+    &ang);
+}`;
+
+// One ExternalTexture per GPU texture: a self-reading field swaps two every step.
+function fieldTexture(u, name, make) {
+  const wrappers = new Map();
+  const wrap = (gpuTexture) => {
+    if (!wrappers.has(gpuTexture)) {
+      const t = new THREE.ExternalTexture(gpuTexture);
+      t.type = THREE.FloatType;
+      t.generateMipmaps = false;
+      wrappers.set(gpuTexture, t);
+    }
+    return wrappers.get(gpuTexture);
+  };
+  const node = make(wrap(u.getFieldTexture(name).texture));
+  return { node, update() { node.value = wrap(u.getFieldTexture(name).texture); } };
+}
+
+try {
+  const canvas = document.getElementById("view");
+  const device = await Utomata.requestDevice();
+  const renderer = new THREE.WebGPURenderer({ canvas, device, antialias: true });
+  await renderer.init();
+
+  const u = new Utomata({ device });
+  await u.init();
+  u.compile(SOURCE, { set: true });
+  await u.whenCompiled();
+  u.start();
+
+  const cell = ivec2(int(instanceIndex.mod(W)), int(instanceIndex.div(W)));
+  const agents = fieldTexture(u, "P", (t) => textureLoad(t, cell));
+  const a = agents.node;
+
+  // turn the arrowhead to the agent's heading, then move it to the agent's position
+  const c = cos(a.z), s = sin(a.z), p = positionLocal;
+  const turned = vec3(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c)), p.z);
+  const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+  material.positionNode = turned.add(vec3(a.x.mul(4).sub(2), a.y.mul(4).sub(2), 0));
+  material.colorNode = mix(color(0x2f7ea3), color(0xc4453c), sin(a.z).mul(0.5).add(0.5));
+
+  const arrow = new THREE.BufferGeometry();
+  arrow.setAttribute("position", new THREE.Float32BufferAttribute([0.012, 0, 0, -0.008, 0.005, 0, -0.008, -0.005, 0], 3));
+  const mesh = new THREE.InstancedMesh(arrow, material, W * W);
+  mesh.frustumCulled = false;
+
+  const scene = new THREE.Scene();
+  scene.add(mesh);
+  const camera = new THREE.OrthographicCamera(-2 * 16 / 9, 2 * 16 / 9, 2, -2, 0.1, 10);
+  camera.position.z = 5;
+
+  renderer.setAnimationLoop((t) => {
+    u.tick(t);
+    agents.update();
+    renderer.render(scene, camera);
+  });
+  log(`running: ${W * W} agents`, "ok");
+  window.u = u;
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>

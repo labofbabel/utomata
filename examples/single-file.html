@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One file, no build · utomata</title>
+<link rel="stylesheet" href="style.css">
+<!-- The single-file build, not the source. In your own page this would be a copy
+     of utomata.min.js beside the page, or a CDN URL for the npm package. -->
+<script type="importmap">
+{ "imports": { "utomata": "../dist/utomata.min.js" } }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>One file, no build</h1>
+<p>The same API from the single built file, <code>utomata.min.js</code>: one ES module, no bundler. In this
+repository, <code>npm run build</code> makes it.</p>
+<div class="stage"><canvas id="view" width="512" height="512"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+const SOURCE = `
+&n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
+#A { dim = (256,256,1); set = (C.x, C.y, 0.0); run = frc(add(mix(#, &n4, 0.5), (0.004, 0.0025, 0.006))); }
+~screen { dim = (256,256,1); col = #A; }`;
+
+try {
+  // A dynamic import, so a missing build shows up here instead of failing silently.
+  const { Utomata, UTOMATA_VERSION } = await import("utomata").catch(() => {
+    throw new Error("dist/utomata.min.js is missing: run `npm run build` in the repository first");
+  });
+  const u = new Utomata({ canvas: document.getElementById("view"), overlay: false });
+  await u.init();
+  u.compile(SOURCE, { set: true });
+  await u.whenCompiled();
+  u.start();
+  log(`running utomata ${UTOMATA_VERSION} from dist/utomata.min.js`, "ok");
+  window.u = u;
+} catch (err) {
+  log(String(err?.message || err), "err");
+}
+</script>
+</body>
+</html>

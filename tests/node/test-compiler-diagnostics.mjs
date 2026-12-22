@@ -1,0 +1,378 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Lior Ben-Gai
+ */
+
+import assert from "node:assert/strict";
+import { UtoCompiler } from "../../src/compiler/UtoCompiler.js";
+import { UtoSourceError } from "../../src/compiler/UtoSourceError.js";
+
+function compile(source) {
+  return new UtoCompiler().compileUtoProgram(source, null);
+}
+
+{
+  const result = compile(`#A {
+  dim = (2, 2, 1);
+  run = add(1,);
+}
+`);
+  const err = result.errors[0];
+  assert.ok(err instanceof UtoSourceError);
+  assert.equal(err.entityKind, "field");
+  assert.equal(err.name, "A");
+  assert.equal(err.propName, "run");
+  assert.equal(err.sourcePath, "field:A.run");
+  assert.equal(err.blockId, "field:A_0");
+  assert.equal(err.propertyId, "field:A_0:prop:run_0");
+  assert.equal(typeof err.from, "number");
+  assert.equal(typeof err.to, "number");
+}
+
+{
+  const err = compile(`#A {
+  dim = (x, 2, 1);
+  run = vec(0);
+}
+`).errors[0];
+  assert.ok(err instanceof UtoSourceError);
+  assert.equal(err.entityKind, "field");
+  assert.equal(err.name, "A");
+  assert.equal(err.propName, "dim");
+  assert.equal(err.sourcePath, "field:A.dim");
+  assert.equal(err.propertyId, "field:A_0:prop:dim_0");
+}
+
+{
+  const err = compile(`#A {
+  dim = (2, 2, 1);
+  run = nope(1);
+}
+`).errors[0];
+  assert.ok(err instanceof UtoSourceError);
+  assert.equal(err.stage, "function-check");
+  assert.equal(err.code, "UNKNOWN_FUNCTION");
+  assert.equal(err.name, "A");
+  assert.equal(err.propName, "run");
+  assert.equal(err.sourcePath, "field:A.run");
+  assert.equal(err.extra.function, "nope");
+  assert.equal(typeof err.from, "number");
+  assert.equal(typeof err.to, "number");
+}
+
+{
+  const err = compile(`$u = (x, 1, 2);
+`).errors[0];
+  assert.ok(err instanceof UtoSourceError);
+  assert.equal(err.entityKind, "uniform");
+  assert.equal(err.name, "u");
+  assert.equal(err.propName, "value");
+  assert.equal(err.sourcePath, "uniform:u.value");
+  assert.equal(err.blockId, "uniform:u_0");
+  assert.equal(err.propertyId, "uniform:u_0:prop:value_0");
+}
+
+{
+  const result = compile(`$u = (0, 1, 2);
+`);
+  assert.equal(result.errors.length, 0);
+  assert.deepEqual(result.compiledProgram.uniforms.u.value, [0, 1, 2]);
+}
+
+{
+  const result = compile(`$u = (7, 8);
+`);
+  assert.equal(result.errors.length, 0);
+  assert.deepEqual(result.compiledProgram.uniforms.u.value, [7, 8, 8]);
+}
+
+{
+  const err = compile(`$u = vec(0, 1, 2);
+`).errors[0];
+  assert.ok(err instanceof UtoSourceError);
+  assert.equal(err.entityKind, "uniform");
+  assert.equal(err.name, "u");
+  assert.equal(err.propName, "value");
+}
+
+{
+  const err = compile(`#A {
+  dim = (2, 2, 1);
+  run = &missing;
+}
+`).errors[0];
+  assert.ok(err instanceof UtoSourceError);
+  assert.equal(err.stage, "resolve");
+  assert.equal(err.code, "UNKNOWN_ALIAS");
+  assert.equal(err.propName, "run");
+  assert.equal(err.sourcePath, "field:A.run");
+  assert.equal(err.extra.alias, "missing");
+}
+
+// ---------------------------------------------------------------------------
+// Strict lexicon gate: only declared DSL spellings are authorable. Internal
+// names, wrong-entity props, and legacy aliases must be rejected at parse.
+// ---------------------------------------------------------------------------
+function errorCodes(source) {
+  return (compile(source).errors || []).map((e) => e.code);
+}
+function compiles(source) {
+  return (compile(source).errors || []).length === 0;
+}
+
+// Internal names rejected (col/pos/scl are the DSL spellings of color/position/scale).
+{
+  const errs = compile(`~A { color = #A; position = (1,1,0); scale = 2; }`).errors || [];
+  assert.equal(errs.length, 3, "all three internal names rejected");
+  assert.ok(errs.every((e) => e.code === "UNKNOWN_PROPERTY"), "rejected as UNKNOWN_PROPERTY");
+  assert.equal(errs[0].entityKind, "formation");
+  assert.equal(errs[0].name, "A");
+}
+
+// DSL spellings compile.
+assert.ok(compiles(`#A { run = 1; } ~A { col = #A; pos = (1,1,0); scl = 2; }`), "DSL spellings accepted");
+
+// Unary minus applies to expressions, not just numeric literals.
+assert.ok(compiles(`#A { run = -C.x; }`), "unary minus accepted before swizzled identifiers");
+assert.ok(compiles(`#A { run = x(C); }`), "x() component selector accepted");
+assert.ok(compiles(`#A { run = y(C); }`), "y() component selector accepted");
+assert.ok(compiles(`#A { run = z(C); }`), "z() component selector accepted");
+assert.ok(compiles(`#A { dim = (4, 4, 3); run = pick(idx(C).z, (1), (2), (3)); }`), "pick() by layer with idx() accepted");
+assert.ok(compiles(`#A { run = crd(idx(C)); }`), "crd() accepted");
+assert.ok(compiles(`~A { rot = -HALF_PI; }`), "unary minus accepted before math constants");
+assert.deepEqual(errorCodes(`#A { run = -notAThing; }`), ["UNKNOWN_IDENTIFIER"]);
+
+// Wrong-entity prop rejected (coordDom is a field prop, not a viewport prop).
+assert.deepEqual(errorCodes(`^V { coordDom = SIGNED; }`), ["UNKNOWN_PROPERTY"]);
+assert.ok(compiles(`^V { pos = (0,0,1); }`), "valid viewport prop accepted");
+
+// Legacy alias rejected (size → dim, bounds → bound).
+assert.deepEqual(errorCodes(`#F { size = (4,4,1); }`), ["UNKNOWN_PROPERTY"]);
+assert.ok(compiles(`#F { dim = (4,4,1); }`), "dim accepted");
+
+// Formation enum/static props are not expression slots. Their values should not
+// be AST-walked as identifiers.
+assert.ok(compiles(`~A { rot_unit = SIGNED; }`), "SIGNED rot_unit accepted without identifier diagnostic");
+assert.ok(compiles(`~A { rot_unit = UNIT; }`), "UNIT rot_unit accepted without identifier diagnostic");
+assert.ok(compiles(`~A { rot_unit = TAU; }`), "TAU rot_unit accepted without identifier diagnostic");
+assert.ok(compiles(`~A { shape = CUBE; i_geo = (1,0,-0.4); i_res = (0,2,0); }`), "formation static instance props are not expression-checked");
+
+// Diagnostics use DSL property spellings while still resolving source-index ids.
+{
+  const err = compile(`~A { i_scl = nope(1); }`).errors[0];
+  assert.equal(err.code, "UNKNOWN_FUNCTION");
+  assert.equal(err.propName, "i_scl");
+  assert.equal(err.sourcePath, "formation:A.i_scl");
+  assert.equal(err.propertyId, "formation:A_0:prop:iScl_0");
+  assert.match(err.message, / i_scl$/);
+}
+
+{
+  const err = compile(`~A { rot_unit SIGNED; }`).errors[0];
+  assert.equal(err.propName, "rot_unit");
+  assert.equal(err.sourcePath, "formation:A.rot_unit");
+  assert.match(err.message, /'rot_unit'/);
+}
+
+{
+  const err = compile(`^cam { light_dir = (1,-1,0) }`).errors[0];
+  assert.equal(err.propName, "light_dir");
+  assert.equal(err.sourcePath, "viewport:cam.light_dir");
+  assert.equal(err.propertyId, "viewport:cam_0:prop:lightDir_0");
+  assert.match(err.message, /'light_dir'/);
+}
+
+// Invalid enum/static values warn and fall back without blocking compilation.
+{
+  const result = compile(`#A { mode = F13; run = ^missingView; }
+~B { shape = CUB; rot_unit = UNI; col = #somefieldthatdoesnotexist; }`);
+  const diagnostics = result.errors || [];
+  assert.equal(result.ok, true);
+  assert.deepEqual(diagnostics.map((e) => e.code), [
+    "INVALID_ENUM_VALUE",
+    "MISSING_VIEWPORT_REFERENCE",
+    "INVALID_ENUM_VALUE",
+    "INVALID_ENUM_VALUE",
+    "MISSING_FIELD_REFERENCE",
+  ]);
+  assert.ok(diagnostics.every((e) => e.kind === "warning"));
+  assert.equal(diagnostics[0].propName, "mode");
+  assert.equal(diagnostics[2].propName, "shape");
+  assert.equal(diagnostics[3].propName, "rot_unit");
+  assert.match(diagnostics[3].message, /default "TAU"/);
+  assert.equal(diagnostics[4].propName, "col");
+}
+
+{
+  const result = compile(`#B { run = 1; }
+~A { col = #B; shape = CUBE; rot_unit = UNIT; }`);
+  assert.equal(result.errors.length, 0);
+}
+
+{
+  // `//` line comments are stripped by the AST tokenizer too, so they are
+  // legal *inside* a multi-line expression body — not only on their own line.
+  const result = compile(`#B {
+  run = add(
+    mlt(#, 1),   // trailing comment mid-expression
+    // standalone comment line inside the body
+    mlt(#, 2)
+  );
+}`);
+  assert.equal(result.errors.length, 0);
+}
+
+// ---------------------------------------------------------------------------
+// `mode` fan-out: the unified authored numeric type splits into the internal
+// (mode, store) pair at _buildRuntimeFieldConfig. Internals stay two-knob.
+// ---------------------------------------------------------------------------
+function fieldDef(source, name = "A") {
+  const result = compile(source);
+  const upd = result.updates.find((u) => u.kind === "field" && u.name === name);
+  assert.ok(upd, `field ${name} produced a runtime config`);
+  return { def: upd.def, result };
+}
+
+{
+  // Each authored `mode` fans out into the right internal (mode, store) pair.
+  const cases = [
+    ["F32", "FLOAT", "F32"],
+    ["I32", "INT", "F32"],
+    ["F16", "FLOAT", "F16"],
+    ["U8", "FLOAT", "U8"],
+  ];
+  for (const [authored, mode, store] of cases) {
+    const { def } = fieldDef(`#A { dim = (2,2,1); mode = ${authored}; run = vec(0); }`);
+    assert.equal(def.mode, mode, `mode ${authored} -> internal mode ${mode}`);
+    assert.equal(def.store, store, `mode ${authored} -> store ${store}`);
+    // The program IR carries the same pair (downstream is unchanged).
+    assert.equal(def.program.mode, mode, `mode ${authored} -> program.mode ${mode}`);
+    assert.equal(def.program.store, store, `mode ${authored} -> program.store ${store}`);
+  }
+}
+
+{
+  // No mode authored -> the default pair.
+  const { def } = fieldDef(`#A { dim = (2,2,1); run = vec(0); }`);
+  assert.equal(def.mode, "FLOAT", "default mode");
+  assert.equal(def.store, "F32", "default store");
+}
+
+{
+  // Invalid mode falls back to the default pair (and warns).
+  const { def, result } = fieldDef(`#A { dim = (2,2,1); mode = F64; run = vec(0); }`);
+  assert.equal(def.mode, "FLOAT", "invalid mode falls back to default arithmetic");
+  assert.equal(def.store, "F32", "invalid mode falls back to default store");
+  assert.ok(
+    result.errors.some((e) => e.propName === "mode"),
+    "invalid mode surfaces an authoring diagnostic"
+  );
+}
+
+{
+  // The legacy `store` property is no longer authorable.
+  const result = compile(`#A { dim = (2,2,1); store = U8; run = vec(0); }`);
+  assert.ok(
+    result.errors.some((e) => e.code === "UNKNOWN_PROPERTY" && e.propName === "store"),
+    "authored 'store' is rejected as an unknown property"
+  );
+}
+
+// ---------------------------------------------------------------------------
+// `eps` — per-channel comparison tolerance (vec3, no scalar type).
+// ---------------------------------------------------------------------------
+{
+  const def = fieldDef(`#A { dim = (2,2,1); run = vec(0); }`).def;
+  assert.deepEqual(def.eps, [0.0001, 0.0001, 0.0001], "eps defaults to 1e-4 per channel");
+}
+{
+  const def = fieldDef(`#A { dim = (2,2,1); eps = (0.001); run = vec(0); }`).def;
+  assert.deepEqual(def.eps, [0.001, 0.001, 0.001], "(0.001) splats to all channels");
+}
+{
+  const def = fieldDef(`#A { dim = (2,2,1); eps = (0.001, 0.002, 0.1); run = vec(0); }`).def;
+  assert.deepEqual(def.eps, [0.001, 0.002, 0.1], "per-channel eps");
+}
+{
+  const def = fieldDef(`#A { dim = (2,2,1); eps = (-5); run = vec(0); }`).def;
+  assert.deepEqual(def.eps, [0, 0, 0], "negative eps clamps to 0 (exact)");
+}
+
+// ---------------------------------------------------------------------------
+// Reducer surface gate.
+//
+// POSITIVE list: every (shape, mode) the lexicon declares must compile clean.
+// NEGATIVE list: forms that must NOT be accepted. The negative list is the
+// load-bearing half — every entry here is something that WAS silently
+// accepted at some point, and nothing but this test stops it coming back.
+//
+// Both crash classes this guards:
+//   REDUCER_ARITY         — wrong argument count. Previously fell through the
+//                           parser to a bare Error in the WGSL emitter (no
+//                           source range) and surfaced to the user as a CRASH.
+//                           Reachable from ordinary typos, not just old code.
+//   LEGACY_REDUCER_SYNTAX — pre-lexicon '@' and ':' spellings, which parsed
+//                           clean for years and even composed with modern
+//                           shape keywords ('#A:SUM.BOX[...]').
+// ---------------------------------------------------------------------------
+{
+  const field = (run) => `#A {\n  dim = (8, 8, 1);\n  run = ${run};\n}`;
+
+  const VALID = [
+    "#A.SUM.BOX((-1,-1),(1,1)){V}",
+    "#A.SUM.BOX[(0,0),(0.5,0.5)]{V}",
+    "#A.SUM.RAD(1.25){V}",
+    "#A.SUM.RAD((2,3,0)){V}",
+    "#A.SUM.RAD[(0.5,0.5),(0.1,0.1)]{V}",
+    "#A.SUM((-1,-1),(1,1)){V}",          // shape defaults to BOX
+    "#A.AVG.RAD(1.7){V}",
+    "#A.MIN.BOX((-1,-1),(1,1)){V}",
+    "#A.MAX.RAD(2.1){V}",
+  ];
+  for (const src of VALID) {
+    assert.ok(compiles(field(src)), `reducer must compile: ${src}`);
+  }
+
+  const ARITY = [
+    "#A.SUM.BOX[0,0,1,1]{V}",            // pre-lexicon 4-scalar rect shape
+    "#A.SUM.BOX((-1),(1),(0)){V}",
+    "#A.SUM.RAD(1,2){V}",
+    "#A.SUM.RAD(){V}",
+    "#A.SUM.RAD[(0,0)]{V}",
+  ];
+  for (const src of ARITY) {
+    assert.ok(errorCodes(field(src)).includes("REDUCER_ARITY"),
+      `wrong arity must be a diagnostic, never a crash: ${src}`);
+  }
+
+  const QUARANTINED = [
+    "#A:SUM[(0,0),(1,1)]{V}",
+    "#A:SUM.BOX[(0,0),(1,1)]{V}",
+    "#A:SUM[0,0,1,1]{V}",
+    "#A.SUM@[(0,0),(1,1)]{V}",
+    "#A.AVG@[0,0,1,1]{V}",
+  ];
+  for (const src of QUARANTINED) {
+    assert.ok(errorCodes(field(src)).includes("LEGACY_REDUCER_SYNTAX"),
+      `quarantined legacy syntax must be rejected: ${src}`);
+  }
+
+  // Shape keywords take no modifier (reducer blends were deleted).
+  for (const src of ["#A.SUM.RAD.QUINTIC(2){V}", "#A.SUM.BOX.LINEAR((-1,-1),(1,1)){V}"]) {
+    assert.ok(errorCodes(field(src)).includes("UNEXPECTED_REDUCER_MODIFIER"),
+      `reducer shapes take no modifier: ${src}`);
+  }
+
+  // The pre-BOX/RAD spellings are gone with no aliases.
+  for (const src of ["#A.SUM.RECT((-1,-1),(1,1)){V}", "#A.SUM.CIRC(2){V}"]) {
+    assert.ok(errorCodes(field(src)).includes("UNKNOWN_REDUCER_SHAPE"),
+      `old shape name must not resolve: ${src}`);
+  }
+
+  console.log("ok  reducer surface: 9 valid, 5 arity, 5 quarantined, 4 removed-spelling");
+}
+
+console.log("Compiler diagnostic metadata tests passed");

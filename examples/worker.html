@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Off the main thread · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "utomata": "../src/index.js" } }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>Off the main thread</h1>
+<p>utomata inside a Web Worker: no document, no window, the same ground a Deno or Node host stands on. The sweep
+runs in the worker and sends rows and PNG frames back while the page stays responsive.</p>
+<p><button id="run">run sweep in a worker</button> <span class="mono" id="env"></span></p>
+<table id="rows"><tr><th>expression</th><th>mean</th><th>min</th><th>max</th><th>frame</th><th>ms</th></tr></table>
+<pre id="log"></pre>
+<script type="module">
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// The worker's code, kept in this page. Workers don't see the page's import map,
+// so the engine's URL is resolved here and written into the worker's import.
+const WORKER = `
+import { Utomata } from "${import.meta.resolve("utomata")}";
+
+const TEMPLATE = \`
+&func = LATT.RECT.QUINTIC[mlt(C, 8)]{ <expr> };
+#A { dim = (128,128,1); run = &func; }
+#stats  { dim = (1,1,1); val_dom = REAL; run = #A.AVG[(-1,-1,0),(1,1,0)]{ V.x }; }
+#limits { dim = (1,1,1); val_dom = REAL; run = (#A.MIN[(-1,-1,0),(1,1,0)]{V.x}, #A.MAX[(-1,-1,0),(1,1,0)]{V.x}, 0); }
+#frame  { dim = (128,128,1); run = add(mlt(#A, 0.5), 0.5); }
+@observe(#A.step == 3) {
+  log(#stats[0,0].x, mean);
+  log(#limits[0,0].x, min);
+  log(#limits[0,0].y, max);
+  log(#frame, frame);
+  next();
+  set(#A);
+}\`;
+const sourceFor = (expr) => TEMPLATE.replace("<expr>", expr);
+
+self.onmessage = async ({ data: { exprs } }) => {
+  self.postMessage({ type: "env", document: typeof document !== "undefined", window: typeof window !== "undefined" });
+
+  const u = new Utomata({});   // no canvas, its own device
+  await u.init();
+  let i = 0, row = {}, t0 = performance.now();
+  for (const key of ["mean", "min", "max"]) {
+    u.setLogBinding(key, { format: "TXT", onData: (p) => { row[key] = p.samples?.[0]?.value; } });
+  }
+  u.setLogBinding("frame", { format: "PNG", onData: (p) => { row.frame = p.blob; } });   // encoded without a DOM
+
+  u.setInputNextHandler(async () => {
+    self.postMessage({ type: "row", expr: exprs[i], ...row, ms: Math.round(performance.now() - t0) });
+    i += 1; row = {}; t0 = performance.now();
+    if (i >= exprs.length) { u.halt("done"); return; }
+    u.compile(sourceFor(exprs[i]));
+    await u.whenCompiled();
+  });
+
+  u.compile(sourceFor(exprs[0]), { set: true });
+  await u.whenCompiled();
+  u.reset();
+  const result = await u.runBatch({ ticks: 10000 });
+  await u.destroy();
+  self.postMessage({ type: "done", result });
+};`;
+
+const EXPRS = ["dot(R,D)", "abs(dot(R,D))", "sin(mlt(dot(R,D), 9))", "sgn(dot(R,D))", "frc(mlt(dot(R,D), 4))", "mlt(dot(R,D), dot(R,R))"];
+const table = document.getElementById("rows");
+
+document.getElementById("run").onclick = () => {
+  const url = URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
+  const worker = new Worker(url, { type: "module" });
+  const t0 = performance.now();
+  worker.onerror = (e) => log(`worker error: ${e.message}`, "err");
+  worker.onmessage = ({ data }) => {
+    if (data.type === "env") {
+      document.getElementById("env").textContent = `in the worker: document ${data.document ? "yes" : "no"}, window ${data.window ? "yes" : "no"}`;
+    } else if (data.type === "row") {
+      const tr = document.createElement("tr");
+      for (const c of [data.expr, ...["mean", "min", "max"].map((k) => (data[k] ?? NaN).toFixed(4))]) {
+        const td = document.createElement("td"); td.className = "mono"; td.textContent = c; tr.append(td);
+      }
+      const img = document.createElement("img"); img.width = img.height = 64;
+      if (data.frame) img.src = URL.createObjectURL(data.frame);
+      const tdi = document.createElement("td"); tdi.append(img); tr.append(tdi);
+      const tdm = document.createElement("td"); tdm.className = "mono"; tdm.textContent = data.ms; tr.append(tdm);
+      table.append(tr);
+    } else if (data.type === "done") {
+      log(`sweep done in ${Math.round(performance.now() - t0)} ms`, "ok");
+      worker.terminate();
+      URL.revokeObjectURL(url);
+    }
+  };
+  worker.postMessage({ exprs: EXPRS });
+};
+document.getElementById("run").click();
+</script>
+</body>
+</html>

@@ -1,0 +1,477 @@
+# Utomata API
+
+The JavaScript API of the engine: one class, `Utomata`, plus a few pure
+helpers. The language itself is documented at [utomata.net](https://utomata.net)
+and enumerated in [LANGUAGE.md](./LANGUAGE.md).
+
+- [Importing](#importing)
+- [Constructing](#constructing)
+- [Compiling and running](#compiling-and-running)
+- [The clock](#the-clock)
+- [Method reference](#method-reference)
+- [Live inputs](#live-inputs)
+- [Handing a field to another library](#handing-a-field-to-another-library)
+- [Reading fields back](#reading-fields-back)
+- [Sketch capsules](#sketch-capsules)
+- [Events](#events)
+- [Profiler](#profiler)
+- [Teardown](#teardown)
+- [Sharing a device](#sharing-a-device)
+- [Outside the browser](#outside-the-browser)
+
+## Importing
+
+```js
+import { Utomata } from "utomata";
+```
+
+| Export | What it is |
+|---|---|
+| `Utomata` | the engine |
+| `encodeSketch`, `decodeSketch` | the sketch codec, without an engine instance (pure, runs in Node) |
+| `getSyntaxFeed`, `Feeder` | the language vocabulary as data (the same object as `utomata/feeder.json`; also `Utomata.syntaxFeed()`) |
+| `UtoSourceIndex`, `UtoSourceError` | source scanning and the diagnostic error type |
+| `UTOMATA_VERSION` | the engine version |
+
+The package ships the source (`src/index.js`, the default entry) and a
+single-file build with the same exports, for a plain page with no bundler:
+
+| Import | |
+|---|---|
+| `utomata` | the source modules |
+| `utomata/utomata.min.js` | the single-file build (`utomata/utomata.js` is the readable one) |
+| `utomata/codec` | the sketch codec alone |
+| `utomata/feeder.json` | the language feed |
+
+## Constructing
+
+```js
+new Utomata(canvas)               // draws into the canvas, creates its own device
+new Utomata({ canvas, device })   // draws into the canvas, borrows a device
+new Utomata({ device })           // no canvas, borrows a device (a guest in three.js…)
+new Utomata({})                   // no canvas, creates its own device (batch work)
+
+await u.init();                   // before any other call
+```
+
+Two independent choices:
+
+| Option | Given | Absent |
+|---|---|---|
+| `canvas` | configure its WebGPU context and draw into it | no surface; rendering is off |
+| `device` | **borrowed**: never destroyed, never reconfigured | **owned**: requested in `init()`, destroyed in `destroy()` |
+
+Other options: `render` (true with a canvas), `overlay` (debug grid, axes and
+bounds; true), `controls` (camera input; true), `clock` (see
+[The clock](#the-clock)).
+
+`Utomata.requestDevice()` returns a device with the limits and features the
+engine asks for itself (the adapter's full texture and buffer limits;
+`timestamp-query` and `float32-filterable` when offered). The caller owns it
+and can lend it to any number of instances or other libraries.
+
+## Compiling and running
+
+```js
+u.compile(source, { set: true });  // parse, diff and apply; { set: true } seeds every field
+await u.whenCompiled();            // wait until the new kernels are live
+u.start();                         // run the simulation and the render loop
+```
+
+`compile()` is incremental: a recompile keeps running fields running and only
+rebuilds what changed. Without `{ set: true }`, fields keep their state, which
+is what live coding wants. Compile problems are reported, never thrown: see
+`compile.result` and `wgsl.diagnostic` under [Events](#events). A block with an
+error keeps its last good version running.
+
+For offline work, `runBatch({ ticks })` advances the simulation as fast as
+possible with no rendering, and resolves when done. DSL `log()`, `flush()`,
+`end()` and `next()` run only in batch runs.
+
+## The clock
+
+- `clock: "auto"` (the default with a canvas): `start()` runs a
+  `requestAnimationFrame` loop that calls `tick(timeMs)`.
+- `clock: "manual"` (the default without a canvas): `start()` only arms the
+  scheduler; the host calls `u.tick(timeMs)` from its own loop, before drawing
+  anything that samples a field.
+
+`tick(timeMs)` runs every simulation step due by `timeMs` at the `setRate()`
+rate, draws the canvas if there is one, and submits. `runBatch()` is
+independent of both clocks.
+
+## Method reference
+
+Methods marked † are mostly called by `compile()`; hosts rarely need them.
+
+**Lifecycle**
+
+| Method | |
+|---|---|
+| `init()` | async. Set up the device, canvas context, default viewport and renderer |
+| `start()` / `stop()` | run / stop both the simulation and the render loop |
+| `kill()` | stop the clock and render loop, keep GPU resources |
+| `destroy()` | release everything; see [Teardown](#teardown) |
+| `destroyed`, `device`, `canvas` | getters |
+
+**Program and clock**
+
+| Method | |
+|---|---|
+| `compile(source, { set })` | compile DSL source and apply the diff |
+| `whenCompiled()` | await in-flight recompiles |
+| `globalRecompile(source?)` | rebuild everything from scratch, as if the source were pasted fresh |
+| `play()` / `pause()` / `toggle()` | the simulation only; rendering continues |
+| `halt(reason)` / `resume(reason)` | supervisory stop; also DSL `halt()` |
+| `reset()` | re-run every field's `set` |
+| `tick(timeMs)` | one frame (manual clock) |
+| `stepOnce()` | async. Encode and submit one tick |
+| `runBatch({ ticks })` | async. Headless batch run |
+| `setRate(hz)` | simulation rate in ticks per second |
+| `setSeed(seed)` / `getSeed()` | project seed for `rand()` and LATT noise: a number, a hex string, or a label |
+| `getRuntimeState()` | snapshot for a status display |
+
+**Rendering and camera**
+
+| Method | |
+|---|---|
+| `enableRendering(flag?)` / `isRenderingEnabled()` | master render switch; viewports that feed fields keep rendering |
+| `setRenderSettings(opts)` | background, lights, … (merged) |
+| `setOverlay(on)` | debug grid, axes and bounds on every viewport |
+| `setCanvasViewport(name)` / `getCanvasViewport()` / `getActiveCanvasViewport()` | which viewport draws the canvas |
+| `setActiveCamera(type)` | camera controller type for the canvas viewport |
+| `setCameraControlsEnabled(on)` / `getCameraControlsEnabled()` | pointer, wheel and key input |
+| `getActiveCameraState()` / `syncActiveCameraFromViewport()` | read the camera to save it; resync after moving the viewport |
+| `setFormationLabelsEnabled(on)` / `getFormationLabelsEnabled()` | formation name labels |
+| `captureThumbnail(viewport?, opts?)` | render once and return a PNG payload |
+
+**Program objects**
+
+Each kind has `set`†, `get`, `list`, `list…Names` and `delete`:
+`setField` / `getField` / `listFields` / `listFieldNames` / `deleteField`, and
+the same for `Formation`, `Viewport` (plus `ensureViewport`) and `Trigger`
+(plus `enableTrigger` / `disableTrigger`).
+
+| Method | |
+|---|---|
+| `setUniform(name, value)` | set a `$` uniform from the host; the value is a vec3 |
+| `getUniform`, `hasUniform`, `listUniforms`, `listUniformNames`, `deleteUniform` | |
+| `getUniformRecord`, `getUniformVec3`, `getUniformVec4`, `getUniformBinding(s)`, `getUniformCapacity` | lower-level access |
+
+**Inputs, output, capsules, events, reports**: see the sections below.
+`getStats()`, `getSystemReport()`, `emitSystemReport()`,
+`getSchedulerReport()`, `getRendererReport()` and `getRuntimeInfo()` return
+plain objects for status displays.
+
+**Switches for exported scenes**: `setLoggingEnabled`, `setInputEnabled` and
+`setBatchEnabled` (each with a `get…`) turn off output, inputs and batch runs
+where a scene has nothing to deliver them to. Off means a one-time warning and
+a no-op.
+
+## Live inputs
+
+A sketch samples a named input stream with `INPUT(name)`. Register the stream
+before compiling so the reference binds; until data arrives it samples black.
+
+```js
+u.setStream("webcam", { kind: "webcam" });
+u.compile(SOURCE, { set: true });
+const cam = await u.openWebcam("webcam");   // permission prompt; { width, height, deviceId, video }
+u.setStreamSource("webcam", null);          // release the camera, keep the last frame
+```
+
+- `openWebcam(name, { deviceId, width, height, facingMode })` opens a camera
+  and rejects with the browser's own error (`NotAllowedError`,
+  `NotFoundError`, …). Cameras need `https://` or `localhost`.
+- `setStreamSource(name, videoOrCanvas)` keeps any `<video>` or canvas you
+  already have live. The engine uploads each new frame at the start of its own
+  `tick()`, so the page runs no loop of its own. A `<video>` re-uploads only
+  when its frame changes.
+- `setStreamData(name, source)` feeds one frame (an `ImageBitmap`, a video
+  source, or a `Float32Array`); `loadStreamImage(name, url)` fetches and
+  decodes an image.
+- `getStream`, `hasStream`, `listStreams`, `getStreamNames`, `updateStream`,
+  `deleteStream` manage the registry.
+
+The engine stops only the cameras it opened: `setStreamSource(name, null)`,
+`deleteStream(name)`, a replacing `setStream(name)` or `destroy()` does that.
+
+`setInputNextHandler(fn)` registers an awaitable handler for DSL `next()`, so
+a host can swap inputs and recompile before the batch run continues.
+
+## Handing a field to another library
+
+`u.getFieldTexture(name)` returns `{ texture, view, format, width, height,
+step, epoch, alternates }`. It is only meaningful to code on the **same**
+device.
+
+A field that reads itself (`#`) keeps two textures and swaps them every step
+(`alternates: true`). The host must follow the swap: read `getFieldTexture`
+every frame, and keep one wrapper per texture (for example two
+`THREE.ExternalTexture`s).
+
+A field that reads a viewport (`run = ^cam;`) makes that viewport a
+simulation input, so it renders whether or not the canvas is drawn, on a
+canvas-less instance or after `enableRendering(false)`.
+
+## Reading fields back
+
+### The ways in
+
+| Form | Reads | Goes to |
+|---|---|---|
+| `log(#A, key)` | the whole field | binding `key`'s `onData` |
+| `log(#A[x, y], key)` | one cell | binding `key`'s `onData` |
+| `log(#A[x, y])` (no key) | one cell | a `log.text` event |
+| `u.emitLog(key, "#A", opts)` | as `opts` say | binding `key`'s `onData` |
+| `u.emitLogText("#A", { x, y })` | one cell (no coords: a summary) | a `log.text` event; works in realtime too |
+
+DSL `log()` runs only in batch runs (`runBatch`), after the tick's GPU work
+settles. In realtime it is ignored, with a one-time warning. Keyless `log()`
+needs no binding, so it is the form that works anywhere.
+
+A binding is registered by the host:
+
+```js
+u.setLogBinding("frames", { format: "PNG", onData: async (payload) => { … } });
+```
+
+`format` is `PNG`, `RAW`, `TXT` or `JSONL` (a TXT payload; the host writes the
+line). Any other option on the binding (`mapping`, `min`, `max`, `z`,
+`coordSpace`, `filename`, …) is passed to every read through it; `emitLog`'s
+`opts` override them per call. `getLogBinding`, `listLogBindings` and
+`deleteLogBinding` manage the registry.
+
+### Coordinates
+
+On every axis, **x, y and z are positions in the field's `coord_dom`** (UNIT:
+0..1, SIGNED: -1..1), wrapped or clamped by its `bound`, exactly like
+coordinates in the language. With `coordSpace: "texel"` (host option) they are
+texel indices instead, clamped to the field.
+
+| Field | `log()` coordinates |
+|---|---|
+| 3D (depth > 1) | `[x, y, z]` |
+| 2D | `[x, y]` |
+| a single row (height 1) | `[x]` or `[x, y]` |
+
+A host passing `z` for a field that is not 3D gets an error, never a silent
+read of plane 0. A component, `log(#A[x, y].x, key)`, needs a TXT or JSONL
+binding.
+
+### Payloads
+
+Every payload carries `field, width, height, depth, mode, scale, domain,
+step`; `z` on one plane of a 3D field; and `key, format, source, globalStep`
+when it comes through `emitLog`.
+
+| Format | Adds |
+|---|---|
+| `RAW` | `encoding` (texture format), `filename`, `bytes` (the texels exactly as stored, bit-exact), `values` (field units, RGBA per cell, row-major) |
+| `PNG` | `filename`, `blob`, `imageData`, `samples` |
+| `TXT` / `JSONL` | `samples` (`[{ x, y, z?, raw, value }]`); `field2D` for a whole read |
+
+**Values are in field units in every format.** An I32 field stores
+`value × scale` as integers; TXT, PNG and RAW `values` divide the scale back
+out. `raw` (TXT) and `bytes` (RAW) keep the stored integers.
+
+### Volumes
+
+A whole read of a 3D field delivers **planes**, each as its own payload with
+`z` set:
+
+- **no `z`**: every plane, in one GPU copy. `onData` is called once per plane,
+  in z order; `emitLog` returns the array. Default filenames carry the plane:
+  `A_000120_z003.png`.
+- **`z` given**: the one plane through that coordinate. `{ z: 0.5 }` is the
+  middle plane (UNIT); `{ z: 3, coordSpace: "texel" }` is plane 3.
+
+A cell read of a 3D field (`[x, y, z]`) is one payload whose sample carries
+`z`.
+
+### Batching
+
+A read is one buffer, its copies, one submit and one `mapAsync`.
+**Consecutive `log()`s in a trigger share one round trip**: every read in the
+run happens first, then the payloads reach `onData` in source order, each
+awaited before the next. So an `onData` cannot affect a later `log()` in the
+same run: all of them read the state the trigger fired on. Hosts batch their
+own reads with `u.emitLogBatch([{ key, source, coords?, component?, options? }, …])`.
+
+### Failures
+
+- A copy that fails GPU validation throws (`readback failed: …`) instead of
+  returning zeros. Readback buffers are freed either way.
+- An `onData` that throws rejects the run.
+- `u.log(source, encoding, opts)` and `u.logger` give direct access to the
+  reader, outside bindings.
+
+## Sketch capsules
+
+A capsule is a sketch (`{ source, settings }`) compressed into one URL-safe
+base64url string. The format is versioned and stable: a capsule made today
+keeps decoding.
+
+```js
+const blob = await u.encodeBlob({ seed: "42" });   // the last error-free program + settings
+const { source, settings } = await u.decodeBlob(blob);
+u.compile(source, { set: true });
+```
+
+`encodeBlob` returns `null` until something has compiled clean
+(`hasExportableProgram()`), and encodes the last valid program if the live one
+has errors. `encodeBlobBytes` returns bytes instead. `settings` is opaque to
+the engine. Without an instance, use the `encodeSketch` / `decodeSketch`
+exports.
+
+## Events
+
+```js
+const off = u.onSystemEvent("compile.result", (payload, ctx) => { … });
+off();   // unsubscribe
+```
+
+Three channels, matched by **exact event name**:
+
+| Method | Channel |
+|---|---|
+| `onSystemEvent(name, cb)` | compile, structure, diagnostics, logging, scheduler, profiler |
+| `onRendererEvent(name, cb)` | viewport and camera state |
+| `onFrameEvent(name, cb)` | per-frame timing; `onFpsUpdate(cb)` is `onFrameEvent("frame.fps", cb)` |
+
+Callbacks receive `(payload, ctx)`. Every `on*` returns an unsubscribe
+function. The engine reports problems through events and leaves printing them
+to the host.
+
+### System channel
+
+| Event | Payload | Notes |
+|---|---|---|
+| `program.compile` | `{ reason, refresh, set, fieldsTouched, updates, deletions }` | once per `compile()` |
+| `field.compile.result` | `{ field, status, mode, stateDom, scale, diagnostics, code }` | `status`: `accepted`, `accepted-with-warnings`, `rejected`, `superseded`. Not repeated for an identical result |
+| `compile.result` | `{ kind: "field", target, status, … }` | the same, for one subscription across all fields |
+| `formation.compile.result` | `{ formation, status, type, … }` | the formation counterpart |
+| `field.created` / `.updated` / `.removed` | `{ kind, name, fields, stats, field }` | followed by `fields.changed` and `system.stats` |
+| `formation.*`, `viewport.*` | the same shape | with `formations.changed` / `viewports.changed` |
+| `field.set.error` | `{ field, message, stack }` | a field's `set` failed during `compile(…, { set: true })` |
+| `system.stats` | `{ fields, formations, viewports, triggers }` | after every structural change |
+| `program.globalRecompile` | `{ ok, fromScratch, errors, durationMs, result }` | after `globalRecompile()` |
+| `stream.set` / `.updated` / `.removed` | `{ name, kind? }` | a live input was added, changed or removed |
+| `stream.data` | `{ name, dims }` | new data was written to an input |
+| `stream.source` | `{ name, live }` | an input's media source was attached or detached |
+| `system.report` / `system.changed` | the full report | from `emitSystemReport()` |
+| `wgsl.diagnostic` | `{ field, source, kind, severity, phase, message, lineNum?, linePos?, offset?, length? }` | severities `error`, `warning`, `info`; identical messages throttled to one per second |
+| `gpu.diagnostic` | `{ kind, severity, phase, label, message, errorType?, secondary? }` | `secondary` marks errors downstream of an earlier one |
+| `gpu.uncapturedError` | the same shape | owned devices only |
+| `gpu.deviceLost` | `{ reason, message, owned }` | the clock has stopped; the engine never recreates a device |
+| `gpu.limitExceeded` | `{ kind, severity, label, message, requested, limit }` | a texture or buffer is larger than this GPU allows; expect it to fail |
+| `blob.staleExport` / `blob.noProgram` | `{ message }` | exporting a capsule while the program has errors (the last valid one is exported) or before any valid program |
+| `log.emit` | `{ key, format, field, step, z? }` | after a binding's `onData` resolves; the bytes go to `onData`, not here |
+| `log.text` | `{ text, field, coords, value, step, globalStep }` | keyless `log()`; `text` is preformatted |
+| `log.flush` / `log.end` | `{ tick }` | DSL `flush()` / `end()`; the scheduler awaits listeners. Batch only |
+| `input.next` | `{ key, tick }` | DSL `next()` when no `setInputNextHandler` is set. Batch only |
+| `scheduler.halted` / `.resumed` | `{ reason, tick }` | |
+| `scheduler.set` | scheduler report | the global reset; the only event that zeroes the clock |
+| `scheduler.stateChanged` | `{ running, tick, simHz, maxTicksPerFrame, offlineTimeStep }` | |
+| `scheduler.rateChanged` | `{ previous, simHz, report }` | followed by `scheduler.settingsChanged` (scheduler report) |
+| `profile.*` | see [Profiler](#profiler) | |
+
+### Renderer channel
+
+| Event | Payload |
+|---|---|
+| `viewport.camera` | `{ eye, target, up }` |
+| `viewport.position` / `viewport.target` | `[x, y, z]` |
+| `viewport.mode` / `viewport.projectionMode` / `viewport.gridType` | `string` |
+| `viewport.projection` | FOV or ortho size |
+| `viewport.canvasChanged` | `{ name, prev }` |
+
+### Frame channel
+
+| Event | Payload |
+|---|---|
+| `frame.ticks` | `{ ticksToRun, startTick, endTick, timeMs }` |
+| `frame.render` | `{ timeMs, timeSeconds }` |
+| `frame.fps` | rounded frames per second |
+
+## Profiler
+
+`u.profiler` is off by default; a disabled probe costs one boolean check.
+
+```js
+u.profiler.enable({ categories: ["*"], summaryIntervalMs: 1000 });
+const off = u.profiler.subscribe((payload) => { /* { category, ts, ms?, … } */ });
+const snap = u.profiler.snapshot();      // { enabled, sessionMs, categories, cacheHints }
+const report = u.profiler.humanReport(); // { lines, sections: [{ title, rows: [{ label, value, hint? }] }] }
+```
+
+`enable(options)`:
+
+| Option | Default | |
+|---|---|---|
+| `categories` | `["*"]` | `"*"`, an exact name, or a prefix like `"field.*"` |
+| `fastThresholdMs` | 5 | a pipeline compile under this counts as fast |
+| `summaryIntervalMs` | 1000 | emit `profile.summary` on a timer; 0 = off |
+| `windowSize` | 128 | rolling samples per category for p50 and p95 |
+
+`disable()`, `reset()` (clears stats and shader history), `mark(category,
+payload)`, `start(category, payload).end(extra)` and `timeAsync(category,
+payload, fn)` complete the API. Per category, `snapshot()` gives `{ count,
+total, mean, min, max, p50, p95, windowSize }` in milliseconds.
+
+Each probe emits `profile.<category>` and the broadcast `profile.event` (what
+`subscribe` listens to), with `ts` (ms since `enable`) and, for spans, `ms`.
+
+| Category | Kind | Measures |
+|---|---|---|
+| `utomata.compile` | span | one `compile()` call |
+| `field.compileCycle` | span | one field's whole async compile |
+| `field.wgslEmit` | span | WGSL generation |
+| `field.shaderModule` | span | `createShaderModule` and its compilation info |
+| `field.pipeline` | span | `createComputePipelineAsync`, usually the slow part |
+| `field.superseded` | mark | a build dropped because a newer one arrived |
+| `field.recompile.trailing` | mark | the follow-up compile after a superseded one |
+| `scheduler.tick` | span | one simulation step |
+| `frame.total`, `frame.render`, `frame.encoderFinish`, `frame.queueSubmit` | span | parts of one frame |
+| `frame.gpuWallclock` | span | GPU completion, sampled every 30th frame |
+
+**Shader cache hints.** Every `field.pipeline` event is classified against
+the history of its shader:
+
+| Label | Meaning |
+|---|---|
+| `fast-first` | first time this session and fast: probably the browser's on-disk pipeline cache |
+| `fast-repeat` | seen before and fast |
+| `cold` | first time and slow: a real compile |
+| `repeat` | seen before, similar time |
+| `anomaly` | slower than its first compile: possible cache eviction |
+
+## Teardown
+
+- `kill()` stops the clock and render loop and keeps all GPU resources.
+- `destroy()` releases everything the instance owns: fields, formations,
+  viewports, streams, input listeners, the canvas context if owned, and the
+  device if owned. It is safe to call twice, and returns a promise that
+  resolves once the GPU has finished in-flight work.
+
+## Sharing a device
+
+- **Uncaptured errors.** The `uncapturederror` listener (and the
+  `gpu.uncapturedError` event) is installed only on an owned device. On a
+  borrowed device those errors belong to the owner.
+- **Error scopes.** Validation scopes are a per-device stack. The engine
+  never `await`s between `pushErrorScope` and `popErrorScope`, so another
+  library on the device cannot interleave with it; a host sharing the device
+  should do the same.
+- **Device loss.** `device.lost` is watched on owned and borrowed devices. On
+  loss the instance stops its clock and emits `gpu.deviceLost`. It never
+  recreates a device: recovery is the owner's job.
+
+## Outside the browser
+
+A canvas-less instance needs nothing but WebGPU: `new Utomata({})` or
+`new Utomata({ device })`. Nothing on that path touches the DOM, so it runs in
+a Web Worker, or in Deno or Node with a WebGPU implementation. PNG frames use
+the platform encoder when there is one and a built-in encoder otherwise; the
+auto clock falls back to a timer where there is no `requestAnimationFrame`;
+`download: true` warns instead of failing where there is no document.

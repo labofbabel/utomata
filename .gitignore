@@ -1,0 +1,10 @@
+# The library has no runtime dependencies; node_modules holds build tooling only.
+node_modules/
+.DS_Store
+*.log
+
+# Local editor and agent settings.
+.claude/settings.local.json
+
+# Built by `npm run build`. The npm package carries it.
+dist/

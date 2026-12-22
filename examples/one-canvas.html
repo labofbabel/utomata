@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- A utomata example. Public domain (CC0 1.0): copy and change it freely. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One canvas · utomata</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "utomata": "../src/index.js" } }
+</script>
+</head>
+<body>
+<nav><a href="./">utomata examples</a></nav>
+<h1>One canvas</h1>
+<p>The simplest embed. The instance owns its GPU device, its canvas and its animation loop: hand it a
+canvas and a sketch.</p>
+<div class="stage"><canvas id="view" width="512" height="512"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+import { Utomata } from "utomata";
+
+const logEl = document.getElementById("log");
+const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
+
+// Conway's Game of Life on a 128×128 torus. &n counts the eight neighbours.
+const SOURCE = `
+&n = add(#(-1,-1), #(0,-1), #(1,-1), #(-1,0), #(1,0), #(-1,1), #(0,1), #(1,1));
+#A {
+  dim = (128,128,1);
+  set = lrg(rand(1), 0.82);
+  run = add(eql(&n, 3), mlt(eql(&n, 2), #));
+}
+~screen { dim = (128,128,1); col = #A; }`;
+
+try {
+  const u = new Utomata({ canvas: document.getElementById("view"), overlay: false }); // its own device, made in init()
+  await u.init();
+  u.compile(SOURCE, { set: true });                       // { set: true } seeds every field
+  await u.whenCompiled();
+  u.start();                                              // its own requestAnimationFrame loop
+  log("running", "ok");
+  window.u = u;                                           // poke at it from the console
+} catch (err) {
+  log(String(err?.stack || err), "err");
+}
+</script>
+</body>
+</html>
