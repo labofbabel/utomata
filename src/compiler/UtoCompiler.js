@@ -46,14 +46,14 @@ import { UtoAST } from './UtoAST.js';
 import { UtoSourceIndex } from './UtoSourceIndex.js';
 import { UtoSourceError } from './UtoSourceError.js';
 import { TriggerParser } from './TriggerParser.js';
-import { sizeDims } from '../core/fieldDims.js';
+import { sizeDims, sizeIs3D } from '../core/fieldDims.js';
 
 // UTO_DEFAULTS is the config/default surface (viewport camera, default
 // expressions, etc.), itself derived from the lexicon. Language vocabulary
 // (identifiers, enum spellings, trigger verbs) comes straight from the
 // lexicon / lexiconQueries so the compiler carries none of it.
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from '../lang/UtoDefaults.js'
-import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME } from '../lang/UtoLexicon.js'
+import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME, acceptsArgCount, argCountText } from '../lang/UtoLexicon.js'
 import {
    normalizeEnum,
    resolveFieldMode,
@@ -73,6 +73,9 @@ import {
 // Single source of truth: all valid DSL functions = keys of WGSL_FUNCTIONS
 const UTO_KNOWN_FUNCTIONS = new Set(Object.keys(WGSL_FUNCTIONS));
 
+
+// These run with any number of arguments (missing ones get a default).
+const LOOSE_ARITY = new Set(["rand", "srand", "INPUT"]);
 
 const DEFAULT_FIELD_EXPR = "vec(0)";
 
@@ -204,9 +207,11 @@ export class UtoCompiler {
          errors.push(...textModel.errors);
       }
 
+      errors.push(...this._checkDuplicateDefinitions(sourceIndex));
+
       // --- Phase 2: compile changed blocks → ASTs, numeric checks --------------
       const { compiledBlocks, errors: astErrors } =
-         this._compileBlocksToAST(textModel, prevGood);
+         this._compileBlocksToAST(textModel, prevGood, utomata?.deviceLimits ?? null);
 
 
       if (astErrors && astErrors.length) {
@@ -1478,6 +1483,45 @@ export class UtoCompiler {
       return errs;
    }
 
+   /**
+    * A name defined twice, or a property set twice in one block: the last one
+    * is used. Legal, but almost always a mistake, so say it. The system's own
+    * fields are meant to be overridden.
+    */
+   _checkDuplicateDefinitions(sourceIndex) {
+      const warnings = [];
+
+      const warn = (block, rec, code, what, propName) => {
+         warnings.push(UtoSourceError.warning({
+            stage: "authoring",
+            entityKind: block.entityKind,
+            name: block.name,
+            propName,
+            blockId: block.id,
+            code,
+            message: `${what} is defined more than once; the last one is used.`,
+            from: rec.from,
+            to: rec.to,
+            extra: { rawSourceCoords: true },
+         }));
+      };
+
+      for (const block of sourceIndex?.blocks ?? []) {
+         const system = block.entityKind === "field" &&
+            (block.name === DEFAULT_FIELD_NAME || block.name === THUMBNAIL_FIELD_NAME);
+         if (block.occurrence > 0 && !system) {
+            warn(block, block, "DUPLICATE_DEFINITION", `${block.entityKind} ${block.name}`);
+         }
+         for (const prop of block.properties ?? []) {
+            if (prop.occurrence > 0) {
+               warn(block, prop, "DUPLICATE_PROPERTY", `${block.entityKind} ${block.name}: ${prop.sourceName}`, prop.sourceName);
+            }
+         }
+      }
+
+      return warnings;
+   }
+
    _checkAuthoringWarnings(compiledProgram, textModel) {
       const warnings = [];
       const fields = new Set(Object.keys(textModel.fields || {}));
@@ -1683,6 +1727,21 @@ export class UtoCompiler {
                   to: end,
                   extra: { function: fn },
                }));
+            } else if (!LOOSE_ARITY.has(fn) && !acceptsArgCount(fn, node.args?.length ?? 0)) {
+               const range = node.range || node.loc || {};
+               const from = ctx.blockStart + (range.from ?? range.start ?? 0);
+               const count = node.args?.length ?? 0;
+               out.push(UtoSourceError.semantic({
+                  stage: "function-check",
+                  entityKind: ctx.entityKind,
+                  name: ctx.entityName,
+                  propName: displayProp,
+                  code: "WRONG_ARGUMENT_COUNT",
+                  message: `${fn}() takes ${argCountText(fn)}, got ${count}, in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+                  from,
+                  to: ctx.blockStart + (range.to ?? range.end ?? (range.from ?? 0) + fn.length),
+                  extra: { function: fn, given: count },
+               }));
             }
             return; // done with this node
          }
@@ -1758,7 +1817,7 @@ export class UtoCompiler {
     *   errors: CompilerError[]
     * }}
     */
-   _compileBlocksToAST(textModel, prevGood) {
+   _compileBlocksToAST(textModel, prevGood, deviceLimits = null) {
 
       // All AST / numeric / symbol errors for this compile step
       const errors = [];
@@ -1956,6 +2015,13 @@ export class UtoCompiler {
                from: f.size.start,
                to: f.size.end,
                errors
+            });
+            sizeValue = UtoCompiler._checkFieldSize(sizeValue, {
+               name,
+               from: f.size.start,
+               to: f.size.end,
+               errors,
+               deviceLimits,
             });
 
             if (!sizeValue) {
@@ -2242,7 +2308,7 @@ export class UtoCompiler {
          const validFields = Object.keys(textModel.fields || {});
 
          // Trigger predicate properties and action verbs are sourced from the
-         // canonical lexicon (UTO.triggers) via the bridge.
+         // canonical lexicon (UTO.triggers) via lexiconQueries.js.
          const validTriggerProperties = getTriggerPredicateProps();
          const validTriggerActions = getTriggerActionNames();
 
@@ -2632,6 +2698,43 @@ export class UtoCompiler {
       return fail(
          `${entityKind} ${name}: size/dim must be vec(...), (...), or a number literal`
       );
+   }
+
+   /**
+    * A field's dim must be allocatable: whole cells from 1 up on x and y, and
+    * within this GPU's texture limit when the device is known. z = 0 reads as
+    * a flat field. Returns the size, or null after reporting an error.
+    */
+   static _checkFieldSize(size, { name, from, to, errors, deviceLimits }) {
+      if (!size) return null;
+
+      const fail = (code, message) => {
+         errors.push(UtoSourceError.semantic({
+            stage: "literal",
+            entityKind: "field",
+            name,
+            propName: "dim",
+            code,
+            message,
+            from,
+            to,
+            extra: { dim: size },
+         }));
+         return null;
+      };
+
+      const [x, y, z] = size;
+      if (!size.every(Number.isFinite) || x < 1 || y < 1 || z < 0) {
+         return fail("INVALID_DIM", `field ${name}: dim (${size.join(", ")}) needs at least 1 cell on every axis`);
+      }
+
+      const volume = sizeIs3D(size);
+      const limit = volume ? deviceLimits?.maxTextureDimension3D : deviceLimits?.maxTextureDimension2D;
+      if (limit && Math.max(x, y, z) > limit) {
+         return fail("DIM_TOO_LARGE",
+            `field ${name}: dim (${size.join(", ")}) is larger than this GPU allows (${limit} cells per axis for a ${volume ? "3D" : "2D"} field)`);
+      }
+      return size;
    }
 
    // Collapse whitespace + trim

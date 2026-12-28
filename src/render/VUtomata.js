@@ -391,6 +391,7 @@ export class VUtomata {
         const viewRot = _makeViewRotMat4(cam.eye, cam.target, cam.up); // Float32Array(16)
 
         this.axesWidget.render(encoder, {
+          label: `Viewport ${vp.name} axes`,
           colorView,
           canvasW: w,
           canvasH: h,

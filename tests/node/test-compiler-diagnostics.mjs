@@ -375,4 +375,34 @@ function fieldDef(source, name = "A") {
   console.log("ok  reducer surface: 9 valid, 5 arity, 5 quarantined, 4 removed-spelling");
 }
 
+// --- argument counts, dim and duplicates are reported by compile() ----------
+{
+  const codes = (src, host = null) =>
+    new UtoCompiler().compileUtoProgram(src, host).errors.map((e) => e.code);
+  const run = (expr) => codes(`#A { dim = (8, 8); run = ${expr}; }`);
+
+  for (const expr of ["pow(1)", "sin(1, 2, 3)", "mix(1)", "add(1, pow(2))", "pick(1)"]) {
+    assert.deepEqual(run(expr), ["WRONG_ARGUMENT_COUNT"], expr);
+  }
+  for (const expr of ["add(1, 2, 3, 4)", "min(C)", "clp(C, 1)", "atn(1)", "hsl(C)", "rand(1)", "idx(C)"]) {
+    assert.deepEqual(run(expr), [], expr);
+  }
+  assert.deepEqual(codes("~s { dim = (2, 2); pos = pow(1); }"), ["WRONG_ARGUMENT_COUNT"]);
+
+  const dim = (d, host) => codes(`#A { dim = ${d}; run = 1; }`, host);
+  for (const d of ["(-8, 8)", "(0, 8)", "(8, 0, 1)", "-4", "(8, 8, -1)"]) {
+    assert.deepEqual(dim(d), ["INVALID_DIM"], d);
+  }
+  for (const d of ["(8, 8)", "(8, 8, 0)", "16", "(8, 8, 8)"]) assert.deepEqual(dim(d), [], d);
+  const host = { deviceLimits: { maxTextureDimension2D: 8192, maxTextureDimension3D: 2048 } };
+  assert.deepEqual(dim("(8192, 1)", host), []);
+  assert.deepEqual(dim("(8193, 1)", host), ["DIM_TOO_LARGE"]);
+  assert.deepEqual(dim("(4096, 4, 4)", host), ["DIM_TOO_LARGE"]);
+
+  assert.deepEqual(codes("#A { run = 1; run = 2; }"), ["DUPLICATE_PROPERTY"]);
+  assert.deepEqual(codes("#A { run = 1; }\n#A { run = 2; }"), ["DUPLICATE_DEFINITION"]);
+  assert.deepEqual(codes("$a = (1, 1, 1);\n$a = (2, 2, 2);\n#A { run = $a; }"), ["DUPLICATE_DEFINITION"]);
+  assert.deepEqual(codes("#default { run = 1; }\n#default { run = 2; }"), [], "#default may be overridden");
+}
+
 console.log("Compiler diagnostic metadata tests passed");

@@ -661,7 +661,9 @@ export class IntFieldProfile extends BaseFieldProfile {
          throw new Error(`[IntFieldProfile] Cannot emit non-finite scalar "${value}".`);
       }
 
-      return `${Math.round(n * this.scale)}`;
+      // Outside the fixed-point range a literal stops at its end, as values do.
+      const MAX = 2147483647;
+      return `${Math.min(MAX, Math.max(-MAX, Math.round(n * this.scale)))}`;
    }
 
    zeroScalar() {

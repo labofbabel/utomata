@@ -1343,8 +1343,8 @@ export class UtoAST {
     return args;
   }
 
-  // Language-vocabulary checks are sourced from the canonical lexicon via the
-  // bridge layer. These thin wrappers keep the existing call sites unchanged.
+  // Language-vocabulary checks are sourced from the canonical lexicon via
+  // lexiconQueries.js.
   _isReducerShape(value) {
     return isReducerShape(value);
   }

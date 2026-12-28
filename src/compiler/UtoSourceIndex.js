@@ -383,17 +383,46 @@ class UtoSourceIndexBuilder {
 
       const ch = i < this.len ? this.source[i] : undefined;
       if (TOP_LEVEL_SIGILS.has(ch)) {
-        const candidate = this._readTopLevelCandidate(i, lineEnd);
+        const candidate = this._readTopLevelCandidate(i);
         if (candidate) candidates.push(candidate);
       }
 
       lineStart = lineEnd + 1;
     }
 
-    return candidates;
+    return this._addSameLineCandidates(candidates);
   }
 
-  _readTopLevelCandidate(start, lineEnd) {
+  // A definition can also start right after another one ends on the same line:
+  // `&a = 1; &b = 2;`. Only a complete definition is followed this way, so an
+  // unfinished block still cannot swallow or invent its neighbours.
+  _addSameLineCandidates(lineCandidates) {
+    const all = [];
+
+    for (let i = 0; i < lineCandidates.length; i++) {
+      const next = lineCandidates[i + 1] || null;
+      let candidate = lineCandidates[i];
+
+      while (candidate) {
+        all.push(candidate);
+
+        const range = this._rangeForTopLevelCandidate(candidate, next);
+        if (range.structuralStatus !== "complete") break;
+
+        let at = range.end;
+        while (/[ \t\r;]/.test(this.source[at] ?? "")) at++;
+        if (next && at >= next.start) break;
+
+        candidate = TOP_LEVEL_SIGILS.has(this.source[at])
+          ? this._readTopLevelCandidate(at)
+          : null;
+      }
+    }
+
+    return all;
+  }
+
+  _readTopLevelCandidate(start) {
     const sigil = this.source[start];
     const entityKind = SIGIL_ENTITY_KIND[sigil];
     if (!entityKind) return null;

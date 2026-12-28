@@ -437,7 +437,7 @@ export const UTO_BUILTINS = deepFreeze({
 // object keyed by the keyword, value carrying a `note` — mirroring the enum /
 // operator tables so the keywords are documentable from the single source.
 // `defaultShape` / `defaultGeometry` / `defaultBlend` and `blendAliases` stay as
-// plain values. Membership tests use Object.hasOwn (see bridge.js).
+// plain values. Membership tests use Object.hasOwn (see lexiconQueries.js).
 // -----------------------------------------------------------------------------
 export const UTO_GRAMMAR = deepFreeze({
    reducers: {
@@ -569,9 +569,7 @@ export const UTO_SCHEMA = deepFreeze({
 // global `step` builtin / scheduler tick).
 //
 // The compiler currently hardcodes this set as `(suffix === 'dim' || 'step')`
-// in UtoAST/FieldParamNode; this table is its lexicon home so the accepted set
-// has a single source (compiler routing through it is a later consolidation
-// step, matching this file's plan).
+// in UtoAST/FieldParamNode; keep the two in step.
 // -----------------------------------------------------------------------------
 export const UTO_FIELD_READS = deepFreeze({
    dim:  { dsl: ["dim"],  kind: "vec", note: "the field's grid dimensions (x, y, z); swizzleable, e.g. #A.dim.x" },
@@ -696,6 +694,22 @@ export function isOperator(name) {
 export function operatorArity(name) {
    const canonical = _OPERATOR_REVERSE[name];
    return canonical ? UTO_OPERATORS[canonical]?.arity ?? null : null;
+}
+
+/** @returns {boolean} whether operator `name` can be called with `count` arguments. */
+export function acceptsArgCount(name, count) {
+   const spec = UTO_OPERATORS[_OPERATOR_REVERSE[name]];
+   if (!spec) return true;
+   return spec.arity.includes(count) || (spec.variadic != null && count >= spec.variadic.min);
+}
+
+/** The argument counts operator `name` takes, in words: "1 or 3 arguments". */
+export function argCountText(name) {
+   const spec = UTO_OPERATORS[_OPERATOR_REVERSE[name]];
+   if (!spec) return "any number of arguments";
+   if (spec.variadic) return `at least ${spec.variadic.min} argument${spec.variadic.min === 1 ? "" : "s"}`;
+   const last = spec.arity[spec.arity.length - 1];
+   return `${spec.arity.join(" or ")} argument${last === 1 ? "" : "s"}`;
 }
 
 // Reverse map: DSL builtin spelling -> internal (backend) key.

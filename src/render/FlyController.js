@@ -222,6 +222,8 @@ export class FlyController {
   // ---------------------------------------------------------------------------
 
   _onKeyDown(ev) {
+    // Keys typed into a text field or an editor, and shortcuts, aren't flight.
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || isTextEntry(ev)) return;
     this.keys.add(ev.code);
   }
 
@@ -328,6 +330,12 @@ export class FlyController {
 // -----------------------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------------------
+
+function isTextEntry(ev) {
+  // composedPath sees the real target inside a shadow root.
+  const el = ev.composedPath?.()[0] ?? ev.target;
+  return Boolean(el?.isContentEditable) || /^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName ?? "");
+}
 
 function copyVec3(v, fallback) {
   return isVec3(v) ? [Number(v[0]), Number(v[1]), Number(v[2])] : [...fallback];

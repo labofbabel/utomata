@@ -8,8 +8,7 @@
 
 // test-lexicon.mjs
 // =============================================================================
-// Locks in the lexicon / bridge / defaults invariants established during the
-// "no-leak, canonical DSL" pass. Pure data + pure functions — no GPU.
+// The rules the lexicon, its queries and the defaults must keep. No GPU.
 //
 //   run: node tests/node/test-lexicon.mjs
 //

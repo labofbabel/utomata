@@ -692,6 +692,61 @@ fn _qdiv3(a:vec3<i32>, b:vec3<i32>)->vec3<i32>{
   return vec3<i32>(_qdiv(a.x,b.x), _qdiv(a.y,b.y), _qdiv(a.z,b.z));
 }
 
+// =========================================================
+// 64-bit sums (SUM and AVG reducers)
+// =========================================================
+
+// What adding val does to the high word, given the new low word.
+fn _qcarry3(low:vec3<i32>, val:vec3<i32>)->vec3<i32>{
+  let carry = bitcast<vec3<u32>>(low) < bitcast<vec3<u32>>(val);
+  return (val >> vec3<u32>(31u)) + select(vec3<i32>(0), vec3<i32>(1), carry);
+}
+
+// The sum as one i32, stopping at the end of the range.
+fn _qwide_sum(hi:i32, lo:i32)->i32{
+  let limit = select(2147483647, -2147483647, hi < 0);
+  return select(limit, lo, hi == (lo >> 31u));
+}
+
+fn _qwide_sum3(hi:vec3<i32>, lo:vec3<i32>)->vec3<i32>{
+  return vec3<i32>(_qwide_sum(hi.x, lo.x), _qwide_sum(hi.y, lo.y), _qwide_sum(hi.z, lo.z));
+}
+
+fn _qwide_avg(hi:i32, lo:i32, count:i32)->i32{
+  // The common case: the sum fits one i32, and so does count * Q.
+  if (hi == (lo >> 31u) && count <= 2147483647 / Q) {
+    return _qdiv(lo, count * Q);
+  }
+
+  // Long division of the magnitude, rounded to nearest.
+  let negative = hi < 0;
+  var h = bitcast<u32>(hi);
+  var l = bitcast<u32>(lo);
+  if (negative) {
+    l = ~l + 1u;
+    h = ~h + select(0u, 1u, l == 0u);
+  }
+  let n = u32(count);
+  var rem = h % n;
+  var quot = 0u;
+  for (var i = 0u; i < 32u; i = i + 1u) {
+    rem = (rem << 1u) | (l >> 31u);
+    l = l << 1u;
+    quot = quot << 1u;
+    if (rem >= n) {
+      rem = rem - n;
+      quot = quot | 1u;
+    }
+  }
+  if (rem >= n - rem) { quot = quot + 1u; }
+  let q = i32(min(quot, 2147483647u));
+  return select(q, -q, negative);
+}
+
+fn _qwide_avg3(hi:vec3<i32>, lo:vec3<i32>, count:i32)->vec3<i32>{
+  return vec3<i32>(_qwide_avg(hi.x, lo.x, count), _qwide_avg(hi.y, lo.y, count), _qwide_avg(hi.z, lo.z, count));
+}
+
 fn _qfract3(a:vec3<i32>)->vec3<i32>{
   return vec3<i32>(_qfract(a.x), _qfract(a.y), _qfract(a.z));
 }

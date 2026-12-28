@@ -26,7 +26,7 @@
 // This is deliberately PROCEDURAL and BORING: it adds no vocabulary and makes no
 // decisions — it only reshapes what the lexicon already declares. `note`/`tags`
 // are authored in the lexicon; `category`/`meta` are filled here, uniformly.
-// Downstream consumers each write their OWN thin bridge over this feed:
+// Downstream consumers each write their OWN thin adapter over this feed:
 //   - syntax highlighting (CodeMirror) — group `dsl` by `category` into token sets,
 //   - documentation / language-ref generation — render `note` + signatures,
 //   - the in-lib error handler — index `dsl` -> record to explain / suggest.

@@ -6,12 +6,12 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
-// trigger-parser.js
+// TriggerParser.js
 //
 // Parses one or more named trigger blocks:
 //
 // Predicate vocabulary (global-clock identifiers, comparison operators) is
-// sourced from the canonical lexicon via the bridge. Field/property/action
+// sourced from the canonical lexicon via lexiconQueries.js. Field/property/action
 // whitelists remain injected by the caller (see set* methods).
 //
 //   @normalFlow(#A.step % 10 == 0) {

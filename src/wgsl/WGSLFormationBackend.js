@@ -12,7 +12,7 @@
 // Takes a FormationProgram (from FormationProgramBuilder) and emits WGSL
 // plus binding-layout descriptors suitable for RenderPipeline creation.
 //
-// Migrated to the strict-vec3 + typed-args registry contract:
+// Follows the strict-vec3 + typed-args registry contract:
 //   - Function-table entries receive {expr, isVec3} typed args.
 //   - Swizzles are widened on emission via _applyVec3Swizzle:
 //       .x   -> .xxx
@@ -75,7 +75,7 @@ const MATH_CONSTANTS = new Set(getConstantNames());
 // plane, floor(0.5 * depth).
 const FLAT_UNIT_Z = "0.5";
 
-// Lattice-body symbol WGSL names, resolved through the same lexicon bridge
+// Lattice-body symbol WGSL names, resolved through the same lexicon queries
 // the field host uses (the DSL spellings P/D/R live only in the lexicon).
 const LATTICE_POINT = backendName("latticePoint");
 const LATTICE_OFFSET = backendName("latticeOffset");
@@ -1009,8 +1009,6 @@ export class WGSLFormationBackend {
       }
 
       // Anything else is not a recognised formation expression identifier.
-      // Previously this fell through and emitted the raw name, producing an
-      // invalid shader silently; now it is reported.
       throw new Error(
          `[WGSLFormationBackend] Unknown identifier "${name}" in formation expression.`
       );

@@ -133,8 +133,9 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
    * @param {number} canvasW
    * @param {number} canvasH
    * @param {Float32Array} viewRot4x4 - 16 floats: upper-left 3x3 = world->view rotation
+   * @param {string} [label] - render pass label
    */
-  render(encoder, { colorView, canvasW, canvasH, viewRot4x4 }) {
+  render(encoder, { colorView, canvasW, canvasH, viewRot4x4, label = "AxesWidget" }) {
     if (!this.enabled) return;
     if (!encoder || !colorView || !canvasW || !canvasH || !viewRot4x4) return;
 
@@ -147,6 +148,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
     const y = Math.max(0, margin);
 
     const pass = encoder.beginRenderPass({
+      label,
       colorAttachments: [{
         view: colorView,
         loadOp: "load",

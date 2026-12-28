@@ -83,7 +83,7 @@ export async function runSketch(source, { ticks = 3, read = [], until = null } =
       fields = await readAll();
    }
    // Not destroyed: destroy() right after a batch races the engine's own
-   // in-flight submits (work plan, "Later"). Each sketch gets a fresh engine.
+   // in-flight submits. Each sketch gets a fresh engine.
    return { fields, wgsl: Object.fromEntries(emitted), rejected };
 }
 

@@ -108,7 +108,7 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 
 | Method | |
 |---|---|
-| `init()` | async. Set up the device, canvas context, default viewport and renderer |
+| `init()` | async. Set up the device, canvas context, default viewport and renderer. Calling it again returns the first result |
 | `start()` / `stop()` | run / stop both the simulation and the render loop |
 | `kill()` | stop the clock and render loop, keep GPU resources |
 | `destroy()` | release everything; see [Teardown](#teardown) |

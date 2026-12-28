@@ -122,6 +122,8 @@ class UtoParameter {
 }
 
 
+const DESTROYED_DURING_INIT = "Utomata: destroy() was called before init() finished.";
+
 export class UtomataOrchestrator {
   constructor(input) {
     const options = normalizeInitOptions(input);
@@ -222,9 +224,17 @@ export class UtomataOrchestrator {
   // GPU init
   // =========================================================
 
-  async init() {
-    if (this._destroyed) throw new Error("Utomata: init() called after destroy().");
+  /** Set up the GPU. Calling it again returns the first call's result. */
+  init() {
+    if (this._destroyed) return Promise.reject(new Error("Utomata: init() called after destroy()."));
+    this._initPromise ??= this._init().catch((err) => {
+      this._initPromise = null;   // a failed init can be tried again
+      throw err;
+    });
+    return this._initPromise;
+  }
 
+  async _init() {
     const gpu = globalThis.navigator?.gpu ?? null;
     let device = this._options.device;
 
@@ -232,7 +242,12 @@ export class UtomataOrchestrator {
       if (!gpu) throw new Error("WebGPU not supported in this environment.");
       const adapter = await gpu.requestAdapter();
       if (!adapter) throw new Error("Failed to get GPU adapter.");
+      if (this._destroyed) throw new Error(DESTROYED_DURING_INIT);
       device = await adapter.requestDevice(utomataDeviceDescriptor(adapter));
+      if (this._destroyed) {
+        device.destroy();
+        throw new Error(DESTROYED_DURING_INIT);
+      }
       this.adapter = adapter;
     }
 
@@ -432,6 +447,9 @@ export class UtomataOrchestrator {
   // =========================================================
 
   compile(sourceText, options = {}) {
+    if (this._destroyed) throw new Error("Utomata: compile() called after destroy().");
+    if (!this.device) throw new Error("Utomata: compile() needs the GPU. Wait for init() first: await utomata.init().");
+
     const {
       reason = "manual",
       set = false,
@@ -2202,8 +2220,8 @@ export class UtomataOrchestrator {
 
   /**
    * Enable or disable the output logger (DSL log(), emitLog, log readback).
-   * When disabled, those become a one-time console warning + no-op. Used by
-   * exported scenes, where readback/file output has no desktop/host to land in.
+   * When disabled, those become a one-time console warning + no-op. For
+   * pages with nowhere to put readback or file output.
    * @param {boolean} enabled
    * @returns {boolean} the new state
    */

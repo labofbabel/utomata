@@ -279,7 +279,7 @@ export class WGSLFieldReducerEmitter {
       const valueType = this.profile.valueVec3Type();
       const countType = this.profile.mode === FIELD_MODE.INT ? "i32" : "f32";
 
-      const { initAcc, combineLine, finalizeExpr } =
+      const { initAcc, declareExtra = "", combineLine, finalizeExpr } =
          this._emitReducerAccumulationParts({ kind, countExpr: "sampleCount", countIsRuntime: true });
 
       const loopSrc = isAbs
@@ -304,7 +304,7 @@ export class WGSLFieldReducerEmitter {
 
       const fnSrc = `
 fn __REDUCER_FN__(${signature}) -> ${valueType} {
-  var acc : ${valueType} = ${initAcc};
+  var acc : ${valueType} = ${initAcc};${declareExtra}
 
 ${locals}
 ${targetDimsDecl}${bodyTexDimsDecls ? bodyTexDimsDecls + "\n" : ""}${loopSrc.prelude}
@@ -620,7 +620,6 @@ ${combineLine}
          return this._emitIntReducerAccumulationParts({
             kind,
             countExpr,
-            countIsRuntime,
          });
       }
 
@@ -629,27 +628,22 @@ ${combineLine}
       );
    }
 
-   _emitIntReducerAccumulationParts({ kind, countExpr, countIsRuntime }) {
+   _emitIntReducerAccumulationParts({ kind, countExpr }) {
       let initAcc;
+      let declareExtra = "";
       let combineLine;
       let finalizeExpr = "acc";
 
       if (kind === "SUM" || kind === "AVG") {
+         // The sum is 64-bit: `acc` is its low word, `accHi` its high word.
          initAcc = "vec3<i32>(0, 0, 0)";
-         combineLine = "      acc = _qadd3(acc, val);";
-
-         if (kind === "AVG") {
-            if (countIsRuntime) {
-               finalizeExpr = `_qdiv3(acc, vec3<i32>(
-  max(${countExpr}, 1) * Q,
-  max(${countExpr}, 1) * Q,
-  max(${countExpr}, 1) * Q
-))`;
-            } else {
-               const c = Math.max(1, Math.floor(Number(countExpr)));
-               finalizeExpr = `_qdiv3(acc, vec3<i32>(${c} * Q, ${c} * Q, ${c} * Q))`;
-            }
-         }
+         declareExtra = "\n  var accHi : vec3<i32> = vec3<i32>(0, 0, 0);";
+         combineLine = `      let accNext = acc + val;
+      accHi = accHi + _qcarry3(accNext, val);
+      acc = accNext;`;
+         finalizeExpr = kind === "AVG"
+            ? `_qwide_avg3(accHi, acc, max(i32(${countExpr}), 1))`
+            : "_qwide_sum3(accHi, acc)";
       } else if (kind === "MIN") {
          initAcc = "vec3<i32>(2147483647, 2147483647, 2147483647)";
          combineLine = "      acc = min(acc, val);";
@@ -662,7 +656,7 @@ ${combineLine}
          );
       }
 
-      return { initAcc, combineLine, finalizeExpr };
+      return { initAcc, declareExtra, combineLine, finalizeExpr };
    }
 
    _emitFloatReducerAccumulationParts({ kind, countExpr, countIsRuntime }) {

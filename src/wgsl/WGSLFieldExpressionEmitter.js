@@ -66,6 +66,7 @@ const FIELD_BOUND = enumConstants("bound");
 // Cell-scope built-ins (the DSL `C` -> WGSL `cell`), sourced from the lexicon.
 const CELL_BUILTINS = builtinsForScope("cell");
 const MATH_CONSTANTS = new Set(getConstantNames());
+const RANDOM_CALLS = new Set(["rand", "srand"]);
 
 
 export const EXPR_ROLE = Object.freeze({
@@ -446,22 +447,17 @@ export class WGSLFieldExpressionEmitter {
       }
 
       if (name === "field") {
-         // `field` is METADATA (raw cell counts), not a fixed-point value:
-         // in INT mode the local is vec3<i32>(dims.x, dims.y, 1) holding raw
-         // integers, NOT value*Q. So at COORD/META role it needs a plain f32
-         // cast — never _iq_to_f32 (which would divide by Q).
-         const expr = (role === EXPR_ROLE.VALUE || this.profile.isFloat)
+         // The `field` local holds raw cell counts, not fixed point.
+         const expr = this.profile.isFloat
             ? "field"
-            : "vec3<f32>(f32(dims.x), f32(dims.y), 1.0)";
+            : this._emitCounter("vec3<f32>(f32(dims.x), f32(dims.y), 1.0)", role);
          return this._applyVec3Swizzle(expr, swizzle);
       }
 
       // Bare `step`: the GLOBAL simulation step (scheduler tick), distinct from
       // #.step / #A.step (a field's own step → sim.step). Lives in sim.globalStep.
       if (builtin(name)?.backend === "globalStep") {
-         const expr = role === EXPR_ROLE.VALUE && this.profile.isInt
-            ? "vec3<i32>(i32(sim.globalStep), i32(sim.globalStep), i32(sim.globalStep))"
-            : "vec3<f32>(f32(sim.globalStep), f32(sim.globalStep), f32(sim.globalStep))";
+         const expr = this._emitCounter("vec3<f32>(f32(sim.globalStep), f32(sim.globalStep), f32(sim.globalStep))", role);
          return this._applyVec3Swizzle(expr, swizzle);
       }
 
@@ -529,6 +525,61 @@ export class WGSLFieldExpressionEmitter {
       return `${n}`;
    }
 
+   /**
+    * Counters (`step`, `#A.step`, `#A.dim`, `field`) are whole numbers that
+    * can outgrow the fixed-point range (about ±32768). As an INT value they
+    * convert like any other value, and stop at the end of that range.
+    */
+   _emitCounter(f32Expr, role) {
+      return role === EXPR_ROLE.VALUE && this.profile.isInt
+         ? this.profile.coordVec3ToValue(f32Expr)
+         : f32Expr;
+   }
+
+   /**
+    * "counter" if `node` reads a counter and otherwise only constants and
+    * uniforms, "constant" if it reads no counter, null if it reads anything
+    * else (cells, coordinates, random numbers).
+    */
+   _counterKind(node) {
+      const all = (nodes) => {
+         let kind = "constant";
+         for (const n of nodes) {
+            const k = this._counterKind(n);
+            if (!k) return null;
+            if (k === "counter") kind = k;
+         }
+         return kind;
+      };
+
+      switch (node?.type) {
+         case "scalar": return "constant";
+         case "unary": return this._counterKind(node.operand);
+         case "vector": return all(node.elements);
+         case "fieldParam": return "counter";
+         case "call":
+            return RANDOM_CALLS.has(node.name) || !getFunctionTable("float")[node.name]
+               ? null
+               : all(node.args);
+         case "identifier":
+            if (this._lookupLocalSymbol(node.name) != null) return null;
+            if (node.name === "field" || builtin(node.name)?.backend === "globalStep") return "counter";
+            return node.name.startsWith("$") || MATH_CONSTANTS.has(node.name) ? "constant" : null;
+         default: return null;
+      }
+   }
+
+   /**
+    * An argument of an INT rand()/srand(). Seeds need to differ, not to be in
+    * range: a counter goes in raw, so the pattern keeps changing for the whole run.
+    */
+   _emitIntSeedArg(node) {
+      if (this._counterKind(node) !== "counter") return this._emitTypedArg(node, EXPR_ROLE.VALUE);
+      const f32Expr = vec3f(this._emitTypedArg(node, EXPR_ROLE.COORD));
+      const bare = node.type === "fieldParam" || node.type === "identifier";
+      return { expr: bare ? `vec3<i32>(${f32Expr})` : `bitcast<vec3<i32>>(${f32Expr})`, isVec3: true };
+   }
+
    _emitFieldParam(node, role) {
       const prop = node.prop;
       const selfName = this.program.fieldName;
@@ -539,35 +590,22 @@ export class WGSLFieldExpressionEmitter {
       // The DSL exposes dim/step as values like everything else.
 
       if (prop === "step") {
-         const expr = role === EXPR_ROLE.VALUE && this.profile.isInt
-            ? "vec3<i32>(i32(sim.step), i32(sim.step), i32(sim.step))"
-            : "vec3<f32>(f32(sim.step), f32(sim.step), f32(sim.step))";
+         const expr = this._emitCounter("vec3<f32>(f32(sim.step), f32(sim.step), f32(sim.step))", role);
          return this._applyVec3Swizzle(expr, node.swizzle);
       }
 
       if (prop === "dim") {
          if (!isSelf) {
             const dim = this.program.dependencyDims?.[target] || [0, 0, 0];
-            const x = role === EXPR_ROLE.VALUE && this.profile.isInt
-               ? Math.trunc(Number(dim[0] ?? 0))
-               : this._emitFloatLiteral(Number(dim[0] ?? 0));
-            const y = role === EXPR_ROLE.VALUE && this.profile.isInt
-               ? Math.trunc(Number(dim[1] ?? 0))
-               : this._emitFloatLiteral(Number(dim[1] ?? 0));
-            const z = role === EXPR_ROLE.VALUE && this.profile.isInt
-               ? Math.trunc(Number(dim[2] ?? 1))
-               : this._emitFloatLiteral(Number(dim[2] ?? 1));
-            const expr = role === EXPR_ROLE.VALUE && this.profile.isInt
-               ? `vec3<i32>(${x}, ${y}, ${z})`
-               : `vec3<f32>(${x}, ${y}, ${z})`;
+            const [x, y, z] = [dim[0] ?? 0, dim[1] ?? 0, dim[2] ?? 1]
+               .map((n) => this._emitFloatLiteral(Number(n)));
+            const expr = this._emitCounter(`vec3<f32>(${x}, ${y}, ${z})`, role);
             return this._applyVec3Swizzle(expr, node.swizzle);
          }
 
-         const expr = role === EXPR_ROLE.VALUE && this.profile.isInt
-            ? "vec3<i32>(i32(dims.x), i32(dims.y), 1)"
-            : (this.profile.is3D
-               ? "vec3<f32>(f32(dims.x), f32(dims.y), f32(dims.z))"
-               : "vec3<f32>(f32(dims.x), f32(dims.y), 1.0)");
+         const expr = this._emitCounter(this.profile.is3D
+            ? "vec3<f32>(f32(dims.x), f32(dims.y), f32(dims.z))"
+            : "vec3<f32>(f32(dims.x), f32(dims.y), 1.0)", role);
          return this._applyVec3Swizzle(expr, node.swizzle);
       }
 
@@ -615,9 +653,19 @@ export class WGSLFieldExpressionEmitter {
 
       if (fn === "idx" || fn === "crd") return this._emitGridCall(node, role);
 
+      const intValue = role === EXPR_ROLE.VALUE && this.profile.isInt;
+
+      // Arithmetic on counters runs in f32 and converts once, so
+      // `mod(step, 100)` keeps working after `step` leaves the INT range.
+      if (intValue && this._counterKind(node) === "counter") {
+         return this.profile.coordVec3ToValue(this._emitCall(node, EXPR_ROLE.COORD));
+      }
+
       // Pass typed args to the registry. Each arg carries its shape so
       // the registry can splat scalars and pass vec3s through.
-      const args = node.args.map(a => this._emitTypedArg(a, role));
+      const args = node.args.map(a => intValue && RANDOM_CALLS.has(fn)
+         ? this._emitIntSeedArg(a)
+         : this._emitTypedArg(a, role));
 
       const table =
          role === EXPR_ROLE.COORD
@@ -627,7 +675,11 @@ export class WGSLFieldExpressionEmitter {
       const emitter = table[fn];
 
       if (emitter) {
-         const expr = emitter(node, args);
+         let expr = emitter(node, args);
+         if (role === EXPR_ROLE.COORD && this.profile.isInt) {
+            // An INT kernel holds the comparison tolerance in fixed point.
+            expr = expr.replace(/(?<!_iq_to_f32_3\()\bCMP_EPS\b/g, "_iq_to_f32_3(CMP_EPS)");
+         }
          return this._applyVec3Swizzle(expr, node.swizzle);
       }
 

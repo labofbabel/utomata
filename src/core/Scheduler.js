@@ -848,6 +848,8 @@ export class Scheduler {
     let captureIndex = 0;
 
     for (let i = 0; i < ticks; i++) {
+      if (u._destroyed) return this._destroyedBatchResult(i, captureIndex);
+
       // Halt (DSL halt() or supervisory halt()): break and return resumable.
       // The client recompiles / inspects, then resume() + re-invokes runBatch.
       if (this._haltRequested) {
@@ -1050,16 +1052,35 @@ export class Scheduler {
       return { ticks: 0, finalTick: this.tick, ok: false, disabled: true };
     }
 
+    const firstTick = this.tick;
+    const ran = () => Math.max(0, this.tick - firstTick);
     const prevSimHz = this.simHz;
     this.simHz = 0; // direct set (no rateChanged event) — restored in finally
 
     try {
       return await this.runOffline({ ticks, awaitEvery, timeoutMs });
+    } catch (err) {
+      // destroy() mid-batch takes the device away between two awaits.
+      if (!this.utomata?._destroyed) throw err;
+      return this._destroyedBatchResult(ran());
     } finally {
       this.simHz = prevSimHz;
     }
   }
 
+
+  _destroyedBatchResult(ticks, captures = 0) {
+    this.running = false;
+    this._offline = false;
+    return {
+      ticks,
+      captures,
+      finalTick: this.tick,
+      ok: false,
+      destroyed: true,
+      error: "destroy() was called during the batch",
+    };
+  }
 
   async _emitSystemAsync(eventName, payload = {}, ctx = {}) {
     const u = this.utomata;

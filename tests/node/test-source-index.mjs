@@ -184,4 +184,16 @@ const incompleteAUpdate = incompleteBlockCompile.updates.find((update) =>
 assert.equal(incompleteAUpdate.def.structuralStatus, "incomplete");
 assert.equal(incompleteAUpdate.def.structurallySound, false);
 
+// --- several definitions on one line ----------------------------------------
+{
+  const ids = (src) => UtoSourceIndex.fromSource(src).blocks.map((b) => b.id);
+  assert.deepEqual(ids("&a = 1; &b = 2; $c = 3;"), ["macro:a_0", "macro:b_0", "uniform:c_0"]);
+  assert.deepEqual(ids("#A { run = 1; } #B { run = #A; }\n&k = 2;"), ["field:A_0", "field:B_0", "macro:k_0"]);
+  assert.deepEqual(ids("&a = 1; // &b = 2;"), ["macro:a_0"], "a comment defines nothing");
+  assert.deepEqual(ids("&a = add(1, 2) &b = 3;"), ["macro:a_0"], "nothing starts inside an unfinished one");
+
+  const oneLine = new UtoCompiler().compileUtoProgram("&a = 1; &b = 2; $s = (3, 3, 3); #A { run = add(&a, mlt(&b, $s)); }", null);
+  assert.deepEqual(oneLine.errors, []);
+}
+
 console.log("UtoSourceIndex tests passed");

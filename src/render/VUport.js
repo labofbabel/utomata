@@ -477,7 +477,7 @@ export class VUport {
   }
 
   emitGridState(gridType = this.getGridType()) {
-    this._emit("viewport.gridType", normalizeGridType(gridType));
+    this._emit("viewport.gridType", gridType);
   }
 
   emitFormationLabelsState(enabled = this.getFormationLabelsEnabled()) {
@@ -1136,6 +1136,7 @@ export class VUport {
     const attachmentFormat = options.colorFormat || this.presentationFormat;
 
     const pass = encoder.beginRenderPass({
+      label: `Viewport ${this.name} render`,
       colorAttachments: [
         {
           view: colorView,
