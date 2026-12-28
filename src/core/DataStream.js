@@ -263,20 +263,10 @@ export class DataStream {
    }
 
    // --- field-dependency shims -------------------------------------------------
-   // A stream binds on the same PRESENTABLE dep path a field uses (a read-only
-   // texture_2d<f32>, sampled size-agnostically). `epoch` (= version) is the
-   // bind-group cache key, bumped on every upload/realloc. These let the field
-   // runtime treat a DataStream exactly like a sampled field.
+  // These let field kernels and formations read a stream as they read a field:
+  // a read-only f32 texture, sampled at whatever size it has.
 
-   getPresentableRead() {
-      return { view: this.textureView, epoch: this.version };
-   }
-
-   getStateTextureView() {
-      return this.textureView;
-   }
-
-   // Compile-time dependency metadata (read by FieldKernel when a `#name` dep
+  // Compile-time dependency metadata (read by FieldKernel when a `#name` dep
    // resolves to this stream). Streams are float-sampleable; their texels are
    // the source dims. The rest (coordDom/stateDom/bound) take field defaults.
    getMode() {

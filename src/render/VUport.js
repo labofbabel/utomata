@@ -27,6 +27,9 @@ import { enumConstants } from "../lang/lexiconQueries.js";
 const VP = UTO_DEFAULTS.viewport;
 const PROJECTION = enumConstants("projection");
 
+// Target sizes a viewport keeps a depth buffer for.
+const MAX_DEPTH_SIZES = 4;
+
 export class VUport {
   constructor(utomata, name = DEFAULT_VIEWPORT_NAME, spec = {}) {
     this.name = name;
@@ -37,11 +40,10 @@ export class VUport {
     this.device = utomata.device;
     this.presentationFormat = utomata.presentationFormat || "bgra8unorm";
 
-    // Depth buffer: per-viewport, not per-target.
+    // Depth buffers, one per target size: a viewport can draw the canvas and
+    // several fields in the same frame.
     this.depthFormat = "depth24plus";
-    this.depthTexture = null;
-    this._depthW = 0;
-    this._depthH = 0;
+    this._depthTextures = new Map();   // "WxH" -> texture, least recently used first
 
     // Debug overlay.
     this.debugOverlay = new DebugOverlay({ device: this.device });
@@ -49,7 +51,6 @@ export class VUport {
     // Camera uniform buffers: free list + every buffer ever made (for destroy).
     this._cameraFree = [];
     this._cameraAll = [];
-    this.debugOverlay.set({ enabled: false });
 
     // Formation name labels; off by default (setFormationLabelsEnabled).
     this.showFormationLabels = false;
@@ -59,9 +60,7 @@ export class VUport {
     this.setDebugOverlay({
       enabled: true,
       grid: { enabled: true, plane: "xy", size: 2, step: 0.5, majorEvery: 4 },
-      axes: { enabled: true, length: 1 },
-      bounds: { enabled: false },
-      light: { enabled: false, length: 3 },
+      axes: { enabled: true },
     });
 
     // Single source of truth for camera + shading.
@@ -352,8 +351,6 @@ export class VUport {
         enabled: !!d.enabled,
         grid: d.grid,
         axes: d.axes,
-        bounds: d.bounds,
-        light: d.light,
       });
     }
 
@@ -416,12 +413,8 @@ export class VUport {
     this._cameraAll = [];
     this._cameraFree = [];
 
-    if (this.depthTexture) {
-      try {
-        this.depthTexture.destroy();
-      } catch { }
-      this.depthTexture = null;
-    }
+    for (const tex of this._depthTextures.values()) { try { tex.destroy(); } catch { } }
+    this._depthTextures.clear();
 
     try {
       this.formationLabelQuad?.destroy?.();
@@ -432,9 +425,6 @@ export class VUport {
     this.camera = null;
     this.spec = null;
     this._cameraHome = null;
-
-    this._depthW = 0;
-    this._depthH = 0;
 
     try { this.debugOverlay?.destroy?.(); } catch { }
     this.debugOverlay = null;
@@ -807,29 +797,28 @@ export class VUport {
   // Depth + camera uniforms
   // ===========================================================================
 
-  _ensureDepthSize(width, height) {
-    if (!width || !height) {
-      console.warn(
-        `VUport(${this.name}): _ensureDepthSize called with invalid size`,
-        width,
-        height
-      );
-      return;
-    }
-
-    if (!this.depthTexture || this._depthW !== width || this._depthH !== height) {
-      // Important:
-      // Do NOT destroy the old depth texture here.
-      // It may still be referenced by GPU work already submitted.
-      this.depthTexture = this.device.createTexture({
+  _depthFor(encoder, width, height) {
+    const key = `${width}x${height}`;
+    let tex = this._depthTextures.get(key);
+    if (tex) {
+      this._depthTextures.delete(key);
+    } else {
+      tex = this.device.createTexture({
+        label: `VUport ${this.name} depth`,
         size: [width, height, 1],
         format: this.depthFormat,
         usage: GPUTextureUsage.RENDER_ATTACHMENT,
       });
-
-      this._depthW = width;
-      this._depthH = height;
     }
+    this._depthTextures.set(key, tex);
+
+    if (this._depthTextures.size > MAX_DEPTH_SIZES) {
+      const [oldKey, old] = this._depthTextures.entries().next().value;
+      this._depthTextures.delete(oldKey);
+      // The open encoder may still use it.
+      this.utomata?._leaseUntilSubmitted?.(encoder, () => old.destroy());
+    }
+    return tex;
   }
 
   /**
@@ -1065,12 +1054,7 @@ export class VUport {
       return;
     }
 
-    this._ensureDepthSize(width, height);
-
-    if (!this.depthTexture) {
-      console.warn(`VUport(${this.name}): missing depth texture after resize`);
-      return;
-    }
+    const depthTexture = this._depthFor(encoder, width, height);
 
     this._applyDynamicSources();
     this._normalizeCamera();
@@ -1129,7 +1113,7 @@ export class VUport {
     // Render pass
     // ---------------------------------------------------------------------------
 
-    const depthView = this.depthTexture.createView();
+    const depthView = depthTexture.createView();
 
     const bg = sh.background;
     const clear = options.clear ?? true;
@@ -1182,11 +1166,12 @@ export class VUport {
     // Debug overlay
     // ---------------------------------------------------------------------------
     
-    let includeDebugOverlay = options.includeDebugOverlay ?? true;
-
-    if(!this.internal){
-      includeDebugOverlay = false;
-    }
+    // A guide for the default view only: a viewport the program defines shows
+    // what it was given, nothing else.
+    const includeDebugOverlay =
+      this.internal &&
+      this.utomata._overlayEnabled !== false &&
+      (options.includeDebugOverlay ?? true);
 
     const dbg = this.debugOverlay;
 
@@ -1196,7 +1181,7 @@ export class VUport {
         depthFormat: this.depthFormat,
       });
 
-      dbg.encode(pass, viewProj);
+      dbg.encode(pass, viewProj, width, height);
     }
 
     pass.end();

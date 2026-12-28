@@ -30,7 +30,7 @@
 //
 // Display options (defaults keep today's look):
 //   render    draw formations into the canvas        default: true with a canvas
-//   overlay   debug grid / axes / bounds on the canvas default: true
+//   overlay   the default viewport's grid and axes default: true
 //   controls  mouse + keyboard camera controls        default: true
 // ============================================================================
 

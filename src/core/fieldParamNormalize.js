@@ -60,18 +60,15 @@ export function resolveScaleParam(raw) {
  * the field cannot run INT (empty = INT is fine). Pure: re-derivable every
  * update, so demotions are never sticky.
  */
-export function intContainmentReasons({ requestedMode, stateDom, hasLattices, is3D }) {
+export function intContainmentReasons({ requestedMode, stateDom, hasLattices }) {
    if (requestedMode !== "INT") return [];
 
    const reasons = [];
    if (hasLattices) {
-      reasons.push("LATT is FLOAT-only for now");
+      reasons.push("LATT needs F32");
    }
    if (stateDom === "REAL") {
-      reasons.push("stateDom REAL has no bounded fixed-point representation");
-   }
-   if (is3D) {
-      reasons.push("3D fields are FLOAT-only for now");
+      reasons.push("val_dom = REAL has no bounds, which I32 needs");
    }
    return reasons;
 }
@@ -88,7 +85,7 @@ export function storeContainmentReason({ requestedStore, mode, stateDom }) {
       return "I32 mode requires F32 storage (fixed-point texels)";
    }
    if (requestedStore === "U8" && stateDom !== "UNIT") {
-      return `store U8 requires stateDom UNIT (got ${stateDom})`;
+      return `store = U8 needs val_dom = UNIT (it is ${stateDom})`;
    }
    return null;
 }

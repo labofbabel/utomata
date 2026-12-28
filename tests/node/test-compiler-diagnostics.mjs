@@ -106,10 +106,10 @@ function compile(source) {
 `).errors[0];
   assert.ok(err instanceof UtoSourceError);
   assert.equal(err.stage, "resolve");
-  assert.equal(err.code, "UNKNOWN_ALIAS");
+  assert.equal(err.code, "UNKNOWN_MACRO");
   assert.equal(err.propName, "run");
   assert.equal(err.sourcePath, "field:A.run");
-  assert.equal(err.extra.alias, "missing");
+  assert.equal(err.extra.macro, "missing");
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +388,12 @@ function fieldDef(source, name = "A") {
     assert.deepEqual(run(expr), [], expr);
   }
   assert.deepEqual(codes("~s { dim = (2, 2); pos = pow(1); }"), ["WRONG_ARGUMENT_COUNT"]);
+
+  // Half-typed viewport names and runaway nesting are errors, never exceptions.
+  for (const expr of ["^", "add(^, 1)", "^.x"]) assert.ok(run(expr).includes("MISSING_VIEWPORT_NAME"), expr);
+  const nest = (n) => "add(".repeat(n) + "C" + ", 1)".repeat(n);
+  assert.deepEqual(run(nest(200)), []);
+  for (const n of [300, 20000]) assert.deepEqual(run(nest(n)), ["NESTED_TOO_DEEPLY"], `${n} levels`);
 
   const dim = (d, host) => codes(`#A { dim = ${d}; run = 1; }`, host);
   for (const d of ["(-8, 8)", "(0, 8)", "(8, 0, 1)", "-4", "(8, 8, -1)"]) {

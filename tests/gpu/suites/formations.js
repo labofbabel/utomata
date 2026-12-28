@@ -46,6 +46,8 @@ const CASES = [
      form: `~s { sample = DEST; col = #vol(0, 0, 1); }`, want: LAYER(2) },
    { label: "C.z of a single-layer surface (UNIT) is its layer centre",
      form: `~s { coord_dom = UNIT; col = z(C); }`, want: 0.5, px: [6, 6] },
+   { label: "LATT.RECT on a surface ignores the coordinate's z",
+     form: `~s { col = LATT.RECT[(C.x, C.y, 50)]{ add(D.z, 0.5) }; }`, want: 0.5 },
    { label: "a flat instance lattice reads the middle plane",
      form: `~i { type = INSTANCE; dim = (1, 1, 1); col = #vol; }`, want: LAYER(2) },
 ];
@@ -60,6 +62,24 @@ export default async function formations({ check }) {
       check(got != null && Math.abs(got - LAYER(2)) < 1e-4,
          "reference: a flat field reads the volume's middle plane",
          rejected.f ? `rejected: ${rejected.f[0]}` : `got ${got}, want ${LAYER(2)}`);
+   }
+
+   // RECT is a 2D lattice: the coordinate's z never reaches D. CUBE keeps it.
+   {
+      const field = (name, dim, geometry, z) =>
+         `#${name} { dim = ${dim}; val_dom = REAL; run = LATT.${geometry}[(mlt(C.x, 4), mlt(C.y, 4), ${z})]{ (dot(R, D), D.z, 0) }; }`;
+      const { fields: f, rejected } = await runSketch([
+         field("flat", "(8, 8)", "RECT", 0), field("deep", "(8, 8)", "RECT", 50),
+         field("volume", "(8, 8, 4)", "RECT", "C.z"), field("cube", "(8, 8)", "CUBE", 0.5),
+      ].join("\n"), { ticks: 2, read: ["flat", "deep", "volume", "cube"] });
+      const failed = Object.values(rejected).flat()[0];
+      const every = (test) => !failed && Array.from({ length: 64 }, (_, i) => [i % 8, i >> 3]).every(([x, y]) => test(x, y));
+      check(every((x, y) => f.deep.at(x, y).join() === f.flat.at(x, y).join() && f.deep.at(x, y)[1] === 0),
+         "LATT.RECT ignores the coordinate's z", failed);
+      check(every((x, y) => [0, 1, 2, 3].every((z) => f.volume.at(x, y, z).join() === f.volume.at(x, y, 0).join())),
+         "LATT.RECT in a volume is the same on every layer", failed);
+      check(every((x, y) => f.cube.at(x, y)[1] !== undefined) && f.cube.at(1, 1)[0] !== f.flat.at(1, 1)[0],
+         "LATT.CUBE still uses z", failed);
    }
 
    for (const c of CASES) {

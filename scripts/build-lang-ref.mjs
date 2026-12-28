@@ -204,9 +204,9 @@ blank();
 push("Top-level named forms. Each is written as its marker followed by a name you choose — `#heat`, `~mesh`, `$speed`.");
 blank();
 
-// Two columns, not three. The old table split `&name` from **alias** across a
+// Two columns, not three. The old table split `&name` from **macro** across a
 // Marker and a Construct column, which made the reader assemble the spelling
-// from two cells that always agreed. The marker IS the construct, so `&alias`
+// from two cells that always agreed. The marker IS the construct, so `&macro`
 // says both at once.
 //
 // The `<stream>` form is the one thing here that is not sigil + name: the

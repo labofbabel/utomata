@@ -109,6 +109,7 @@ export function createReport(onResult = () => {}) {
    return {
       results,
       check(ok, label, detail = "") {
+         if (typeof label !== "string") throw new TypeError("check(ok, label, detail): label must be text");
          const r = { ok: Boolean(ok), label, detail: ok ? "" : String(detail) };
          results.push(r);
          onResult(r);

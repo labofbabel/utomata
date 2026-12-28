@@ -104,14 +104,6 @@ assert.equal(
    intContainmentReasons({ requestedMode: "INT", stateDom: "REAL", hasLattices: true }).length,
    2, "reasons accumulate"
 );
-assert.equal(
-   intContainmentReasons({ requestedMode: "INT", stateDom: "UNIT", hasLattices: false, is3D: true }).length,
-   1, "INT + 3D demotes (3D is FLOAT-only)"
-);
-assert.deepEqual(
-   intContainmentReasons({ requestedMode: "INT", stateDom: "UNIT", hasLattices: false, is3D: false }),
-   [], "2D INT unaffected by the 3D rule"
-);
 
 // ---------------------------------------------------------------------------
 // 4. Store containment rules.

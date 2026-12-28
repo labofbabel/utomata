@@ -222,7 +222,7 @@ export class UtoMacroPreprocessor {
           continue;
         }
 
-        // unknown macro in main text: keep literal &NAME (will hit existing alias logic if any)
+        // unknown macro in main text: keep literal &NAME (the compiler reports it)
         out += ch;
         indexMap.push(i);
         i++;

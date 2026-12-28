@@ -122,6 +122,9 @@ export class FieldParamNode {
 // UtoAST parser
 // ------------------------------------------------------------
 
+// GPU compilers stop at about 256 nested brackets.
+const MAX_NESTING = 256;
+
 export class UtoAST {
 
   // ================================
@@ -184,7 +187,7 @@ export class UtoAST {
 
       // --- line comments: `//` to end of line ---
       // Matches the structural skipper (UtoCompiler._skipWhitespaceAndComments).
-      // Property/alias bodies are captured verbatim up to `;`, so a comment
+      // Property and macro bodies are captured verbatim up to `;`, so a comment
       // *inside* a multi-line expression reaches the tokenizer here; without
       // this it would surface as a stray `/` token mid-expression.
       if (c === '/' && input[i + 1] === '/') {
@@ -267,12 +270,12 @@ export class UtoAST {
         continue;
       }
 
-      // &alias
+      // &macro: one that is defined is expanded before parsing
       if (c === '&') {
         let j = i + 1;
         while (j < input.length && /[A-Za-z0-9_]/.test(input[j])) j++;
         tokens.push({
-          type: 'ALIAS',
+          type: 'MACRO',
           value: input.slice(i + 1, j),
           from: start,
           to: j
@@ -341,6 +344,8 @@ export class UtoAST {
   // Collect Errors
   // ================================
   _addError({ code, message, node, from, to, severity = "error", extra = {} }) {
+    if (this._abandoned) return;
+
     const range =
       node && node.range
         ? { from: node.range.from, to: node.range.to }
@@ -544,7 +549,7 @@ export class UtoAST {
 
 
 
-    // (...) vector literal alias for vec(...)
+    // (...) vector literal, short for vec(...)
     // Because Utomata has no infix expression grouping, bare parentheses are
     // available as vector shorthand.
     if (tok.type === '(') {
@@ -588,8 +593,8 @@ export class UtoAST {
       return node;
     }
 
-    // alias ref: &V4 → IdentifierNode("&V4")
-    if (tok.type === 'ALIAS') {
+    // unknown macro: &V4 → IdentifierNode("&V4")
+    if (tok.type === 'MACRO') {
       const t = this._next();
       const node = new IdentifierNode('&' + t.value);
       node.range = {
@@ -698,8 +703,24 @@ export class UtoAST {
   }
 
   _parseExpr() {
+    if (this._depth >= MAX_NESTING) {
+      this._addError({
+        code: "NESTED_TOO_DEEPLY",
+        message: `This expression is nested more than ${MAX_NESTING} levels deep. Split it over several fields.`,
+        from: this._peek()?.from ?? 0,
+        to: this._peek()?.to ?? 0,
+      });
+      // Skip the rest: unwinding would report every missing bracket.
+      this.i = this.tokens.length;
+      this._abandoned = true;
+      return this._makeErrorNode(null, "NESTED_TOO_DEEPLY");
+    }
+
+    this._depth = (this._depth ?? 0) + 1;
     // attach swizzles / param queries on top of primary
-    return this._parseSwizzle(() => this._parsePrimary());
+    const node = this._parseSwizzle(() => this._parsePrimary());
+    this._depth--;
+    return node;
   }
 
   // ================================
@@ -738,7 +759,7 @@ export class UtoAST {
   // ================================
   // Vector literal:
   //   vec(a,b,c)
-  //   (a,b,c)       // alias for vec(a,b,c)
+  //   (a,b,c)       // short for vec(a,b,c)
   // ================================
   _parseVector({ leadingVecIdent = true } = {}) {
     const startTok = this._peek();
@@ -956,9 +977,16 @@ export class UtoAST {
     this._expect('CARET'); // or this._expect('^');
 
     // Mandatory viewport name: ^main, ^view, ^top, ...
+    const caretTok = this._peek(-1);
     const next = this._peek();
     if (!next || next.type !== 'IDENT') {
-      this._error("expected viewport name after '^'");
+      this._addError({
+        code: "MISSING_VIEWPORT_NAME",
+        message: "Expected a viewport name after '^'.",
+        from: caretTok?.from ?? 0,
+        to: caretTok?.to ?? 0,
+      });
+      return this._makeErrorNode(caretTok, "MISSING_VIEWPORT_NAME");
     }
 
     const viewportName = next.value;
@@ -1003,13 +1031,7 @@ export class UtoAST {
       return new ViewportLookupNode(viewportName, "domain", null);
     }
 
-    const node = new ViewportLookupNode(viewportName, "domain", null);
-
-    if (this._maybeParseSwizzle) {
-      this._maybeParseSwizzle(node);
-    }
-
-    return node;
+    return new ViewportLookupNode(viewportName, "domain", null);
   }
 
 

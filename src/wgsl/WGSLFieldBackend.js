@@ -163,17 +163,12 @@ function createFieldProfile({ mode, store, stateDom, coordDom, bound, sample, sc
    assertBound(bound);
    assertSample(sample);
 
-   if (is3D && mode === FIELD_MODE.INT) {
-      // Last line of defense — Field._applyIntModeContainment demotes upstream.
-      throw new Error(`[WGSLFieldBackend] 3D fields are FLOAT-only (got mode INT).`);
-   }
-
    if (mode === FIELD_MODE.FLOAT) {
       return new FloatFieldProfile({ stateDom, coordDom, bound, sample, scale, store, eps, is3D });
    }
 
    if (mode === FIELD_MODE.INT) {
-      return new IntFieldProfile({ stateDom, coordDom, bound, sample, scale, eps });
+      return new IntFieldProfile({ stateDom, coordDom, bound, sample, scale, eps, is3D });
    }
 
    throw new Error(`[WGSLFieldBackend] Unreachable mode "${mode}".`);
@@ -351,10 +346,7 @@ export class WGSLFieldBackend {
       const setExpr = this.expressions.emitValueVec3(this.setAST);
       const runExpr = this.expressions.emitValueVec3(this.runAST);
 
-      // 4. Aliases (currently macro-expanded, so no decls).
-      const aliasDecls = this._emitAliasDeclarations();
-
-      // 5. Collect generated helper functions.
+      // 4. Collect generated helper functions.
       const reducerDecls =
          this.reducers.reducerFns.length
             ? "\n" + this.reducers.reducerFns.join("\n\n") + "\n"
@@ -369,11 +361,10 @@ export class WGSLFieldBackend {
       // only those this kernel uses. Module scope, so order does not matter.
       const zeroLoadDecls = [...this.expressions.zeroLoads].sort().map(zeroLoadHelper).join("\n\n");
 
-      // 6. Wrap kernel.
+      // 5. Wrap kernel.
       const code = this._wrapAsKernel({
          setExpr,
          runExpr,
-         aliasDecls,
          reducerDecls: zeroLoadDecls ? `\n${zeroLoadDecls}\n${reducerDecls}` : reducerDecls,
          latticeDecls,
       });
@@ -467,60 +458,24 @@ export class WGSLFieldBackend {
       const depDepth = (this.program.dependencyDims?.[depName] ?? [])[2] ?? 1;
       const depIs3D = depDepth > 1;
 
-      // 3D dep: volumes have NO presentable mirror, so they are
-      // ALWAYS read as native STATE through a texture_3d binding. 3D is
-      // FLOAT-only, so the sample is f32 (an INT kernel sampling it converts
-      // via the usual f32->iq path). dimensionality drives the texture decl
-      // and the runtime bind-group gap guard.
-      if (depIs3D) {
-         return {
-            textureRole: "STATE",
-            valueMode: FIELD_MODE.FLOAT,
-            sampleType: "f32",
-            dimensionality: "3d",
-            coordDom: depCoordDom,
-            stateDom: depStateDom,
-            bound: depBound,
-         };
-      }
-
-      // Native integer path: INT kernel reading INT dependency.
-      if (currentMode === FIELD_MODE.INT && depMode === FIELD_MODE.INT) {
-         return {
-            textureRole: "STATE",
-            valueMode: FIELD_MODE.INT,
-            sampleType: "i32",
-            dimensionality: "2d",
-            coordDom: depCoordDom,
-            stateDom: depStateDom,
-            bound: depBound,
-         };
-      }
-
-      // Float-presentable path:
-      //   FLOAT->FLOAT, FLOAT->INT mirror, INT->FLOAT.
+      // A dep is read in its own format and dimensionality. The reader
+      // converts the sample (emitTextureSampleToCurrentValue), and the runtime
+      // binds only a texture of this kind (FieldRuntime._updateBindGroup).
       return {
-         textureRole: "PRESENTABLE",
-         valueMode: FIELD_MODE.FLOAT,
-         sampleType: "f32",
-         dimensionality: "2d",
+         valueMode: depMode,
+         sampleType: depMode === FIELD_MODE.INT ? "i32" : "f32",
+         dimensionality: depIs3D ? "3d" : "2d",
          coordDom: depCoordDom,
          stateDom: depStateDom,
          bound: depBound,
       };
    }
 
-   _emitAliasDeclarations() {
-      // Aliases are macro-expanded AST expressions (see expression emitter).
-      // No WGSL-level `let` declarations.
-      return "";
-   }
-
    /**
     * REDUCER/LATTICE CALL HOISTING (perf, pairs with the reducer-source
     * dedup in WGSLFieldReducerEmitter._internReducerFn).
     *
-    * Macro-expanded aliases duplicate helper CALLS as well as helper
+    * Macros duplicate helper CALLS as well as helper
     * sources: `&a` holding a reducer and referenced twice yields two
     * identical `_reduce_N(ix, iy, dims)` executions — each a full window
     * loop. Helper calls take only (ix, iy, dims) and are pure within an
@@ -581,7 +536,7 @@ export class WGSLFieldBackend {
             );
          }
 
-         // 3D deps bind texture_3d (native volume STATE); 2D deps unchanged.
+         // 3D deps bind texture_3d (volumes); 2D deps unchanged.
          const texDim = policy.dimensionality === "3d" ? "texture_3d" : "texture_2d";
          out.push(`@group(0) @binding(${this.bindingLayout.deps[dep]})
 var ${dep}Tex : ${texDim}<${policy.sampleType}>;`);
@@ -624,7 +579,7 @@ var<uniform> utoParams : UtoParameters;
 `;
    }
 
-   _wrapAsKernel({ setExpr, runExpr, aliasDecls, reducerDecls, latticeDecls }) {
+   _wrapAsKernel({ setExpr, runExpr, reducerDecls, latticeDecls }) {
       const b = this.bindingLayout;
 
       // The self textures are the only bindings whose dimension
@@ -703,16 +658,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let cell = ${this.profile.emitCellCoord3({ ix: "ix", iy: "iy", dims: "dims" })};
   let C = cell;
 
-  // Field metadata. Still 2D-backed, but named as field-space metadata.
-  let field = ${this.profile.valueVec3Type()}(
-    ${this.profile.isInt ? "i32(dims.x)" : "f32(dims.x)"},
-    ${this.profile.isInt ? "i32(dims.y)" : "f32(dims.y)"},
-    ${this.is3D ? "f32(dims.z)" : (this.profile.isInt ? "1" : "1.0")}
-  );
+  let field = ${this.profile.emitDims()};
 
 ${this._emitTexDimsDecls()}
-
-${aliasDecls}
 
   ${colorDecl}
    // set / run

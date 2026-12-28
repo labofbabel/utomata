@@ -75,10 +75,9 @@ Both are part of the kernelKey: changing either rebuilds the field's kernel.
 - `program.usesSelf` — boolean set by `FieldProgramBuilder` if the
   program reads its own previous output (e.g. `#` with no name, or
   `#A` from within field `A`).
-- `Field._isPingPong()` returns `Boolean(this.program && program.usesSelf)`.
-  Drives whether textureA/B get swapped after each commit.
-
-They mean the same thing — `_isPingPong` is the runtime-side check.
+- `Field._isPingPong()` — whether the field needs two textures, swapped after
+  each commit: it uses itself, or it runs and another field or a formation
+  samples it.
 
 ### `setSrc` / `runSrc` vs `setAST` / `runAST` vs the actual AST
 

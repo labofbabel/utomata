@@ -201,7 +201,7 @@ class TriggerParser {
       // Two predicate shapes:
       //   #A.step % 10 == 0   — a field's step      (source = "#A")
       //   step % 10 == 0      — the global clock     (source = null)
-      //   tick == 100         — alias for the global clock
+      //   tick == 100         — the global clock
       let source = null;   // null => global scheduler clock
       let property = null;
 

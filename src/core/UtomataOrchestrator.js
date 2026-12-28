@@ -501,6 +501,7 @@ export class UtomataOrchestrator {
 
     const fullSourceText = defaults + userSourceText;
 
+    this._lookupWarnings?.clear();
     const res = this.compiler.compileUtoProgram(fullSourceText || "", this);
 
     if (!res.ok) {
@@ -984,36 +985,39 @@ export class UtomataOrchestrator {
    * The GPU texture holding a field's latest state, for another library on
    * the same device to sample with no copy. A field that reads itself swaps
    * between two textures every step (`alternates: true`), so call this every
-   * frame rather than keeping the texture.
+   * frame rather than keeping the texture. A texel divided by `scale` is the
+   * value: I32 fields hold fixed-point integers, the other modes have scale 1.
    */
   getFieldTexture(name) {
     const field = this.getField(String(name ?? "").replace(/^#/, ""));
     if (!field) return null;
     const texture = field.getTexture?.();
     if (!texture) return null;
-    const read = field.getPresentableRead?.();
     return {
       texture,
-      view: read?.view ?? field.getTextureView?.() ?? null,
-      epoch: read?.epoch ?? null,
+      view: field.getTextureView(),
+      epoch: field.getTextureEpoch(),
       step: field.step,
       format: texture.format,
+      scale: field.getMode() === "INT" ? field.getScale() : 1,
       width: texture.width,
       height: texture.height,
       alternates: Boolean(field._isPingPong?.()),
     };
   }
 
-  /** Show or hide the debug overlay (grid, axes, bounds) on every viewport. */
+  /** Show or hide the default viewport's grid and axes. Its grid type is kept. */
   setOverlay(on) {
     this._overlayEnabled = Boolean(on);
-    for (const vp of this.viewports.values()) this._applyOverlay(vp);
     return this._overlayEnabled;
   }
 
-  _applyOverlay(vp) {
-    const on = this._overlayEnabled;
-    vp?.setDebugOverlay?.({ grid: { enabled: on }, axes: { enabled: on }, bounds: { enabled: on } });
+  /** Warn once per compile: lookups repeat every frame. */
+  _warnLookup(message) {
+    const seen = (this._lookupWarnings ??= new Set());
+    if (seen.has(message)) return;
+    seen.add(message);
+    console.warn(message);
   }
 
   /**
@@ -1178,11 +1182,13 @@ export class UtomataOrchestrator {
       }
 
       if (this._fieldChangeInvalidatesSamplerKernels(change)) {
-        this._notifyFieldPolicyDependents(name, change);
+        this._notifyFieldPolicyDependents(name);
       }
     } else {
       const field = new Field(this, cfg);
       this.fields.set(name, field);
+      // Fields that already read this name have been reading #default.
+      this._notifyFieldPolicyDependents(name);
     }
 
     for (const formation of this.listFormations()) {
@@ -1261,8 +1267,7 @@ export class UtomataOrchestrator {
     // time. Future dependency-metadata uniforms should plug into the same graph
     // but update uniform values instead of recompiling sampler kernels.
     // modeChanged is included because a dependency's mode decides the
-    // sampler's texture declaration (texture_2d<i32> STATE vs <f32>
-    // PRESENTABLE) — see WGSLFieldBackend._getDependencySamplingPolicy.
+    // sampler's texture declaration (i32 or f32).
     return Boolean(
       change.sizeChanged ||
       change.modeChanged ||
@@ -1283,7 +1288,7 @@ export class UtomataOrchestrator {
     return Boolean(other.dependencies?.includes?.(sourceName));
   }
 
-  _notifyFieldPolicyDependents(sourceName, change) {
+  _notifyFieldPolicyDependents(sourceName) {
     for (const other of this.listFields ? this.listFields({ includeInternal: true }) : []) {
       if (!other || other.name === sourceName) continue;
       if (!this._fieldSamplesOrReadsMetadata(other, sourceName)) continue;
@@ -1610,13 +1615,13 @@ export class UtomataOrchestrator {
     // Fallback
     const def = this.fields?.get(DEFAULT_FIELD_NAME);
     if (!def) {
-      console.warn(
+      this._warnLookup(
         `[Utomata] getFieldForLookup: missing '${name}' and no #${DEFAULT_FIELD_NAME}.`
       );
       return null;
     }
 
-    console.warn(
+    this._warnLookup(
       `[Utomata] getFieldForLookup: missing '${name}', using #${DEFAULT_FIELD_NAME} instead.`
     );
     return def;
@@ -1778,13 +1783,13 @@ export class UtomataOrchestrator {
 
     const fallback = this.viewports.get(DEFAULT_VIEWPORT_NAME);
     if (fallback) {
-      console.warn(
+      this._warnLookup(
         `[Utomata] getViewportForLookup: missing '^${requestedName}', using ^${DEFAULT_VIEWPORT_NAME} instead.`
       );
       return fallback;
     }
 
-    console.warn(
+    this._warnLookup(
       `[Utomata] getViewportForLookup: missing '^${requestedName}' and no ^${DEFAULT_VIEWPORT_NAME} viewport.`
     );
     return null;
@@ -1796,7 +1801,6 @@ export class UtomataOrchestrator {
 
     if (!vp) {
       vp = new VUport(this, name);
-      if (!this._overlayEnabled) this._applyOverlay(vp);
       this.viewports.set(name, vp);
       this._emitViewportChanged("created", name);
     }
@@ -2208,13 +2212,20 @@ export class UtomataOrchestrator {
         if (kernel._compilePromise) ps.push(kernel._compilePromise);
       }
 
+      // Formations too: a field can read a viewport that draws them.
+      for (const f of this.formations?.values?.() ?? []) {
+        if (!this.device) break;
+        f.ensurePipeline(this.device, this.presentationFormat || "bgra8unorm");
+        if (f.compilePromise) ps.push(f.compilePromise);
+      }
+
       if (ps.length === 0) return;
 
       await Promise.allSettled(ps);
     }
 
     console.warn(
-      `[Utomata] whenCompiled: kernels still dirty after ${MAX_ROUNDS} rounds; continuing anyway.`
+      `[Utomata] whenCompiled: still compiling after ${MAX_ROUNDS} rounds; continuing anyway.`
     );
   }
 

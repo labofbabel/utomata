@@ -46,13 +46,13 @@ function deepFreeze(value) {
 // 1. SIGILS  (category: lexical markers for top-level CONSTRUCTS)
 // =============================================================================
 // A sigil is the leading character that introduces a named top-level construct
-// (a field, formation, viewport, uniform, alias/macro, trigger, or input
+// (a field, formation, viewport, uniform, macro, trigger, or input
 // stream). `entity` is the construct it marks; `live` is whether it is parsed
 // today. The feeder exposes this category as `constructs` (a clearer name than
 // "sigils") with the sigil char carried as data.
 // -----------------------------------------------------------------------------
 export const UTO_SIGILS = deepFreeze({
-   "&": { entity: "alias",     live: true, note: "reusable expression alias (macro)" },
+   "&": { entity: "macro",     live: true, note: "reusable expression, expanded before compiling" },
    "#": { entity: "field",     live: true, note: "GPU-computed field" },
    "~": { entity: "formation", live: true, note: "renderable geometry formation" },
    "^": { entity: "viewport",  live: true, note: "named camera / scene viewport" },

@@ -64,8 +64,8 @@ Two independent choices:
 | `canvas` | configure its WebGPU context and draw into it | no surface; rendering is off |
 | `device` | **borrowed**: never destroyed, never reconfigured | **owned**: requested in `init()`, destroyed in `destroy()` |
 
-Other options: `render` (true with a canvas), `overlay` (debug grid, axes and
-bounds; true), `controls` (camera input; true), `clock` (see
+Other options: `render` (true with a canvas), `overlay` (the default viewport's
+grid and axes; true), `controls` (camera input; true), `clock` (see
 [The clock](#the-clock)).
 
 `Utomata.requestDevice()` returns a device with the limits and features the
@@ -122,7 +122,7 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 | Method | |
 |---|---|
 | `compile(source, { set })` | compile DSL source and apply the diff |
-| `whenCompiled()` | await in-flight recompiles |
+| `whenCompiled()` | await every field and formation still compiling |
 | `globalRecompile(source?)` | rebuild everything from scratch, as if the source were pasted fresh |
 | `play()` / `pause()` / `toggle()` | the simulation only; rendering continues |
 | `halt(reason)` / `resume(reason)` | supervisory stop; also DSL `halt()` |
@@ -140,7 +140,7 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 |---|---|
 | `enableRendering(flag?)` / `isRenderingEnabled()` | master render switch; viewports that feed fields keep rendering |
 | `setRenderSettings(opts)` | background, lights, … (merged) |
-| `setOverlay(on)` | debug grid, axes and bounds on every viewport |
+| `setOverlay(on)` | the default viewport's grid and axes; other viewports never show them |
 | `setCanvasViewport(name)` / `getCanvasViewport()` / `getActiveCanvasViewport()` | which viewport draws the canvas |
 | `setActiveCamera(type)` | camera controller type for the canvas viewport |
 | `setCameraControlsEnabled(on)` / `getCameraControlsEnabled()` | pointer, wheel and key input |
@@ -204,14 +204,19 @@ a host can swap inputs and recompile before the batch run continues.
 
 ## Handing a field to another library
 
-`u.getFieldTexture(name)` returns `{ texture, view, format, width, height,
-step, epoch, alternates }`. It is only meaningful to code on the **same**
+`u.getFieldTexture(name)` returns `{ texture, view, format, scale, width,
+height, step, epoch, alternates }`. It is only meaningful to code on the **same**
 device.
 
 A field that reads itself (`#`) keeps two textures and swaps them every step
 (`alternates: true`). The host must follow the swap: read `getFieldTexture`
 every frame, and keep one wrapper per texture (for example two
 `THREE.ExternalTexture`s).
+
+A texel divided by `scale` is the field's value. An I32 field shares its
+integers (`rgba32sint`, `scale` 65536), which a shader loads but cannot filter;
+every other mode has `scale` 1. For a float copy of an I32 field, share a field
+that reads it, `#F { run = #A; }`; it is one step behind.
 
 A field that reads a viewport (`run = ^cam;`) makes that viewport a
 simulation input, so it renders whether or not the canvas is drawn, on a

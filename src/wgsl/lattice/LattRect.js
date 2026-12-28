@@ -25,6 +25,8 @@
 //                   vec3<u32>)`. The geometry never inspects it; it just
 //                   forwards it to the fn header (the host's bodyCall already
 //                   passes the matching args).
+//   planar        : optional; set true for a 2D lattice. The host zeroes the
+//                   coordinate's z.
 //   needsRand3D   : optional; set true if the scaffold calls the
 //                   _latt_rand_*_3d helpers (vec3<i32> lattice points). The
 //                   host emits that block only on demand so 2D-only kernels
@@ -51,6 +53,7 @@
 
 export const LATT_RECT = Object.freeze({
    name: "RECT",
+   planar: true,   // a 2D lattice: the coordinate's z is ignored, so D.z = 0
 
    emitScaffold({ fnName, sig, prelude, blendExpr, bodyCall }) {
       const corner = (dx, dy) => {

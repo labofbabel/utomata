@@ -21,15 +21,6 @@ const FIELD_DOMAIN = enumConstants("stateDom");
 const FIELD_BOUND = enumConstants("bound");
 const FIELD_SAMPLE = enumConstants("sample");
 
-// EXPR_ROLE is an emitter-internal role classification, not language
-// vocabulary — it stays local.
-const EXPR_ROLE = Object.freeze({
-   VALUE: "VALUE",
-   COORD: "COORD",
-   META: "META",
-});
-
-
 class BaseFieldProfile {
    /**
     * BaseFieldProfile carries the executing field's mode and policy.
@@ -494,6 +485,14 @@ class BaseFieldProfile {
       throw new Error("storageFormat() not implemented.");
    }
 
+   /** The executing field's size as a value vec3; a flat field's z is 1. */
+   emitDims(dims = "dims") {
+      const t = this.valueScalarType();
+      return this.is3D
+         ? `vec3<${t}>(${dims})`
+         : `vec3<${t}>(${t}(${dims}.x), ${t}(${dims}.y), ${t}(1))`;
+   }
+
    textureSampleType() {
       throw new Error("textureSampleType() not implemented.");
    }
@@ -615,7 +614,7 @@ export class FloatFieldProfile extends BaseFieldProfile {
 
 
 export class IntFieldProfile extends BaseFieldProfile {
-   constructor({ domain, stateDom, coordDom, bound, sample, scale, eps }) {
+   constructor({ domain, stateDom, coordDom, bound, sample, scale, eps, is3D }) {
       super({
          mode: FIELD_MODE.INT,
          domain,
@@ -624,6 +623,7 @@ export class IntFieldProfile extends BaseFieldProfile {
          bound,
          sample,
          scale,
+         is3D,
       });
 
       this.functionTable = getFunctionTable("int");
@@ -732,12 +732,10 @@ export class IntFieldProfile extends BaseFieldProfile {
 
 
 // MODE-BOUNDARY SEAM:
-// FLOAT kernels carry no fixed-point symbols. They only ever read other
-// fields through float-presentable textures (see
-// WGSLFieldBackend._getDependencySamplingPolicy), so the Q constant and the
-// _iq/_f32 interop helpers must never appear in a float kernel. INT kernels
-// get their fixed-point preamble from WGSLRegistry_i32 with the scale
-// injected below.
+// FLOAT kernels carry no fixed-point symbols: the Q constant and the _iq/_f32
+// helpers must never appear in one. A FLOAT kernel that samples an INT field
+// divides the texel by the scale in place. INT kernels get their fixed-point
+// preamble from WGSLRegistry_i32 with the scale injected below.
 //
 // SCALE POLICY: Field.scale is locked to 65536 project-wide for now
 // (enforced in Field._normalizeScale). The injection here stays

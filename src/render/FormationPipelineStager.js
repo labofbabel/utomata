@@ -27,6 +27,7 @@
 //   lower({ report, fail }) -> kernel { code, bindingLayout, ... }   (step 1)
 //   makeLayouts(kernel, { report, fail }) -> layouts                 (step 2)
 //   makePipeline({ device, shaderModule, layouts, kernel }) -> Promise<pipeline> (step 5)
+//   currentKey() -> the key of what the formation wants now          (step 6)
 //   commit({ kernel, layouts, shaderModule, pipeline })             (step 6, on accept)
 //   onReject()                                                       (on any rejection)
 //
@@ -147,6 +148,8 @@ export class FormationPipelineStager {
          return reject();
       }
       if (!kernel) return reject();
+      // Taken after lowering, which may complete the program (fieldDeps).
+      const builtKey = hooks.currentKey();
 
       // ----- 2. Bind group / pipeline layouts -----
       let layouts;
@@ -261,6 +264,13 @@ export class FormationPipelineStager {
       }
 
       // ----- 6. Commit -----
+      // Edited, or a sampled field changed, while this was building: drop it.
+      // The formation is still dirty, so the next frame requests a new build.
+      if (hooks.currentKey() !== builtKey) {
+         this.lastDiagnostics = diagnostics;
+         this.emitCompileResult("superseded", { diagnostics, code });
+         return false;
+      }
       hooks.commit({ kernel, layouts, shaderModule, pipeline });
 
       this.lastDiagnostics = diagnostics;

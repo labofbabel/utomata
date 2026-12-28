@@ -84,7 +84,6 @@ export class WGSLFieldExpressionEmitter {
       this.uniformBindings = uniformBindings || new Map();
       this.bindingLayout = bindingLayout;
 
-      this.aliases = program.aliases || {};
       this.depNames = program.dependencies || [];
 
       // Reducer emitter is wired in after construction. See setReducerEmitter.
@@ -368,20 +367,7 @@ export class WGSLFieldExpressionEmitter {
          return this._applyVec3Swizzle(expr, node.swizzle);
       }
 
-      // aliases
-      if (name.startsWith("&")) {
-         const aliasName = name.slice(1);
-         const alias = this.aliases?.[aliasName];
-
-         if (!alias || !alias.ast) {
-            throw new Error(`[WGSLFieldExpressionEmitter] Unknown alias &${aliasName}.`);
-         }
-
-         // Aliases are macro expansion: the body inherits the call-site role
-         // so an alias used as a coordinate emits in coord space.
-         const expr = this._emitExpression(alias.ast, role);
-         return this._applyVec3Swizzle(expr, node.swizzle);
-      }
+      if (name.startsWith("&")) throw new Error(`Unknown macro ${name}.`);
 
       // Bare identifier. Backend invariant: every bare WGSL identifier
       // referenceable here is a VALUE-space vec3 — convert at the coord
@@ -767,7 +753,8 @@ export class WGSLFieldExpressionEmitter {
       }
 
       if (target === "FLOAT" && source === "INT") {
-         return `_iq_to_f32_3(${rawSampleExpr})`;
+         // The scale is a power of two, so this division is exact.
+         return `(vec3<f32>(${rawSampleExpr}) / ${this.profile.scale}.0)`;
       }
 
       if (target === "INT" && source === "FLOAT") {
@@ -1290,16 +1277,9 @@ textureLoad(
    // ============================================================
 
    emitHelperCommonLocals() {
-      const valueType = this.profile.valueVec3Type();
-
       return `
-  let cell = ${this.profile.emitCellCoord3({ ix: "ix", iy: "iy", dims: "dims" })};
-
-  let field = ${valueType}(
-    ${this.profile.isInt ? "i32(dims.x)" : "f32(dims.x)"},
-    ${this.profile.isInt ? "i32(dims.y)" : "f32(dims.y)"},
-    ${this.profile.isInt ? "1" : "1.0"}
-  );
+  let cell = ${this.profile.emitCellCoord3({ ix: "ix", iy: "iy", iz: "iz", dims: "dims" })};
+  let field = ${this.profile.emitDims()};
 `.trimEnd();
    }
 }

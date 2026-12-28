@@ -84,12 +84,17 @@ A `Field` is composed of three cooperating classes:
 | Class | File | Owns |
 |---|---|---|
 | `Field` | `src/core/Field.js` | Facade. Identity, mutable params (dim/every/program), lifecycle (`update`, `compile`, `set`, `encodeStep`, `commitStep`, `destroy`), diagnostics emission helpers, getter proxies. |
-| `FieldKernel` | `src/core/FieldKernel.js` | Compile pipeline. `compileAsync`, `_buildKernelSafely`, supersession state machine (`_kernelDirty`, `_compilePromise`, `_inFlightKernelKey`, `_pendingRecompile`, accepted/rejected key tracking), the mirror pipeline for INT mode. **Writes** the compiled outputs (pipeline, shaderModule, kernel, bindingLayout). |
-| `FieldRuntime` | `src/core/FieldRuntime.js` | GPU resources + per-tick dispatch. Textures (state ping-pong, present, mirror, viewport-rendered, fallback), uniform buffers, bind groups, `_encodeKernelOnce`, `set`, `commitStep`, mirror publish, dependency texture binding. **Reads** compiled outputs from `field._kernel`. |
+| `FieldKernel` | `src/core/FieldKernel.js` | Compile pipeline. `compileAsync`, `_buildKernelSafely`, supersession state machine (`_kernelDirty`, `_compilePromise`, `_inFlightKernelKey`, `_pendingRecompile`, accepted/rejected key tracking). The key includes the live properties of every field it reads. **Writes** the compiled outputs (pipeline, shaderModule, kernel, bindingLayout). |
+| `FieldRuntime` | `src/core/FieldRuntime.js` | GPU resources + per-tick dispatch. Textures (one state texture, or two when something reads the field while it is written; viewport-rendered), uniform buffers, bind groups, `_encodeKernelOnce`, `set`, `commitStep`, dependency texture binding. **Reads** compiled outputs from `field._kernel`. |
 
 A kernel commits only if its key is still current when the build finishes;
 a newer compile supersedes an older one in flight, and the last good
 pipeline keeps running until the new one commits.
+
+A field's texture is in the field's own format: float or integer (I32), 2D or
+3D. Kernels and formations are compiled for the format of each field they read
+and convert as they load (`src/core/depTextures.js`). When a field changes
+format its readers recompile, and until then they do not bind it.
 
 ## Compilation pipeline (high-level)
 

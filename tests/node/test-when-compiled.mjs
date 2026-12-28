@@ -38,7 +38,7 @@ function makeKernel({ dirty = false, supersedeTimes = 0 } = {}) {
       this._compilePromise = Promise.resolve().then(() => {
         this._compilePromise = null;
         // Model supersession: a newer candidate arrived mid-build, so the
-        // kernel is still dirty after this build resolves.
+        // kernel is still compiling after this build resolves.
         if (this._superseded > 0) this._superseded--;
         else this._kernelDirty = false;
         return true;
@@ -47,6 +47,24 @@ function makeKernel({ dirty = false, supersedeTimes = 0 } = {}) {
     },
   };
   return k;
+}
+
+// --- Formations are awaited too: a field can read a viewport that draws them.
+{
+  let built = false;
+  const formation = {
+    compilePromise: null,
+    ensurePipeline() {
+      if (built || this.compilePromise) return built;
+      this.compilePromise = new Promise((r) => setTimeout(r, 5)).then(() => {
+        built = true;
+        this.compilePromise = null;
+      });
+      return false;
+    },
+  };
+  await whenCompiled.call({ fields: new Map(), formations: new Map([["s", formation]]), device: {} });
+  assert.equal(built, true, "whenCompiled waited for the formation");
 }
 
 const orch = (kernels) => ({
@@ -115,7 +133,7 @@ const orch = (kernels) => ({
 
   assert.ok(k.compiles <= 8, `bounded rounds (got ${k.compiles})`);
   assert.equal(warns.length, 1, "warns once when it gives up");
-  assert.match(warns[0], /still dirty/, "the warning explains why");
+  assert.match(warns[0], /still compiling/, "the warning explains why");
 }
 
 // --- 7) Fields without a kernel are skipped safely ---------------------------

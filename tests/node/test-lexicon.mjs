@@ -196,7 +196,7 @@ for (const slot of FORMATION_EXPR_SLOTS) {
 
 // FormationProgramBuilder parses those defaults into ASTs (no authored slots).
 const prog = buildFormationProgram({
-   utomata: { aliases: new Map() },
+   utomata: {},
    formationName: "t",
    slotsFromCompiler: {},
 });

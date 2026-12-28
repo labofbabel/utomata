@@ -610,8 +610,12 @@ export class UtoLogger {
       if (typeof document === "undefined") {
          if (typeof OffscreenCanvas === "function" && typeof ImageData === "function" && imageData instanceof ImageData) {
             const oc = new OffscreenCanvas(imageData.width, imageData.height);
-            oc.getContext("2d").putImageData(imageData, 0, 0);
-            return await oc.convertToBlob({ type: "image/png" });
+            const ctx = oc.getContext("2d");
+            // Deno has an OffscreenCanvas without a 2D context.
+            if (ctx) {
+               ctx.putImageData(imageData, 0, 0);
+               return await oc.convertToBlob({ type: "image/png" });
+            }
          }
          const png = await encodePngRGBA(imageData.data, imageData.width, imageData.height);
          return new Blob([png], { type: "image/png" });
@@ -851,20 +855,6 @@ function fract(value) {
 function clampUnitForTexel(value) {
    if (!Number.isFinite(value)) return 0;
    return Math.min(0.999999, Math.max(0, value));
-}
-
-function inferMappingFromDomain(domain) {
-   switch (domain) {
-      case "SIGNED":
-         return "signed";
-
-      case "REAL":
-         return "range";
-
-      case "UNIT":
-      default:
-         return "unit";
-   }
 }
 
 function normalizeForImage(v, mapping, min, max) {

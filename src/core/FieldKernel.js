@@ -9,8 +9,8 @@
 // FieldKernel.js
 // ============================================================================
 // One of three classes that make up a Field. Owns the compile pipeline:
-// WGSL emission, shader module + diagnostics, compute pipeline creation,
-// candidate supersession, and (in INT mode) the mirror publish pipeline.
+// WGSL emission, shader module + diagnostics, compute pipeline creation, and
+// candidate supersession.
 //
 // Reads field params (mode/scale/domain/size/program/etc.) via `this.field`.
 // Writes compile outputs (pipeline, shaderModule, kernel, bindingLayout,
@@ -47,10 +47,6 @@ export class FieldKernel {
     this.workgroupSizeX = 8;
     this.workgroupSizeY = 8;
     this.workgroupSizeZ = 1;
-
-    // ---- INT-mode mirror publish (compiled outputs) -------------------------
-    this.mirrorPublishShaderModule = null;
-    this.mirrorPublishPipeline = null;
 
     // ---- candidate / supersession state -------------------------------------
     this._kernelDirty = true;
@@ -89,7 +85,7 @@ export class FieldKernel {
       return true;
     }
 
-    const kernelKey = this._makeKernelKey();
+    let kernelKey = this._makeKernelKey();
 
     // [PROFILER] full per-field compile cycle (WGSL emit + shader module + pipeline)
     const __profCycle = field.utomata?.profiler?.start("field.compileCycle", {
@@ -113,7 +109,13 @@ export class FieldKernel {
     }
 
     this._inFlightKernelKey = kernelKey;
-    this._compilePromise = this._buildKernelSafely({ kernelKey })
+    // Build one microtask later, so that every field a program sets or deletes
+    // in one go is in place before this kernel reads its sources' properties.
+    this._compilePromise = Promise.resolve()
+      .then(() => {
+        kernelKey = this._inFlightKernelKey = this._makeKernelKey();
+        return this._buildKernelSafely({ kernelKey });
+      })
       .then((ok) => {
         const diagnostics = field.lastDiagnostics || [];
 
@@ -173,7 +175,7 @@ export class FieldKernel {
   // Candidate / kernelKey state
   // ---------------------------------------------------------------------------
 
-  /** Build a stable identity for the current program + params. */
+  /** Build a stable identity for the current program, params and sources. */
   _makeKernelKey(program = this.field.program) {
     const field = this.field;
     try {
@@ -188,6 +190,7 @@ export class FieldKernel {
         scale: field.scale,
         eps: field.eps,
         size: field.size,
+        sources: this._resolveSources(program),
         program,
       });
     } catch (_) {
@@ -195,6 +198,37 @@ export class FieldKernel {
       // every call (Date.now) so it forces a recompile rather than caching wrong.
       return `${field.name}:${field.mode}:${field.stateDom}:${field.scale}:${Date.now()}`;
     }
+  }
+
+  /**
+   * Live properties of every field this program samples or reads metadata
+   * from. They are compiled into the kernel, so they are part of its key.
+   */
+  _resolveSources(program) {
+    const { field: defaults } = UTO_DEFAULTS;
+    const out = {
+      dependencyModes: {},
+      dependencyScales: {},
+      dependencyDims: {},
+      dependencyCoordDoms: {},
+      dependencyStateDoms: {},
+      dependencyBounds: {},
+    };
+    const names = new Set([
+      ...(program?.dependencies || []),
+      ...(program?.fieldParamDependencies || []),
+    ]);
+    for (const name of names) {
+      const source = this.field.utomata.getFieldForLookup?.(name);
+      const dims = source?.dim ?? source?.size;
+      out.dependencyModes[name] = source?.getMode?.() ?? defaults.mode;
+      out.dependencyScales[name] = source?.getScale?.() ?? defaults.scale;
+      out.dependencyDims[name] = [...(Array.isArray(dims) ? dims : defaults.dim)];
+      out.dependencyCoordDoms[name] = source?.coordDom ?? defaults.coordDom;
+      out.dependencyStateDoms[name] = source?.stateDom ?? defaults.stateDom;
+      out.dependencyBounds[name] = source?.bound ?? defaults.bound;
+    }
+    return out;
   }
 
   /**
@@ -213,8 +247,6 @@ export class FieldKernel {
     this.shaderModule = null;
     this.kernel = null;
     this.bindingLayout = null;
-    this.mirrorPublishPipeline = null;
-    this.mirrorPublishShaderModule = null;
     this.field._runtime?._dispatchBindGroups?.clear();
     this._invalidateKernelCandidate(reason);
   }
@@ -279,8 +311,6 @@ export class FieldKernel {
     let kernel;
     let shaderModule;
     let pipeline;
-    let mirrorPublishShaderModule = null;
-    let mirrorPublishPipeline = null;
 
     // ---- 1. Normalize/copy program IR -------------------------------------
     try {
@@ -293,46 +323,11 @@ export class FieldKernel {
 
       if (!Array.isArray(program.functions)) program.functions = Array.from(program.functions || []);
       if (!Array.isArray(program.uniforms)) program.uniforms = Array.from(program.uniforms || []);
-      if (!program.aliases) program.aliases = {};
       if (!Array.isArray(program.dependencies)) program.dependencies = Array.from(program.dependencies || []);
 
       program.viewportNames = program.viewportDependencies || [];
 
-      // Look up each referenced field's public policy so the WGSL emitter can
-      // sample/query the source field in that field's own convention.
-      const policyDepNames = new Set([
-        ...program.dependencies,
-        ...(program.fieldParamDependencies || []),
-      ]);
-      const dependencyModes = {};
-      const dependencyScales = {};
-      const dependencyDims = {};
-      const dependencyCoordDoms = {};
-      const dependencyStateDoms = {};
-      const dependencyBounds = {};
-      for (const depName of policyDepNames) {
-        const depField =
-          typeof field.utomata.getFieldForLookup === "function"
-            ? field.utomata.getFieldForLookup(depName)
-            : field.utomata.getField?.(depName);
-        dependencyModes[depName] = depField?.getMode?.() ?? UTO_DEFAULTS.field.mode;
-        dependencyScales[depName] = depField?.getScale?.() ?? UTO_DEFAULTS.field.scale;
-        const depDim = Array.isArray(depField?.dim)
-          ? depField.dim
-          : depField?.size;
-        dependencyDims[depName] = Array.isArray(depDim)
-          ? [...depDim]
-          : [...UTO_DEFAULTS.field.dim];
-        dependencyCoordDoms[depName] = depField?.coordDom ?? UTO_DEFAULTS.field.coordDom;
-        dependencyStateDoms[depName] = depField?.stateDom ?? UTO_DEFAULTS.field.stateDom;
-        dependencyBounds[depName] = depField?.bound ?? UTO_DEFAULTS.field.bound;
-      }
-      program.dependencyModes = dependencyModes;
-      program.dependencyScales = dependencyScales;
-      program.dependencyDims = dependencyDims;
-      program.dependencyCoordDoms = dependencyCoordDoms;
-      program.dependencyStateDoms = dependencyStateDoms;
-      program.dependencyBounds = dependencyBounds;
+      Object.assign(program, this._resolveSources(program));
     } catch (err) {
       report({
         kind: "utomata-program-normalization",
@@ -503,20 +498,7 @@ export class FieldKernel {
       return false;
     }
 
-    // ---- 6. INT mode: build mirror publish pipeline as candidate ----------
-    if (field.mode === "INT") {
-      const mirrorResult = await this._buildIntMirrorPublishPipelineSafely();
-      if (!mirrorResult.ok) {
-        for (const d of mirrorResult.diagnostics || []) diagnostics.push(d);
-        field._emitCompileResult("rejected", { diagnostics, code: shaderCode });
-        field.lastDiagnostics = diagnostics;
-        return false;
-      }
-      mirrorPublishShaderModule = mirrorResult.shaderModule;
-      mirrorPublishPipeline = mirrorResult.pipeline;
-    }
-
-    // ---- 7. Commit candidate ----------------------------------------------
+    // ---- 6. Commit candidate ----------------------------------------------
     // Supersession check: if a newer candidate arrived while this build was
     // in flight, refuse to commit. The trailing-edge re-compile in compileAsync()
     // will run the new one.
@@ -546,17 +528,6 @@ export class FieldKernel {
     this.pipeline = pipeline;
     this.viewportSampleNames = program.viewportNames;
 
-    if (field.mode === "INT") {
-      this.mirrorPublishShaderModule = mirrorPublishShaderModule;
-      this.mirrorPublishPipeline = mirrorPublishPipeline;
-      // NOTE: mirror bind group is owned by FieldRuntime; it rebuilds lazily.
-      field._runtime.mirrorPublishBindGroup = null;
-    } else {
-      this.mirrorPublishShaderModule = null;
-      this.mirrorPublishPipeline = null;
-      field._runtime.mirrorPublishBindGroup = null;
-    }
-
     // Bind group is invalidated on every commit since pipeline changed.
     field._runtime.bindGroup = null;
     field._runtime.runBindGroup = null;
@@ -572,172 +543,5 @@ export class FieldKernel {
     );
 
     return true;
-  }
-
-  // ---------------------------------------------------------------------------
-  // INT mode: mirror publish pipeline (the one that copies int state to float)
-  // ---------------------------------------------------------------------------
-
-  /** Build the mirror-publish compute pipeline. Same shape as the main build. */
-  async _buildIntMirrorPublishPipelineSafely() {
-    const field = this.field;
-    const device = field.device;
-    const diagnostics = [];
-
-    const report = (diag) => {
-      const full = field._emitDiagnosticOnce({
-        ...diag,
-        source: {
-          blockType: "field",
-          field: field.name,
-          mode: field.mode,
-          stateDom: field.stateDom,
-          pipeline: "int-mirror-publish",
-        },
-      });
-      diagnostics.push(full);
-      return full;
-    };
-
-    const code = this._buildUintMirrorPublishCode();
-
-    let shaderModule;
-    let pipeline;
-
-    try {
-      device.pushErrorScope("validation");
-      shaderModule = device.createShaderModule({
-        label: `Field:${field.name}/int/mirror-publish-module`,
-        code,
-      });
-      const shaderScopeError = await device.popErrorScope();
-      if (shaderScopeError) {
-        report({
-          kind: "webgpu-validation",
-          severity: "error",
-          phase: "mirror.createShaderModule",
-          message: shaderScopeError.message,
-        });
-        return { ok: false, diagnostics, shaderModule: null, pipeline: null };
-      }
-    } catch (err) {
-      report({
-        kind: "javascript-exception",
-        severity: "error",
-        phase: "mirror.createShaderModule",
-        message: err?.message || String(err),
-        stack: err?.stack,
-      });
-      return { ok: false, diagnostics, shaderModule: null, pipeline: null };
-    }
-
-    try {
-      if (typeof shaderModule.getCompilationInfo === "function") {
-        const info = await shaderModule.getCompilationInfo();
-        for (const msg of info.messages || []) {
-          report({
-            kind: "wgsl-compilation",
-            severity:
-              msg.type === "error" ? "error" :
-                msg.type === "warning" ? "warning" :
-                  "info",
-            phase: "mirror.getCompilationInfo",
-            message: msg.message,
-            lineNum: msg.lineNum,
-            linePos: msg.linePos,
-            offset: msg.offset,
-            length: msg.length,
-          });
-        }
-      }
-    } catch (err) {
-      report({
-        kind: "javascript-exception",
-        severity: "warning",
-        phase: "mirror.getCompilationInfo",
-        message: err?.message || String(err),
-        stack: err?.stack,
-      });
-    }
-
-    if (diagnostics.some(d => d.severity === "error")) {
-      return { ok: false, diagnostics, shaderModule: null, pipeline: null };
-    }
-
-    try {
-      device.pushErrorScope("validation");
-      const pending = device.createComputePipelineAsync({
-        label: `Field:${field.name}/int/mirror-publish-pipeline`,
-        layout: "auto",
-        compute: { module: shaderModule, entryPoint: "main" },
-      });
-      const pendingScope = device.popErrorScope();
-      pipeline = await pending;
-      const pipelineScopeError = await pendingScope;
-      if (pipelineScopeError) {
-        report({
-          kind: "webgpu-validation",
-          severity: "error",
-          phase: "mirror.createComputePipelineAsync",
-          message: pipelineScopeError.message,
-        });
-        return { ok: false, diagnostics, shaderModule: null, pipeline: null };
-      }
-    } catch (err) {
-      report({
-        kind: "javascript-exception",
-        severity: "error",
-        phase: "mirror.createComputePipelineAsync",
-        message: err?.message || String(err),
-        stack: err?.stack,
-      });
-      return { ok: false, diagnostics, shaderModule: null, pipeline: null };
-    }
-
-    return { ok: true, diagnostics, shaderModule, pipeline };
-  }
-
-  /**
-   * WGSL for the int-state → float-mirror publish kernel.
-   * Q is injected from Field.scale. Scale is currently locked project-wide
-   * to 65536 (see Field._normalizeScale), so
-   * this is the default in practice — but the injection keeps the mirror
-   * correct if/when the lock is lifted.
-   */
-  _buildUintMirrorPublishCode() {
-    return /* wgsl */`
-const Q : i32 = ${Math.trunc(this.field.scale)};
-
-@group(0) @binding(0)
-var stateTex : texture_2d<i32>;
-
-@group(0) @binding(1)
-var mirrorTex : texture_storage_2d<rgba32float, write>;
-
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let dims = textureDimensions(mirrorTex);
-
-  if (gid.x >= dims.x || gid.y >= dims.y) {
-    return;
-  }
-
-  let p = vec2<i32>(i32(gid.x), i32(gid.y));
-
-  // Native int state is now rgba32sint, so textureLoad returns vec4<i32>.
-  let s = textureLoad(stateTex, p, 0);
-
-  textureStore(
-    mirrorTex,
-    p,
-    vec4<f32>(
-      f32(s.r) / f32(Q),
-      f32(s.g) / f32(Q),
-      f32(s.b) / f32(Q),
-      1.0
-    )
-  );
-}
-`;
   }
 }

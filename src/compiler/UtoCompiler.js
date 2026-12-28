@@ -14,7 +14,7 @@
 //  1. Take the full program text.
 //  2. Split into:
 //       - $uniform = vec(...);
-//       - &alias   = expr;
+//       - &macro   = expr;
 //       - #Field{ size = ..., set = ..., run = ...; ... }
 //       - ~Forma{ type = ..., size = ..., ... }
 //  3. Compare against last "good" compiled program,
@@ -62,10 +62,8 @@ import {
    enumDisplayName,
    getTriggerActionNames,
    getTriggerPredicateProps,
-   canonicalPropName,
    propAcceptedNames,
    resolvePropName,
-   readAuthoredProp,
 } from '../lang/lexiconQueries.js'
 
 
@@ -567,7 +565,7 @@ export class UtoCompiler {
    // =====================================================================
    /**
     * Parse full source text into a *text model*:
-    *   - uniforms / aliases / fields / formations / viewports
+    *   - uniforms / fields / formations / viewports
     *   - each block contains raw slices for all properties
     *   - includes syntax-level errors only (missing braces, ';', etc.)
     *
@@ -587,7 +585,6 @@ export class UtoCompiler {
       const model = {
          source: src,
          uniforms: {},
-         aliases: {},
          fields: {},
          formations: {},
          viewports: {},
@@ -1826,7 +1823,6 @@ export class UtoCompiler {
       const compiledBlocks = UtoCompiler._makeEmptyCompiledProgram(textModel.source);
 
       // Known symbol sets – start with last-good program
-      const knownAliases = new Set(Object.keys(prevGood.aliases || {}));
       const knownUniforms = new Set(Object.keys(prevGood.uniforms || {}));
 
       const structuralMeta = (def) => ({
@@ -1870,14 +1866,9 @@ export class UtoCompiler {
       };
 
       /**
-       * Text-level scan for &alias and $uniform references in a single expression.
-       * Emits compiler errors for unknown names and returns `true` if any error.
+       * Reports the &macro and $uniform references an expression can't resolve.
+       * Defined macros are already expanded, so any `&` left is unknown.
        */
-      /**
- * Text-level scan for &alias and $uniform references in a single expression.
- * Emits compiler errors for unknown or malformed symbols and returns `true`
- * if any error was found.
- */
       const scanSymbolRefs = (expr, {
          entityKind,
          blockName,
@@ -1889,60 +1880,28 @@ export class UtoCompiler {
          let hasError = false;
          const displayProp = diagnosticPropName(entityKind, propName);
 
-         // ----------------------------------------------------
-         // 1) Well-formed alias references: &name
-         // ----------------------------------------------------
-         const aliasRe = /&([A-Za-z_][A-Za-z0-9_]*)/g;
-         let m;
-         while ((m = aliasRe.exec(expr)) !== null) {
-            const aliasName = m[1];
-            if (!knownAliases.has(aliasName)) {
-               const localFrom = m.index;
-               const localTo = m.index + m[0].length;
-
-               errors.push(UtoSourceError.semantic({
-                  stage: "resolve",
-                  entityKind,
-                  name: blockName,
-                  propName: displayProp,
-                  code: "UNKNOWN_ALIAS",
-                  message: `Unknown alias &${aliasName}`,
-                  extra: { alias: aliasName },
-                  from: baseStart + localFrom,
-                  to: baseStart + localTo
-               }));
-
-               hasError = true;
-            }
-         }
-
-         // ----------------------------------------------------
-         // 2) Malformed alias refs: a bare '&' not followed by an identifier
-         //    e.g. "&", "& ", "&+", etc. This is exactly your half-typed case.
-         // ----------------------------------------------------
-         const bareAliasRe = /&(?=[^A-Za-z_]|$)/g;
-         while ((m = bareAliasRe.exec(expr)) !== null) {
-            const localFrom = m.index;
-            const localTo = m.index + 1; // just the '&'
-
-            errors.push(UtoSourceError.syntax({
+         for (const m of expr.matchAll(/&([A-Za-z_][A-Za-z0-9_]*)?/g)) {
+            const macro = m[1];
+            const report = macro ? UtoSourceError.semantic : UtoSourceError.syntax;
+            errors.push(report.call(UtoSourceError, {
                stage: "resolve",
                entityKind,
                name: blockName,
                propName: displayProp,
-               code: "MALFORMED_ALIAS",
-               message: "Incomplete alias reference '&' (expected &name)",
-               from: baseStart + localFrom,
-               to: baseStart + localTo
+               code: macro ? "UNKNOWN_MACRO" : "MALFORMED_MACRO",
+               message: macro ? `Unknown macro &${macro}` : "Incomplete macro reference '&' (expected &name)",
+               ...(macro ? { extra: { macro } } : {}),
+               from: baseStart + m.index,
+               to: baseStart + m.index + m[0].length
             }));
-
             hasError = true;
          }
 
          // ----------------------------------------------------
-         // 3) Uniform references: $name
+         // Uniform references: $name
          // ----------------------------------------------------
          const uniRe = /\$([A-Za-z_][A-Za-z0-9_]*)/g;
+         let m;
          while ((m = uniRe.exec(expr)) !== null) {
             const uniName = m[1];
             if (!knownUniforms.has(uniName)) {
@@ -2456,7 +2415,6 @@ export class UtoCompiler {
       const nextProgram = {
          source: textModel.source,
          uniforms: { ...(prevGood.uniforms || {}) },
-         aliases: { ...(prevGood.aliases || {}) },
          fields: { ...(prevGood.fields || {}) },
          formations: { ...(prevGood.formations || {}) },
          viewports: { ...(prevGood.viewports || {}) },
@@ -2474,7 +2432,6 @@ export class UtoCompiler {
       const sectionKey = (kind) => {
          switch (kind) {
             case "uniform": return "uniforms";
-            case "alias": return "aliases";
             case "field": return "fields";
             case "formation": return "formations";
             case "viewport": return "viewports";
@@ -2525,7 +2482,6 @@ export class UtoCompiler {
       };
 
       diffSection("uniform", prevGood.uniforms, compiledBlocks.uniforms, textModel.uniforms);
-      diffSection("alias", prevGood.aliases, compiledBlocks.aliases, textModel.aliases);
       diffSection("field", prevGood.fields, compiledBlocks.fields, textModel.fields);
       diffSection("formation", prevGood.formations, compiledBlocks.formations, textModel.formations);
       diffSection("viewport", prevGood.viewports, compiledBlocks.viewports, textModel.viewports);
@@ -2542,7 +2498,6 @@ export class UtoCompiler {
       return {
          source,
          uniforms: {},
-         aliases: {},
          fields: {},
          formations: {},
          viewports: {},
@@ -2555,7 +2510,6 @@ export class UtoCompiler {
       return {
          source,
          uniforms: {},
-         aliases: {},
          fields: {},
          formations: {},
          viewports: {},
@@ -2617,7 +2571,7 @@ export class UtoCompiler {
    /**
  * Parse dimension literal:
  *   - vec(x,y,z) → pad to 3; missing components default to 1
- *   - (x,y,z)    → alias for vec(x,y,z)
+ *   - (x,y,z)    → short for vec(x,y,z)
  *   - scalar N   → [N,1,1]
  *
  * Internally this still returns the old "size" value shape.
@@ -2829,12 +2783,6 @@ export class UtoCompiler {
       return `uniform;${def.name || ""};${x},${y},${z}`;
    }
 
-   static _aliasSignature(def) {
-      if (!def) return "";
-      const src = UtoCompiler._normSrc(def.src || "");
-      return `alias;${def.name || ""};${src}`;
-   }
-
    static _defsEqual(kind, a, b) {
       if (a === b) return true;
       if (!a || !b) return false;
@@ -2851,9 +2799,6 @@ export class UtoCompiler {
 
          case "uniform":
             return UtoCompiler._uniformSignature(a) === UtoCompiler._uniformSignature(b);
-
-         case "alias":
-            return UtoCompiler._aliasSignature(a) === UtoCompiler._aliasSignature(b);
 
          default:
             return false;
@@ -3161,22 +3106,6 @@ export class UtoCompiler {
       return [...fallback];
    }
 
-   _readViewportType(def) {
-      const raw =
-         def.props?.type?.src ??
-         def.kind ??
-         def.type ??
-         UTO_VIEWPORT_DEFAULTS.type ??
-         "VIEWPORT";
-
-      const v = String(raw || "")
-         .trim()
-         .replace(/^["']|["']$/g, "")
-         .toUpperCase();
-
-      return v || "VIEWPORT";
-   }
-
    _readStringProp(prop, fallback = null) {
       const raw = prop?.src ?? prop?.value ?? null;
 
@@ -3275,7 +3204,6 @@ export class UtoCompiler {
  * @typedef {Object} ProgramTextModel
  * @property {string} source
  * @property {Record<string, UniformTextDef>} uniforms
- * @property {Record<string, AliasTextDef>} aliases
  * @property {Record<string, FieldTextDef>} fields
  * @property {Record<string, FormationTextDef>} formations
  * @property {UtoSourceError[]} errors
@@ -3290,17 +3218,6 @@ export class UtoCompiler {
  * @property {number} end         // semicolon (or end-of-text) + 1
  * @property {number} exprStart   // expression slice start
  * @property {number} exprEnd     // expression slice end
- */
-
-/**
- * @typedef {Object} AliasTextDef
- * @property {'alias'} kind
- * @property {string} name
- * @property {string} src
- * @property {number} start
- * @property {number} end
- * @property {number} exprStart
- * @property {number} exprEnd
  */
 
 /**
@@ -3338,7 +3255,6 @@ export class UtoCompiler {
  * @typedef {Object} CompiledProgram
  * @property {string} source
  * @property {Record<string, CompiledUniformDef>} uniforms
- * @property {Record<string, CompiledAliasDef>} aliases
  * @property {Record<string, CompiledFieldDef>} fields
  * @property {Record<string, CompiledFormationDef>} formations
  * @property {UtoSourceError[]} errors
@@ -3352,16 +3268,6 @@ export class UtoCompiler {
  * @property {number} start
  * @property {number} end
  * @property {number[]} value   // vec3
- */
-
-/**
- * @typedef {Object} CompiledAliasDef
- * @property {'alias'} kind
- * @property {string} name
- * @property {string} src
- * @property {number} start
- * @property {number} end
- * @property {any} ast          // UtoAST root node
  */
 
 /**
@@ -3393,7 +3299,7 @@ export class UtoCompiler {
  * @typedef {Object} CompilerErrorShape
  * @property {'syntax'|'semantic'|'internal'|'macro'|'warning'} kind
  * @property {string} [stage]
- * @property {'uniform'|'alias'|'field'|'formation'|'viewport'|'trigger'|'macro'|'program'} [entityKind]
+ * @property {'uniform'|'field'|'formation'|'viewport'|'trigger'|'macro'|'program'} [entityKind]
  * @property {string} [name]
  * @property {string} [propName]
  * @property {string} [blockId]
@@ -3409,14 +3315,14 @@ export class UtoCompiler {
 
 /**
  * @typedef {Object} CompilerUpdate
- * @property {'uniform'|'alias'|'field'|'formation'} kind
+ * @property {'uniform'|'field'|'formation'} kind
  * @property {string} name
- * @property {CompiledUniformDef|CompiledAliasDef|CompiledFieldDef|CompiledFormationDef} def
+ * @property {CompiledUniformDef|CompiledFieldDef|CompiledFormationDef} def
  */
 
 /**
  * @typedef {Object} CompilerDeletion
- * @property {'uniform'|'alias'|'field'|'formation'} kind
+ * @property {'uniform'|'field'|'formation'} kind
  * @property {string} name
  */
 

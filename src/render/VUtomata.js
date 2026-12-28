@@ -17,13 +17,7 @@ import { OrbitController } from "./OrbitController.js";
 import { FlyController } from "./FlyController.js";
 import { PanController } from "./PanController.js";
 
-import {
-  normalize3,
-  mat4Mul,
-  mat4LookAt,
-  mat4Perspective,
-  mat4Ortho,
-} from "./renderMath.js";
+import { mat4LookAt } from "./renderMath.js";
 
 import { AxesWidget } from "./AxesWidget.js";
 import { DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";

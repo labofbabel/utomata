@@ -27,7 +27,7 @@
 //      guard demotes such fields to FLOAT before the backend is reached;
 //      the backend throw is the documented last line of defense).
 //   5. The VALUE->COORD boundary (B1, fixed in Phase B): value expressions
-//      used in coordinate positions (lookup coords, reducer args, alias
+//      used in coordinate positions (lookup coords, reducer args, macro
 //      bodies, locals in reducer bodies) cross into f32 coord space exactly
 //      once via _iq_to_f32; no i32 ever reaches f32 coordinate math.
 //
@@ -53,7 +53,6 @@ const selfBareLookup = { type: "lookup", fieldName: null, coords: [], mode: null
 
 const BASE_PROGRAM = {
    fieldName: "A",
-   aliases: {},
    uniforms: [],
    usesSelf: true,
    dependencies: [],
@@ -290,14 +289,6 @@ const COORD_BOUNDARY_CASES = {
          swizzle: null,
       } },
    },
-   "alias-in-coord": {
-      set: { ast: scalar(0) },
-      run: { ast: { type: "lookup", fieldName: null, mode: "abs", coords: [
-         { type: "identifier", name: "&a", swizzle: "x" },
-         scalar(0.5),
-      ] } },
-      aliases: { a: { name: "a", ast: selfBareLookup } },
-   },
    "field-metadata-in-coord": {
       // `field` is raw cell counts (metadata), not fixed-point: at COORD
       // role it must emit as a plain f32 cast, never _iq_to_f32 (/Q).
@@ -507,7 +498,7 @@ for (const [label, program] of Object.entries(COORD_BOUNDARY_CASES)) {
 // ---------------------------------------------------------------------------
 // 10. Reducer dedup + call hoisting (perf; the macro-expansion multiplier).
 // ---------------------------------------------------------------------------
-// Aliases are macro-expanded, so an alias holding a reducer re-emits it at
+// Macros are expanded, so a macro holding a reducer re-emits it at
 // every reference. Identical reducer sources must intern to ONE helper, and
 // each unique call must execute ONCE per phase (hoisted `let`), no matter
 // how many times the expression references it.
@@ -614,10 +605,11 @@ for (const [label, program] of Object.entries(COORD_BOUNDARY_CASES)) {
       run: { ast: { type: "lookup", fieldName: null, mode: "rel", coords: [scalar(1), scalar(0)] } },
    }, { mode: "FLOAT", depth: 8 }), "self coord-lookup in 3D works");
 
-   assert.throws(() => emit(program3D, { mode: "INT", depth: 8 }),
-      /FLOAT-only/, "INT 3D refused at backend (Field demotes upstream)");
+   const ki = emit(program3D, { mode: "INT", depth: 8 }).code;
+   assert.ok(ki.includes("var inputTex : texture_3d<i32>;"), "I32 volume input");
+   assert.ok(ki.includes("texture_storage_3d<rgba32sint, write>"), "I32 volume output");
 
-   console.log("ok  3D: volume scaffold, trivial-direction deps, containment throws");
+   console.log("ok  3D: volume scaffold, trivial-direction deps, I32 volumes");
 }
 
 // 2D emission must be COMPLETELY unaffected by the 3D machinery: depth: 1
@@ -772,8 +764,7 @@ const vec3ast = (a, b, c) => ({ type: "vector", elements: [scalar(a), scalar(b),
 // ---------------------------------------------------------------------------
 // 13. 3D — dimensionality-aware dependency sampling.
 // ---------------------------------------------------------------------------
-// A volume dep has no presentable mirror, so it is read as native STATE
-// through a texture_3d binding. Both directions are first-class: 2D-samples-
+// A volume dep is read through a texture_3d binding. Both directions are first-class: 2D-samples-
 // 3D (explicit coords) and 3D-samples-3D (incl. relative). z rides the same
 // bound seam as x/y.
 
@@ -798,7 +789,6 @@ const DEP_VOL = (depthVal = 8) => ({
    assert.ok(k.code.includes("var cubeTex : texture_3d<f32>;"), "3D dep binds texture_3d");
    assert.ok(k.code.includes("i32(cubeTexDims.z) - 1"), "abs into 3D dep quantizes z");
    assert.equal((k.bindingLayout.depPolicies.cube.dimensionality), "3d", "dep policy dimensionality=3d");
-   assert.equal((k.bindingLayout.depPolicies.cube.textureRole), "STATE", "3D dep read as STATE");
    console.log("ok  3D: 2D field absolutely samples a 3D dep");
 
    // 2D field, BARE lookup into a 3D dep -> middle plane (cell.z is the layer centre).
@@ -878,9 +868,9 @@ const DEP_VOL = (depthVal = 8) => ({
       } },
    }, { mode: "FLOAT", depth: 8 }), "LATT.RECT in 3D field compiles");
 
-   // INT 3D still refused upstream; LATT INT still refused at the backend.
+   // LATT is still refused in I32, 3D or not (the field falls back to F32).
    assert.throws(() => emit(lattCube3D, { mode: "INT", depth: 8 }),
-      /FLOAT-only|3D fields are FLOAT-only/, "INT 3D LATT refused");
+      /FLOAT mode only/, "INT 3D LATT refused");
    console.log("ok  3D LATT: RECT compiles, INT refused");
 }
 
@@ -892,7 +882,7 @@ const DEP_VOL = (depthVal = 8) => ({
 
 {
    const formProgram = (depName) => ({
-      aliases: {}, uniforms: new Set(), fieldDeps: [depName],
+      uniforms: new Set(), fieldDeps: [depName],
       slots: { color: { ast: {
          type: "lookup", fieldName: depName, mode: "abs",
          coords: [scalar(0.5), scalar(0.5), scalar(0.3)],
@@ -909,7 +899,7 @@ const DEP_VOL = (depthVal = 8) => ({
    assert.equal(
       k3.bindingLayout.texturesLayout.entries.find((e) => e.binding === 0)?.texture?.viewDimension,
       "3d", "formation 3D dep layout viewDimension=3d");
-   assert.deepEqual(k3.bindingLayout.textureDeps3D, { cube: true }, "formation textureDeps3D flag");
+   assert.deepEqual(k3.bindingLayout.textureDepKinds.cube, { is3D: true, isInt: false }, "formation dep kind: 3D float");
    console.log("ok  3D: surface formation samples a 3D field natively");
 
    // Same program, 2D dep: unchanged (texture_2d, viewDim 2d, no .z).
@@ -921,7 +911,7 @@ const DEP_VOL = (depthVal = 8) => ({
    assert.equal(
       k2.bindingLayout.texturesLayout.entries.find((e) => e.binding === 0)?.texture?.viewDimension,
       "2d", "formation 2D dep layout viewDimension=2d");
-   assert.ok(!k2.bindingLayout.textureDeps3D.cube, "2D dep not flagged 3D");
+   assert.ok(!k2.bindingLayout.textureDepKinds.cube.is3D, "2D dep not flagged 3D");
    console.log("ok  3D: 2D formation dep unaffected");
 
    // Instance formation, same checks (the headline 3D consumer).
@@ -936,7 +926,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // voxel: the per-instance cell coord carries z (cellUVW), so a (8,8,8)
    // instance lattice over an (8,8,8) field reads instance (x,y,z) -> voxel.
    const bareProg = {
-      aliases: {}, uniforms: new Set(), fieldDeps: ["vol"],
+      uniforms: new Set(), fieldDeps: ["vol"],
       slots: { color: { ast: { type: "lookup", fieldName: "vol", coords: [], mode: null } } },
    };
    const kv = WGSLFormationBackend.compileInstance({
@@ -962,7 +952,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // volumetric lattice, even with NO field dep: `i_pos = C` spreads
    // instances through the volume. A 2D lattice keeps C.z = 0 and emits no
    // cellUVW (byte-stable).
-   const uvProg = { aliases: {}, uniforms: new Set(), fieldDeps: [],
+   const uvProg = { uniforms: new Set(), fieldDeps: [],
       slots: { iPos: { ast: { type: "identifier", name: "C", swizzle: null } } } };
    const kUv3 = WGSLFormationBackend.compileInstance({
       program: uvProg, uniforms: [], uniformBindings: [], primitive: "CUBE", size: [8, 8, 8],
@@ -981,7 +971,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // [0,1] through. The abs-lookup case below verifies field sampling undoes
    // this same mapping so #A[C] addresses the matching texel.
    const cdProg = (coordDom) => ({
-      aliases: {}, uniforms: new Set(), fieldDeps: [], coordDom,
+      uniforms: new Set(), fieldDeps: [], coordDom,
       slots: { iPos: { ast: { type: "identifier", name: "C", swizzle: null } } },
    });
    const kSig = WGSLFormationBackend.compileInstance({
@@ -992,7 +982,7 @@ const DEP_VOL = (depthVal = 8) => ({
    assert.ok(kUnit.code.includes("vec3<f32>(cellUV.x, cellUV.y, cellUVW.z)"), "coordDom UNIT passes C through [0,1]");
    // Default (no coordDom) must equal SIGNED — byte-identical to pre-feature.
    const kDef = WGSLFormationBackend.compileInstance({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [], slots: { iPos: { ast: { type: "identifier", name: "C", swizzle: null } } } },
+      program: { uniforms: new Set(), fieldDeps: [], slots: { iPos: { ast: { type: "identifier", name: "C", swizzle: null } } } },
       uniforms: [], uniformBindings: [], primitive: "CUBE", size: [8, 8, 8] });
    assert.equal(kDef.code, kSig.code, "formation coordDom default is SIGNED (byte-identical)");
    console.log("ok  formation coordDom: SIGNED default / UNIT passthrough");
@@ -1003,7 +993,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // UNIT it is already [0,1] and passes through. Regression for the row/column
    // skipping caused by treating a SIGNED coord as already-[0,1].
    const absLookupProg = (coordDom) => ({
-      aliases: {}, uniforms: new Set(), fieldDeps: ["A"], coordDom,
+      uniforms: new Set(), fieldDeps: ["A"], coordDom,
       slots: { color: { ast: {
          type: "lookup", fieldName: "A", mode: "abs",
          coords: [{ type: "identifier", name: "C", swizzle: null }],
@@ -1024,7 +1014,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // steps); FACE (default) keeps the faceted screen-derivative normal. Only
    // affects surface shading — no field-sampling change.
    const shProg = (shade) => ({
-      aliases: {}, uniforms: new Set(), fieldDeps: [], shade,
+      uniforms: new Set(), fieldDeps: [], shade,
       slots: { displace: { ast: { type: "vector", elements: [
          { type: "scalar", value: 0 }, { type: "scalar", value: 0 }, { type: "scalar", value: 0 } ] } } },
    });
@@ -1040,7 +1030,7 @@ const DEP_VOL = (depthVal = 8) => ({
    assert.ok(kFace.code.includes("dpdx(in.worldPos)"), "shade FACE uses the screen-derivative normal");
    // Default (no shade) must equal FACE — byte-identical to pre-feature.
    const kFaceDefault = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [],
+      program: { uniforms: new Set(), fieldDeps: [],
          slots: { displace: { ast: { type: "vector", elements: [
             { type: "scalar", value: 0 }, { type: "scalar", value: 0 }, { type: "scalar", value: 0 } ] } } } },
       uniforms: [], uniformBindings: [], depDims: {}, size: [32, 32, 1] });
@@ -1051,7 +1041,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // only). A 2D abs lookup routes through the uto_bilinear helper; NEAREST
    // keeps the integer textureLoad. Does NOT touch kernel field lookups.
    const smpProg = (sampleFilter) => ({
-      aliases: {}, uniforms: new Set(), fieldDeps: ["A"], sampleFilter,
+      uniforms: new Set(), fieldDeps: ["A"], sampleFilter,
       slots: { color: { ast: { type: "lookup", fieldName: "A", mode: "abs",
          coords: [{ type: "identifier", name: "C" }, { type: "scalar", value: 0 }], swizzle: null } } },
    });
@@ -1065,7 +1055,7 @@ const DEP_VOL = (depthVal = 8) => ({
    assert.ok(kNear.code.includes("textureLoad(\n  ATex") || kNear.code.includes("textureLoad(ATex"), "sample NEAREST keeps integer textureLoad");
    // Default (no sample) must equal NEAREST — byte-identical to pre-feature.
    const kNearDefault = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["A"],
+      program: { uniforms: new Set(), fieldDeps: ["A"],
          slots: { color: { ast: { type: "lookup", fieldName: "A", mode: "abs",
             coords: [{ type: "identifier", name: "C" }, { type: "scalar", value: 0 }], swizzle: null } } } },
       uniforms: [], uniformBindings: [], depDims: {}, size: [8, 8, 1] });
@@ -1095,7 +1085,7 @@ const DEP_VOL = (depthVal = 8) => ({
 
    // Surface: shared helpers once, identical instances deduped to one helper.
    const ks = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [],
+      program: { uniforms: new Set(), fieldDeps: [],
          slots: { displace: { ast: { type: "call", name: "add",
             args: [lattNode(8), lattNode(8)] } } } },
       uniforms: [], uniformBindings: [], depDims: {}, size: [8, 8, 1],
@@ -1118,7 +1108,7 @@ const DEP_VOL = (depthVal = 8) => ({
 
    // Instance formation: LATT in iPos evaluates coord at the cell coord.
    const ki = WGSLFormationBackend.compileInstance({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [],
+      program: { uniforms: new Set(), fieldDeps: [],
          slots: { iPos: { ast: lattNode(8) } } },
       uniforms: [], uniformBindings: [], primitive: "CUBE", size: [8, 8, 1],
    });
@@ -1127,7 +1117,7 @@ const DEP_VOL = (depthVal = 8) => ({
 
    // CUBE geometry: 3D rand variants emitted once, trilinear corners.
    const kc = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [],
+      program: { uniforms: new Set(), fieldDeps: [],
          slots: { displace: { ast: lattNode(8, "CUBE") } } },
       uniforms: [], uniformBindings: [], depDims: {}, size: [8, 8, 1],
    });
@@ -1138,7 +1128,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // Layered surface (strata): the call site forwards the per-layer uvw so
    // C.z inside coord/body is the sheet's own layer.
    const kl = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [],
+      program: { uniforms: new Set(), fieldDeps: [],
          slots: { displace: { ast: lattNode(8) } } },
       uniforms: [], uniformBindings: [], depDims: {}, size: [8, 8, 4],
    });
@@ -1147,7 +1137,7 @@ const DEP_VOL = (depthVal = 8) => ({
 
    // LATT-free formations stay byte-stable (no lattice text at all).
    const k0 = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: [],
+      program: { uniforms: new Set(), fieldDeps: [],
          slots: { displace: { ast: { type: "identifier", name: "C", swizzle: null } } } },
       uniforms: [], uniformBindings: [], depDims: {}, size: [8, 8, 1],
    });
@@ -1169,7 +1159,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // Surface: offsets divide by the DEP's texture dimensions (not formation
    // cells) — the formation dim must not appear in the offset at all.
    const ks = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["A"],
+      program: { uniforms: new Set(), fieldDeps: ["A"],
          slots: { displace: { ast: rel([scalar(1), scalar(2)]) } } },
       uniforms: [], uniformBindings: [], depDims: { A: [32, 32, 1] }, size: [16, 8, 1],
    });
@@ -1180,7 +1170,7 @@ const DEP_VOL = (depthVal = 8) => ({
 
    // Instance lattice: anchored at cellUV, offsets still in dep texels.
    const ki = WGSLFormationBackend.compileInstance({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["A"],
+      program: { uniforms: new Set(), fieldDeps: ["A"],
          slots: { iPos: { ast: rel([scalar(1), scalar(1)]) } } },
       uniforms: [], uniformBindings: [], primitive: "CUBE", size: [10, 4, 1], depDims: { A: [32, 32, 1] },
    });
@@ -1190,7 +1180,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // Strata + 3D dep: dz steps one TEXEL of the volume, anchored at the
    // sheet's own layer (uvw.z).
    const kl = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["V"],
+      program: { uniforms: new Set(), fieldDeps: ["V"],
          slots: { displace: { ast: rel([scalar(0), scalar(0), scalar(1)], "V") } } },
       uniforms: [], uniformBindings: [], depDims: { V: [8, 8, 8] }, size: [8, 8, 4],
    });
@@ -1200,7 +1190,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // Single-sheet + 3D dep: dz is allowed under SRC — the anchor is the
    // middle plane (bare rule) and dz steps texels of the volume from it.
    const k1 = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["V"],
+      program: { uniforms: new Set(), fieldDeps: ["V"],
          slots: { displace: { ast: rel([scalar(0), scalar(0), scalar(3)], "V") } } },
       uniforms: [], uniformBindings: [], depDims: { V: [8, 8, 8] }, size: [8, 8, 1],
    });
@@ -1211,7 +1201,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // Asymmetric dims prove the axis mapping: dim = (16 rows, 8 cols) ->
    // x steps 1/cols = 0.125, y steps 1/rows = 0.0625 (mirrors uv geometry).
    const kd = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["A"], sample: "DEST",
+      program: { uniforms: new Set(), fieldDeps: ["A"], sample: "DEST",
          slots: { displace: { ast: rel([scalar(1), scalar(2)]) } } },
       uniforms: [], uniformBindings: [], depDims: { A: [32, 32, 1] }, size: [16, 8, 1],
    });
@@ -1222,13 +1212,13 @@ const DEP_VOL = (depthVal = 8) => ({
    // DEST + strata: dz steps one SHEET. A single sheet is one layer, so dz
    // stays in it (its centre), as on any axis with one cell.
    const kdz = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["V"], sample: "DEST",
+      program: { uniforms: new Set(), fieldDeps: ["V"], sample: "DEST",
          slots: { displace: { ast: rel([scalar(0), scalar(0), scalar(1)], "V") } } },
       uniforms: [], uniformBindings: [], depDims: { V: [8, 8, 8] }, size: [8, 8, 4],
    });
    assert.ok(kdz.code.includes("uvw.z + round(1.0) * 0.25000000"), "DEST dz steps one sheet (1/layers)");
    const kd1 = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["V"], sample: "DEST",
+      program: { uniforms: new Set(), fieldDeps: ["V"], sample: "DEST",
          slots: { displace: { ast: rel([scalar(0), scalar(0), scalar(1)], "V") } } },
       uniforms: [], uniformBindings: [], depDims: { V: [8, 8, 8] }, size: [8, 8, 1],
    });
@@ -1238,7 +1228,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // Default (no sample) must equal SOURCE — byte-identical, matching the
    // field prop's default.
    const kSrcExplicit = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["A"], sample: "SOURCE",
+      program: { uniforms: new Set(), fieldDeps: ["A"], sample: "SOURCE",
          slots: { displace: { ast: rel([scalar(1), scalar(2)]) } } },
       uniforms: [], uniformBindings: [], depDims: { A: [32, 32, 1] }, size: [16, 8, 1],
    });
@@ -1248,7 +1238,7 @@ const DEP_VOL = (depthVal = 8) => ({
    // sample = INTERPOLATE routes 2D rel lookups through the bilinear helper,
    // consistent with bare/abs formation lookups.
    const kb = WGSLFormationBackend.compileSurface({
-      program: { aliases: {}, uniforms: new Set(), fieldDeps: ["A"], sampleFilter: "INTERPOLATE",
+      program: { uniforms: new Set(), fieldDeps: ["A"], sampleFilter: "INTERPOLATE",
          slots: { color: { ast: rel([scalar(1), scalar(0)]) } } },
       uniforms: [], uniformBindings: [], depDims: { A: [32, 32, 1] }, size: [8, 8, 1],
    });

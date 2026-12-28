@@ -76,7 +76,7 @@ function rec(internal, dsl, category, note, tags, meta) {
 
 function constructs() {
    // The lexicon's "sigils": each marks a top-level construct (field, formation,
-   // viewport, uniform, alias/macro, trigger, stream). internal = the construct;
+   // viewport, uniform, macro, trigger, stream). internal = the construct;
    // dsl = the sigil char; meta.live = whether it is parsed today.
    return Object.entries(UTO.sigils).map(([sigil, s]) =>
       rec(s.entity, [sigil], "construct", s.note, s.tags, {

@@ -61,6 +61,11 @@ export class Formation {
       return this.impl.ensurePipeline(device, presentationFormat);
    }
 
+   /** The pipeline build in flight, or null. */
+   get compilePromise() {
+      return this.impl._stager._pipelinePromise;
+   }
+
    getCameraBindGroup(cameraBuffer) {
       return this.impl.getCameraBindGroup(cameraBuffer);
    }

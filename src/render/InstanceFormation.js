@@ -12,7 +12,7 @@ import { WGSLFormationBackend } from "../wgsl/WGSLFormationBackend.js";
 import { PlaytohGeometry } from "./PlaytohGeometry.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { FormationPipelineStager } from "./FormationPipelineStager.js";
-import { viewKeyFor } from "../core/viewKey.js";
+import { resolveFieldDeps, updateFieldTextureBindGroup, canDrawCommitted } from "./fieldTextures.js";
 
 // Winding of playtoh-generated geometry (face-forward n-gons). Used as the
 // pipeline `frontFace` so back-face culling discards the correct triangles.
@@ -73,9 +73,6 @@ export class InstanceFormation {
       this.fieldUniformBindGroup = null;
       this.fieldUniformBuffers = new Map();
       this._cachedCameraBuffer = null;
-
-      this._fallbackTexture = null;
-      this._fallbackTextureView = null;
 
       this._geometryDirty = true;
       this._pipelineDirty = true;
@@ -279,7 +276,8 @@ export class InstanceFormation {
             this._pipelineHooks(presentationFormat)
          );
 
-         return false;
+         // The last good pipeline keeps drawing until the commit hook swaps it.
+         if (!canDrawCommitted(this)) return false;
       }
 
       if (!this.paramsBuffer || this._paramsDirty) {
@@ -296,7 +294,7 @@ export class InstanceFormation {
          }
          // Runs every frame: selects the bind group for the CURRENT view
          // identities (ping-pong parity). Steady state is a Map hit.
-         this._updateTextureBindGroup();
+         updateFieldTextureBindGroup(this);
       }
 
       if (this.fieldUniformBindGroupLayout) {
@@ -335,7 +333,7 @@ export class InstanceFormation {
                   uniformBindings: this.utomata.getUniformBindings?.(this.program?.uniforms) ?? [],
                   primitive: this.primitive,
                   size: this.size,
-                  depDims: this._resolveDepDims(),
+                  ...resolveFieldDeps(this),
                });
             } catch (err) {
                fail({
@@ -450,6 +448,8 @@ export class InstanceFormation {
             }),
 
          // 6. Commit the validated candidate.
+         currentKey: () => this._makePipelineKey(presentationFormat),
+
          commit: ({ kernel, layouts, pipeline }) => {
             this.shaderCode = kernel.code;
             this.bindingLayout = kernel.bindingLayout;
@@ -499,6 +499,7 @@ export class InstanceFormation {
             size: this.size,
             presentationFormat,
             program: this.program,
+            sources: resolveFieldDeps(this),
          });
       } catch (_) {
          return `${this.name}:${this.type}:${presentationFormat}:${Date.now()}`;
@@ -563,125 +564,6 @@ export class InstanceFormation {
             },
          ],
       });
-   }
-
-   // ------------------------------------------------------------------
-   // Texture bind group: one texture binding per field dep (textureLoad only)
-   // ------------------------------------------------------------------
-   _getFallbackTextureView() {
-      const device = this.device;
-      if (this._fallbackTextureView) return this._fallbackTextureView;
-
-      this._fallbackTexture = device.createTexture({
-         size: [1, 1, 1],
-         format: "rgba32float",
-         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-
-      // rgba32float is 16 B/px: a 4-byte write with bytesPerRow 4 was a
-      // long-standing bug (only surfaced once a 3D dep forced this path).
-      device.queue.writeTexture(
-         { texture: this._fallbackTexture },
-         new Float32Array([1, 1, 1, 1]), // white
-         { bytesPerRow: 16, rowsPerImage: 1 },
-         { width: 1, height: 1, depthOrArrayLayers: 1 }
-      );
-
-      this._fallbackTextureView = this._fallbackTexture.createView();
-      return this._fallbackTextureView;
-   }
-
-   /** 1×1×1 white volume fallback for a 3D field dep. */
-   _getFallback3DTextureView() {
-      if (this._fallback3DView) return this._fallback3DView;
-      const device = this.device;
-
-      this._fallback3DTexture = device.createTexture({
-         size: { width: 1, height: 1, depthOrArrayLayers: 1 },
-         dimension: "3d",
-         format: "rgba32float",
-         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-      device.queue.writeTexture(
-         { texture: this._fallback3DTexture },
-         new Float32Array([1, 1, 1, 1]),
-         { bytesPerRow: 16, rowsPerImage: 1 },
-         { width: 1, height: 1, depthOrArrayLayers: 1 }
-      );
-
-      this._fallback3DView = this._fallback3DTexture.createView();
-      return this._fallback3DView;
-   }
-
-   /**
-    * Parity-sampling bind-group cache: one bind
-    * group per combination of current field view identities, selected per
-    * frame. Steady state is a Map hit — see SurfaceFormation for the full
-    * rationale.
-    */
-   _updateTextureBindGroup() {
-      const device = this.device;
-      if (!this.textureBindGroupLayout) {
-         this.textureBindGroup = null;
-         return;
-      }
-
-      // COMMITTED dep list — matches textureBindGroupLayout. Never the live
-      // this.program (which may be a newer, rejected program).
-      const deps = this.bindingLayout?.textureDeps ?? this.program?.fieldDeps ?? [];
-      if (deps.length === 0) {
-         this.textureBindGroup = null;
-         return;
-      }
-
-      // 1. Gather current views (parity-aware reads). View dimension is
-      // fixed at compile time (textureDeps3D); bind a matching view or a
-      // dimension-matched fallback so the bind group always validates.
-      const want3D = this.bindingLayout?.textureDeps3D || {};
-      const views = deps.map((fieldName) => {
-         const need3D = !!want3D[fieldName];
-         const fallback = need3D ? this._getFallback3DTextureView() : this._getFallbackTextureView();
-
-         const field = typeof this.utomata.getFieldForLookup === "function"
-            ? this.utomata.getFieldForLookup(fieldName)
-            : this.utomata.getField(fieldName);
-
-         const fieldIs3D = field && typeof field._is3D === "function" && field._is3D();
-         if (!field || fieldIs3D !== need3D) return fallback;
-
-         let view = null;
-         if (typeof field.getPresentableRead === "function") {
-            view = field.getPresentableRead().view;
-         } else if (typeof field.getTextureView === "function") {
-            view = field.getTextureView();
-         }
-
-         return view || fallback;
-      });
-
-      // 2. Cache lookup by view-identity combination.
-      if (!this._textureBindGroups) this._textureBindGroups = new Map();
-      const key = viewKeyFor(views);
-      const cached = this._textureBindGroups.get(key);
-      if (cached) {
-         this.textureBindGroup = cached;
-         return;
-      }
-
-      // 3. Build and cache (defensive cap; combinations are bounded in
-      // practice at 2 identities per ping-pong field).
-      // Texture-only bindings: formations use textureLoad; the
-      // per-dep filtering sampler was never referenced by any WGSL.
-      const entries = views.map((view, i) => ({ binding: i, resource: view }));
-
-      const bindGroup = device.createBindGroup({
-         layout: this.textureBindGroupLayout,
-         entries,
-      });
-
-      if (this._textureBindGroups.size >= 32) this._textureBindGroups.clear();
-      this._textureBindGroups.set(key, bindGroup);
-      this.textureBindGroup = bindGroup;
    }
 
    // ------------------------------------------------------------------
@@ -787,32 +669,18 @@ export class InstanceFormation {
       }
    }
 
-
-
    /**
     * Called by Utomata when a field changes its texture (e.g. resize).
     * If this formation samples that field, mark textures as dirty so the
     * bind group will be rebuilt with fresh views on the next ensurePipeline().
     */
-   _resolveDepDims() {
-      const out = {};
-      for (const dep of this.program?.fieldDeps ?? []) {
-         const f = typeof this.utomata.getFieldForLookup === "function"
-            ? this.utomata.getFieldForLookup(dep)
-            : this.utomata.getField?.(dep);
-         const d = Array.isArray(f?.size) ? f.size : (Array.isArray(f?.dim) ? f.dim : null);
-         if (d) out[dep] = [...d];
-      }
-      return out;
-   }
-
    markFieldTexturesDirty(fieldName) {
       const deps = this.program?.fieldDeps || [];
       if (deps.includes(fieldName)) {
          this._textureDirty = true;
          this.textureBindGroup = null;
-         // Dep dimensionality (2D<->3D) is baked into the layout + WGSL;
-         // recompile to pick up new depDims (resizes are infrequent).
+         // A dep's texture kind (2D/3D, float/integer) is baked into the
+         // layout and WGSL, so recompile.
          this._invalidatePipelineCandidate("dependency field textures changed");
       }
    }
@@ -875,10 +743,6 @@ export class InstanceFormation {
       this.vertexBuffer?.destroy?.();
       this.indexBuffer?.destroy?.();
       this.paramsBuffer?.destroy?.();
-
-      this._fallbackTexture?.destroy?.();
-      this._fallbackTexture = null;
-      this._fallbackTextureView = null;
 
       for (const buffer of this.fieldUniformBuffers.values()) {
          buffer?.destroy?.();

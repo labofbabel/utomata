@@ -7,13 +7,42 @@
  */
 
 // DebugOverlay.js
-// World-space debug overlay: grid + axes + optional AABB bounds.
+// World-space debug overlay: grid + axes.
 // VUport-owned: persistent GPU resources; encode() draws inside an existing render pass.
 //
 // Key correctness points:
 // - Storage buffer uses vec4 alignment (WGSL requires 16-byte alignment in storage structs).
 // - Pipeline declares depthStencil if render pass has depth attachment.
 // - Pipeline is cached per (colorFormat, depthFormat).
+
+// What a line lies in: a grid line in one plane, an axis in two.
+const LINE = { xy: 0, xz: 1, yz: 2, x: 3, y: 4, z: 5 };
+const VP_FLOATS = 24; // mat4x4<f32> + array<vec4<f32>, 2>
+
+/**
+ * Depth offsets that put each kind of line just behind its plane, so a surface
+ * lying in the plane covers it cleanly. A line and a surface are sampled up to
+ * a pixel apart, so the offset is the plane's depth change over one pixel.
+ */
+function depthOffsets(viewProj, origin, width, height) {
+   const column = (i) => viewProj.subarray(i * 4, i * 4 + 4);
+   const [X, Y, Z] = [column(0), column(1), column(2)];
+   const O = column(3).map((w, r) => w + X[r] * origin[0] + Y[r] * origin[1] + Z[r] * origin[2]);
+
+   const slope = (U, V) => {
+      // The plane through O, U and V in clip space: a·x + b·y + c·z + d·w = 0.
+      const det = (i, j, k) =>
+         O[i] * (U[j] * V[k] - U[k] * V[j]) -
+         O[j] * (U[i] * V[k] - U[k] * V[i]) +
+         O[k] * (U[i] * V[j] - U[j] * V[i]);
+      const a = det(1, 2, 3), b = -det(0, 2, 3), c = det(0, 1, 3);
+      const perPixel = (Math.abs(a) * 2 / width + Math.abs(b) * 2 / height) / Math.abs(c);
+      return 1e-5 + Math.min(perPixel || 0, 2e-3); // capped: a plane seen edge-on
+   };
+
+   const xy = slope(X, Y), xz = slope(X, Z), yz = slope(Y, Z);
+   return [xy, xz, yz, Math.max(xy, xz), Math.max(xy, yz), Math.max(xz, yz)];
+}
 
 export class DebugOverlay {
    constructor({ device }) {
@@ -37,16 +66,12 @@ export class DebugOverlay {
          },
          axes: {
             enabled: true,
-            length: 1,
+            length: 0.5,
             colors: {
                x: [1.0, 0.2, 0.2],
                y: [0.2, 1.0, 0.2],
                z: [0.2, 0.4, 1.0],
             },
-         },
-         bounds: {
-            enabled: true,
-            color: [1.0, 1.0, 0.2], // yellow-ish
          },
       };
 
@@ -59,7 +84,7 @@ export class DebugOverlay {
       // Uniform: viewProj
       this._vpBuf = device.createBuffer({
          label: "DebugOverlay.vpBuf",
-         size: 64, // mat4x4<f32>
+         size: VP_FLOATS * 4,
          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
 
@@ -70,15 +95,14 @@ export class DebugOverlay {
       this._segments = new Float32Array(0);
       this._dirty = true;
 
-      // Bounds source (AABBs): caller sets, we rebuild into segments
-      // AABB format: { min:[x,y,z], max:[x,y,z], color?:[r,g,b] }
-      this._aabbs = [];
-
       // WGSL shader (vec4 layout for storage)
       this._shader = device.createShaderModule({
          label: "DebugOverlay.wgsl",
          code: /* wgsl */ `
-struct VP { viewProj : mat4x4<f32> };
+struct VP {
+  viewProj : mat4x4<f32>,
+  behind   : array<vec4<f32>, 2>,   // depth offset per line kind (LINE)
+};
 
 struct Segment {
   a_pos : vec4<f32>,
@@ -112,6 +136,8 @@ fn vs_main(@builtin(vertex_index) vid : u32,
 
   var out : VSOut;
   out.pos = vp.viewProj * vec4<f32>(p, 1.0);
+  let kind = u32(s.a_pos.w);
+  out.pos.z += vp.behind[kind / 4u][kind % 4u] * out.pos.w;
   out.col = c;
   return out;
 }
@@ -143,11 +169,6 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
    set(partial = {}) {
       if (typeof partial.enabled === "boolean") this.enabled = partial.enabled;
 
-      if (!this.enabled) {
-         this._dirty = true;
-         return;
-      }
-
       if (partial.grid) {
          this.settings.grid = { ...this.settings.grid, ...partial.grid };
 
@@ -173,26 +194,11 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
          }
       }
 
-      if (partial.bounds) {
-         this.settings.bounds = { ...this.settings.bounds, ...partial.bounds };
-      }
-
       this.rebuild();
    }
 
    /**
-    * Set bounds AABBs (does not assume formations; caller provides data).
-    * Call whenever bounds change (or per frame if you must, but prefer change-driven).
-    */
-   setBoundsAABBs(aabbs = []) {
-      if (!this.enabled) { this._dirty = true; return; }
-
-      this._aabbs = Array.isArray(aabbs) ? aabbs : [];
-      this.rebuild();
-   }
-
-   /**
-    * Rebuild CPU segment list for current settings (grid/axes/bounds).
+    * Rebuild CPU segment list for current settings (grid/axes).
     * Upload happens lazily on next encode().
     */
    rebuild() {
@@ -208,8 +214,8 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 
       let o = 0;
       for (const s of segs) {
-         // a_pos (vec4)
-         this._segments[o++] = s.ax; this._segments[o++] = s.ay; this._segments[o++] = s.az; this._segments[o++] = 1.0;
+         // a_pos (vec4), its w the line kind
+         this._segments[o++] = s.ax; this._segments[o++] = s.ay; this._segments[o++] = s.az; this._segments[o++] = s.kind;
          // a_col (vec4)
          this._segments[o++] = s.ar; this._segments[o++] = s.ag; this._segments[o++] = s.ab; this._segments[o++] = 1.0;
          // b_pos (vec4)
@@ -249,7 +255,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
          depthStencil: {
             format: depthFormat,       // must match pass depth format
             depthWriteEnabled: false,
-            depthCompare: "less-equal",    // overlay; change to "less-equal" if you want occlusion
+            depthCompare: "less-equal",
          },
       });
 
@@ -261,13 +267,18 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
     * Encode draw calls into an existing render pass.
     * @param {GPURenderPassEncoder} pass
     * @param {Float32Array} viewProj - 16 floats
+    * @param {number} width - target size in pixels
+    * @param {number} height
     */
-   encode(pass, viewProj) {
+   encode(pass, viewProj, width, height) {
       if (!this.enabled) return;
       if (!this._pipeline || !this._bg) return;
       if (!this._segCount) return;
 
-      this.device.queue.writeBuffer(this._vpBuf, 0, viewProj);
+      const vp = new Float32Array(VP_FLOATS);
+      vp.set(viewProj);
+      vp.set(depthOffsets(vp, this.settings.grid.offset ?? [0, 0, 0], width, height), 16);
+      this.device.queue.writeBuffer(this._vpBuf, 0, vp);
 
       if (this._dirty) {
          this.device.queue.writeBuffer(this._segBuf, 0, this._segments);
@@ -305,6 +316,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
          while (cap < need) cap = Math.floor(cap * 1.5) + 32;
          this._segCap = cap;
 
+         this._segBuf?.destroy();
          this._segBuf = this.device.createBuffer({
             label: "DebugOverlay.segBuf",
             size: this._segCap * bytesPerSeg,
@@ -333,23 +345,23 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
    // Segment generation
    // ---------------------------------------------------------------------------
 
-   _push(segs, ax, ay, az, ar, ag, ab, bx, by, bz, br, bg, bb) {
-      segs.push({ ax, ay, az, ar, ag, ab, bx, by, bz, br, bg, bb });
+   _push(segs, kind, ax, ay, az, ar, ag, ab, bx, by, bz, br, bg, bb) {
+      segs.push({ kind, ax, ay, az, ar, ag, ab, bx, by, bz, br, bg, bb });
    }
 
    _buildAxes(segs, axes) {
-      const L = 0.5; // Math.max(0.001, axes.length ?? 5);
+      const L = Math.max(0.001, axes.length ?? 0.5);
       const c = axes.colors || {};
       const cx = c.x || [1, 0, 0];
       const cy = c.y || [0, 1, 0];
       const cz = c.z || [0, 0, 1];
 
       // X
-      this._push(segs, 0, 0, 0, cx[0], cx[1], cx[2], L, 0, 0, cx[0], cx[1], cx[2]);
+      this._push(segs, LINE.x, 0, 0, 0, cx[0], cx[1], cx[2], L, 0, 0, cx[0], cx[1], cx[2]);
       // Y
-      this._push(segs, 0, 0, 0, cy[0], cy[1], cy[2], 0, L, 0, cy[0], cy[1], cy[2]);
+      this._push(segs, LINE.y, 0, 0, 0, cy[0], cy[1], cy[2], 0, L, 0, cy[0], cy[1], cy[2]);
       // Z
-      this._push(segs, 0, 0, 0, cz[0], cz[1], cz[2], 0, 0, L, cz[0], cz[1], cz[2]);
+      this._push(segs, LINE.z, 0, 0, 0, cz[0], cz[1], cz[2], 0, 0, L, cz[0], cz[1], cz[2]);
    }
 
 
@@ -369,9 +381,9 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 
       const n = Math.floor(size / step);
 
-      const pushLine = (a, b, col) => {
+      const pushLine = (plane, a, b, col) => {
          this._push(
-            segs,
+            segs, LINE[plane],
             a[0], a[1], a[2], col[0], col[1], col[2],
             b[0], b[1], b[2], col[0], col[1], col[2]
          );
@@ -390,14 +402,14 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
             // XY plane: z fixed.
 
             // Lines parallel to X at varying Y.
-            pushLine(
+            pushLine("xy",
                [off[0] - size, off[1] + t, off[2]],
                [off[0] + size, off[1] + t, off[2]],
                col
             );
 
             // Lines parallel to Y at varying X.
-            pushLine(
+            pushLine("xy",
                [off[0] + t, off[1] - size, off[2]],
                [off[0] + t, off[1] + size, off[2]],
                col
@@ -408,14 +420,14 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
             // XZ plane: y fixed.
 
             // Lines parallel to X at varying Z.
-            pushLine(
+            pushLine("xz",
                [off[0] - size, off[1], off[2] + t],
                [off[0] + size, off[1], off[2] + t],
                col
             );
 
             // Lines parallel to Z at varying X.
-            pushLine(
+            pushLine("xz",
                [off[0] + t, off[1], off[2] - size],
                [off[0] + t, off[1], off[2] + size],
                col
@@ -426,71 +438,20 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
             // YZ plane: x fixed.
 
             // Lines parallel to Y at varying Z.
-            pushLine(
+            pushLine("yz",
                [off[0], off[1] - size, off[2] + t],
                [off[0], off[1] + size, off[2] + t],
                col
             );
 
             // Lines parallel to Z at varying Y.
-            pushLine(
+            pushLine("yz",
                [off[0], off[1] + t, off[2] - size],
                [off[0], off[1] + t, off[2] + size],
                col
             );
          }
       }
-   }
-
-
-   _buildBounds(segs, aabbs, boundsSettings) {
-      if (!aabbs || !aabbs.length) return;
-
-      const defaultCol = boundsSettings?.color || [1, 1, 0.2];
-
-      for (const b of aabbs) {
-         const mn = b.min || b.mn || b[0];
-         const mx = b.max || b.mx || b[1];
-         if (!mn || !mx) continue;
-
-         const c = b.color || defaultCol;
-
-         const x0 = mn[0], y0 = mn[1], z0 = mn[2];
-         const x1 = mx[0], y1 = mx[1], z1 = mx[2];
-
-         // 8 corners
-         const p000 = [x0, y0, z0];
-         const p100 = [x1, y0, z0];
-         const p010 = [x0, y1, z0];
-         const p110 = [x1, y1, z0];
-         const p001 = [x0, y0, z1];
-         const p101 = [x1, y0, z1];
-         const p011 = [x0, y1, z1];
-         const p111 = [x1, y1, z1];
-
-         // 12 edges
-         this._edge(segs, p000, p100, c);
-         this._edge(segs, p000, p010, c);
-         this._edge(segs, p010, p110, c);
-         this._edge(segs, p100, p110, c);
-
-         this._edge(segs, p001, p101, c);
-         this._edge(segs, p001, p011, c);
-         this._edge(segs, p011, p111, c);
-         this._edge(segs, p101, p111, c);
-
-         this._edge(segs, p000, p001, c);
-         this._edge(segs, p100, p101, c);
-         this._edge(segs, p010, p011, c);
-         this._edge(segs, p110, p111, c);
-      }
-   }
-
-   _edge(segs, a, b, c) {
-      this._push(segs,
-         a[0], a[1], a[2], c[0], c[1], c[2],
-         b[0], b[1], b[2], c[0], c[1], c[2]
-      );
    }
 
 

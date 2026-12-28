@@ -10,7 +10,7 @@ Top-level named forms. Each is written as its marker followed by a name you choo
 
 | Construct | Description |
 | --- | --- |
-| `&alias` | reusable expression alias (macro) |
+| `&macro` | reusable expression, expanded before compiling |
 | `#field` | GPU-computed field |
 | `~formation` | renderable geometry formation |
 | `^viewport` | named camera / scene viewport |

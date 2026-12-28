@@ -5,7 +5,8 @@ anything that can change how an existing sketch looks. Newest first.
 
 ## Unreleased
 
-**Can change how a sketch looks** (`mode = I32` fields only)
+**Can change how a sketch looks** (the last four items in any mode, the others
+in `mode = I32` fields only)
 
 - `step`, `#A.step` and `#A.dim` now have their real value in I32 fields, as in
   F32. They were read as almost 0, so `mlt(step, 0.1)` did nothing. `rand(step)`
@@ -15,19 +16,60 @@ anything that can change how an existing sketch looks. Newest first.
   stops at the end of the I32 range (about ±32768) instead of wrapping around.
 - Numbers above 32767 in an I32 field stop at the end of the range. They used to
   stop the field from compiling.
+- 3D fields can be I32. They used to run as F32, with a warning. `rand` gives a
+  different pattern than in F32, as in 2D.
+- A surface that reads `#default` gets that field's colour (magenta), as
+  instances and fields do. It used to get white.
+- The default viewport's grid is drawn behind a surface that lies in its plane.
+  Its lines used to show through, broken up at an angle.
+- A field that reads a viewport sees the scene from its first step. It could get
+  empty frames until the formations had compiled.
+- `LATT.RECT` is a 2D lattice and ignores its coordinate's z, so `D.z` is 0. The
+  z used to reach `D`, so `dot(R, D)` could grow without limit. `LATT.CUBE` is
+  the 3D one.
 
 **Language**
 
+- A bare number works in every formation property: `scl = 0.5;` is `(0.5)`. It
+  used to stop the formation from drawing.
 - Several definitions can share a line: `&a = 1; &b = 2;`.
 - `compile()` reports a wrong number of arguments, a `dim` that is negative, zero
   or larger than the GPU allows, and a name or property defined twice (a warning;
   the last one is used).
+- `compile()` reports a `^` with no name after it, and an expression nested more
+  than 256 levels deep. Both used to throw.
+- `&name` is a macro everywhere. In the language feed its construct is `macro`
+  (was `alias`); the compile errors are `UNKNOWN_MACRO` and `MALFORMED_MACRO`.
+
+**Performance**
+
+- I32 fields take a third less GPU memory and step as fast as F32. Fields and
+  formations read their integers directly; the float copy made every step is gone.
+- A 3D or I32 field that nothing reads uses one texture instead of two.
+- A viewport drawn at several sizes (the canvas and a field, or two fields) keeps
+  its depth buffers instead of making new ones every frame.
+
+**Fixes**
+
+- A field or formation that reads another one always ends up compiled for it as
+  it is now, when that field is declared later, deleted, or changed mid-compile.
+- An edit to a formation that is still compiling is no longer lost.
+- A formation keeps drawing its last good version while an edit compiles. It used
+  to disappear for a few frames.
+- `setOverlay()` and `overlay: false` hide the grid and axes whatever the grid
+  type, and showing them again restores the type that was set.
+- Logging a field or viewport as a PNG works in Deno. It used to throw.
+- A missing field or viewport is reported once per compile, not every frame.
 
 **JavaScript API**
 
+- `getFieldTexture()` returns `scale`: a texel divided by it is the value. For an
+  I32 field `view` is now a view of `texture`, which holds integers. It used to
+  be the float copy.
 - Programs as JSON: `programToJSON`, `programFromJSON`, and `patchProgram`, which
   edits part of a source and keeps the rest as written, comments included. Also
   as `utomata/json`.
+- `whenCompiled()` waits for formations as well as fields.
 - `init()` can be called more than once and returns the same result.
 - `destroy()` during `init()` releases the GPU device, and `init()` rejects.
 - `destroy()` during `runBatch()` ends the batch with `{ ok: false, destroyed: true }`.

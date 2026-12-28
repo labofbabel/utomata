@@ -24,7 +24,7 @@ const EXPR_SLOTS = new Set(FORMATION_EXPR_SLOTS);
  * Build a complete program description for a Formation.
  *
  * @param {object} opts
- *   - utomata:        the Utomata instance (for aliases, fields, uniforms, etc.)
+ *   - utomata:        the Utomata instance (for fields, uniforms, etc.)
  *   - formationName:  name of this formation (string)
  *   - type:           "surface" | "instances" | "graph" | ... (for future use)
  *   - slotsFromCompiler: {
@@ -46,11 +46,9 @@ const EXPR_SLOTS = new Set(FORMATION_EXPR_SLOTS);
  *       displace: { ... },
  *       color:    { ... },
  *     },
- *     fieldDeps: string[],   // union of all slots + alias bodies
- *     uniforms:  string[],   // union of all slots + alias bodies (bare names, no '$')
- *     functions: string[],   // union of all slots + alias bodies
- *     aliases:   { [name]: { name, source, ast } }, // alias closure used
- *     aliasOrder: string[],  // in utomata.addAlias() order, filtered to closure
+ *     fieldDeps: string[],   // union of all slots
+ *     uniforms:  string[],   // union of all slots (bare names, no '$')
+ *     functions: string[],   // union of all slots
  *   }
  */
 export function buildFormationProgram({
@@ -107,19 +105,13 @@ export function buildFormationProgram({
     slotASTs.push(ast);
   }
 
-  // Build alias closure exactly like fields do, but over all slot ASTs
-  const { aliasMap, aliasOrder } = buildFormationAliasClosure({
-    utomata,
-    slotASTs,
-  });
-
   // Global unions
   const allFieldDeps = new Set();
   const allUniforms  = new Set();
   const allFunctions = new Set();
 
   // Analyze each slot AST
-  for (const [slotName, slot] of Object.entries(slots)) {
+  for (const slot of Object.values(slots)) {
     const ast = slot.ast;
     if (!ast) continue;
 
@@ -134,23 +126,6 @@ export function buildFormationProgram({
     slot.functions = result.functions;
   }
 
-  // Analyze alias bodies as well so deps inside aliases are visible
-  for (const { ast } of aliasMap.values()) {
-    if (!ast) continue;
-
-    const result = analyzeFormationAST({ ast });
-    result.fieldDeps.forEach(f => allFieldDeps.add(f));
-    result.uniforms.forEach(u => allUniforms.add(u));
-    result.functions.forEach(fn => allFunctions.add(fn));
-  }
-
-  // Expose aliases as a plain object
-  const aliasesObj = aliasOrder.reduce((acc, name) => {
-    const rec = aliasMap.get(name);
-    if (rec) acc[name] = rec;
-    return acc;
-  }, {});
-
   return {
     formationName,
     type,
@@ -163,92 +138,7 @@ export function buildFormationProgram({
     fieldDeps: [...allFieldDeps],
     uniforms:  [...allUniforms],
     functions: [...allFunctions],
-    aliases:   aliasesObj,
-    aliasOrder,
   };
-}
-
-/**
- * Build a transitive alias closure for formations.
- *
- * Same semantics as the field version, but:
- *  - we scan *all slot ASTs* for &Alias references
- *
- * NOTE: aliasDef.ast may still be parsed lazily here. If you later want
- * the compiler to own alias ASTs as well, you can store them into
- * utomata.aliases and delete the lazy UtoAST.parse below.
- */
-function buildFormationAliasClosure({ utomata, slotASTs }) {
-  let allAliases = [];
-
-  if (utomata?.aliases instanceof Map) {
-    for (const [name, rec] of utomata.aliases.entries()) {
-      allAliases.push({ name, ...rec });
-    }
-  } else if (Array.isArray(utomata?.aliases)) {
-    allAliases = utomata.aliases;
-  }
-
-  const aliasByName = new Map();
-  for (const a of allAliases) {
-    if (a && a.name) aliasByName.set(a.name, a);
-  }
-
-  const collectAliasNames = (root, outSet) => {
-    UtoAST.walk(root, (node) => {
-      if (node.type === "identifier" && typeof node.name === "string") {
-        if (node.name.startsWith("&") && node.name.length > 1) {
-          outSet.add(node.name.slice(1)); // strip leading '&'
-        }
-      }
-    });
-  };
-
-  // Step 1: direct aliases used in any slot
-  const directNames = new Set();
-  for (const ast of slotASTs) {
-    collectAliasNames(ast, directNames);
-  }
-
-  // Step 2: BFS transitive closure via alias ASTs
-  const closureNames = new Set(directNames);
-  const queue = [...directNames];
-
-  const aliasMap = new Map(); // aliasName -> { name, source, ast }
-
-  while (queue.length > 0) {
-    const name = queue.pop();
-    const aliasDef = aliasByName.get(name);
-    if (!aliasDef) continue;
-
-    // Ensure aliasDef.ast exists (lazy parse for now)
-    if (!aliasDef.ast) {
-      const src = aliasDef.source ?? "";
-      aliasDef.ast = UtoAST.parse(src || "0.0");
-    }
-
-    aliasMap.set(name, {
-      name,
-      source: aliasDef.source ?? "",
-      ast: aliasDef.ast,
-    });
-
-    const innerNames = new Set();
-    collectAliasNames(aliasDef.ast, innerNames);
-    for (const inner of innerNames) {
-      if (!closureNames.has(inner)) {
-        closureNames.add(inner);
-        queue.push(inner);
-      }
-    }
-  }
-
-  // Step 3: aliasOrder in the same order as utomata.aliases
-  const aliasOrder = allAliases
-    .map(a => a?.name)
-    .filter(n => n && closureNames.has(n));
-
-  return { aliasMap, aliasOrder };
 }
 
 /**
@@ -288,7 +178,6 @@ function analyzeFormationAST({ ast }) {
           if (n.startsWith("$") && n.length > 1) {
             uniforms.add(n.slice(1));
           }
-          // '&Alias' is handled via alias closure, not here
         }
         break;
       }

@@ -23,7 +23,7 @@ import { enumDefault } from "../lang/lexiconQueries.js";
  * Build a complete program description for a single Field.
  *
  * @param {object} opts
- *   - utomata:   the Utomata instance (for global aliases, other fields, etc.)
+ *   - utomata:   the Utomata instance (for other fields, etc.)
  *   - fieldName: name of this field (string)
  *   - setSource: raw DSL source for set()
  *   - runSource: raw DSL source for run(); null means no authored run()
@@ -39,7 +39,6 @@ import { enumDefault } from "../lang/lexiconQueries.js";
  *     state,
  *     set: { source, ast },
  *     run: { source, ast },
- *     aliases: { [name]: { name, source, ast } },
  *     dependencies: string[],      // other field names this field samples
  *     fieldParamDependencies: string[], // other field names read as metadata
  *     usesSelf: boolean,           // whether it reads its own previous state (# or #A with A==self)
@@ -84,15 +83,7 @@ export function buildFieldProgram({
         ? UtoAST.parse(runSrc || "vec(0.0)")
         : setAst;
 
-
-  // 2) Build alias closure (exactly like formations do, but for set/run)
-  const { aliasMap, aliasOrder } = buildFieldAliasClosure({
-    utomata,
-    setAST: setAst,
-    runAST: hasRun ? runAst : null,
-  });
-
-  // 3) Walk ASTs (set, authored run, aliases) to collect metadata.
+  // 2) Walk ASTs (set, authored run) to collect metadata.
   // Set-only fields keep a compile-valid fallback run AST for WGSL, but
   // metadata must not pretend an implicit run program exists.
   const {
@@ -109,10 +100,9 @@ export function buildFieldProgram({
     fieldName,
     setAST: setAst,
     runAST: hasRun ? runAst : null,
-    aliasMap,
   });
 
-  // 4) Final IR object for WGSLFieldBackend
+  // 3) Final IR object for WGSLFieldBackend
   return {
     fieldName,
     size: Array.isArray(size) ? [...size] : [256, 256, 1],
@@ -130,12 +120,6 @@ export function buildFieldProgram({
     hasRun,
     run: { source: hasRun ? runSrc : "", ast: runAst },
 
-    aliases: aliasOrder.reduce((acc, name) => {
-      const rec = aliasMap.get(name);
-      if (rec) acc[name] = rec;
-      return acc;
-    }, {}),
-
     dependencies,
     fieldParamDependencies,
     viewportDependencies,
@@ -149,97 +133,6 @@ export function buildFieldProgram({
 }
 
 // ------------------------------------------------------------
-// Alias closure / parsing (field version, parallel to formation)
-// ------------------------------------------------------------
-
-/**
- * Build a transitive closure of aliases used by this field.
- *
- * utomata.aliases is expected to be either:
- *   - Map(name -> { source, ast?, version? })
- *   - array of { name, source, ast? }
- *
- * We:
- *   - Find all &Name references in set/run ASTs.
- *   - For each referenced alias, ensure aliasDef.ast exists (lazy parse).
- *   - Recursively collect aliases referenced inside alias ASTs.
- *   - Preserve utomata.addAlias() order in aliasOrder.
- */
-function buildFieldAliasClosure({ utomata, setAST, runAST }) {
-  let allAliases = [];
-
-  if (utomata?.aliases instanceof Map) {
-    for (const [name, rec] of utomata.aliases.entries()) {
-      allAliases.push({ name, ...rec });
-    }
-  } else if (Array.isArray(utomata?.aliases)) {
-    allAliases = utomata.aliases;
-  }
-
-  const aliasByName = new Map();
-  for (const a of allAliases) {
-    if (a && a.name) aliasByName.set(a.name, a);
-  }
-
-  const collectAliasNames = (root, outSet) => {
-    if (!root) return;
-    UtoAST.walk(root, (node) => {
-      if (node.type === "identifier" && typeof node.name === "string") {
-        if (node.name.startsWith("&") && node.name.length > 1) {
-          outSet.add(node.name.slice(1)); // strip leading '&'
-        }
-      }
-    });
-  };
-
-  // Step 1: direct aliases used in set/run
-  const directNames = new Set();
-  collectAliasNames(setAST, directNames);
-  collectAliasNames(runAST, directNames);
-
-  // Step 2: BFS transitive closure via alias ASTs
-  const closureNames = new Set(directNames);
-  const queue = [...directNames];
-
-  const aliasMap = new Map(); // aliasName -> { name, source, ast }
-
-  while (queue.length > 0) {
-    const name = queue.pop();
-    const aliasDef = aliasByName.get(name);
-    if (!aliasDef) continue;
-
-    // Ensure aliasDef.ast exists (lazy parse for now)
-    if (!aliasDef.ast) {
-      const src = aliasDef.source ?? "";
-      aliasDef.ast = UtoAST.parse(src || "0.0");
-    }
-
-    aliasMap.set(name, {
-      name,
-      source: aliasDef.source ?? "",
-      ast: aliasDef.ast,
-    });
-
-    // Nested alias references inside this alias AST
-    const innerNames = new Set();
-    collectAliasNames(aliasDef.ast, innerNames);
-    for (const inner of innerNames) {
-      if (!closureNames.has(inner)) {
-        closureNames.add(inner);
-        queue.push(inner);
-      }
-    }
-  }
-
-  // Step 3: aliasOrder in the same order as utomata.aliases
-  const aliasOrder = allAliases
-    .map((a) => a?.name)
-    .filter((n) => n && closureNames.has(n));
-
-  return { aliasMap, aliasOrder };
-}
-
-// ------------------------------------------------------------
 // AST analysis: dependencies, functions, uniforms, etc.
 // ------------------------------------------------------------
 
@@ -247,7 +140,6 @@ function analyzeFieldASTs({
   fieldName,
   setAST,
   runAST,
-  aliasMap,
 }) {
   const depNames = new Set();
   const fieldParamDepNames = new Set();
@@ -282,7 +174,6 @@ function analyzeFieldASTs({
             // store bare name: "time", "TEST"
             uniforms.add(n.slice(1));
           }
-          // '&Alias' is handled via alias closure, not here.
         }
         break;
       }
@@ -359,11 +250,6 @@ function analyzeFieldASTs({
 
   if (setAST) UtoAST.walk(setAST, visitNode);
   if (runAST) UtoAST.walk(runAST, visitNode);
-
-  // Visit alias ASTs as well
-  for (const { ast } of aliasMap.values()) {
-    if (ast) UtoAST.walk(ast, visitNode);
-  }
 
   return {
     dependencies: [...depNames],

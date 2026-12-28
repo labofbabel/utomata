@@ -32,7 +32,6 @@ import {
 } from "./WGSLRegistry_f32.js";
 
 import {
-   enumDefault,
    builtinsForScope,
    getConstantNames,
    backendName,
@@ -83,12 +82,12 @@ const LATTICE_RANDOM = backendName("latticeRandom");
 
 const UTO_FORMATION_PARAMETER_CAPACITY = 32;
 
-// Bilinear field sampling for `sample = INTERPOLATE` (rendering only). Injected
-// into a formation shader when any 2D field lookup is interpolated. Input `uv`
-// is the normalized [0,1] coordinate; clamp-to-edge at the borders. Kernel
+// Bilinear field sampling for `sample = INTERPOLATE` (rendering only). Input
+// `uv` is the normalized [0,1] coordinate; clamp-to-edge at the borders. Kernel
 // field lookups never use this — it lives only in the render backend.
-const UTO_BILINEAR_HELPER = /* wgsl */`
-fn uto_bilinear(t: texture_2d<f32>, uv: vec2<f32>) -> vec3<f32> {
+// `value` turns a texel load into a vec3<f32> before anything is mixed.
+const bilinearHelper = (name, sampleType, value) => /* wgsl */`
+fn ${name}(t: texture_2d<${sampleType}>, uv: vec2<f32>) -> vec3<f32> {
   let dim = vec2<f32>(textureDimensions(t));
   let p   = clamp(uv, vec2<f32>(0.0), vec2<f32>(0.999999)) * dim - vec2<f32>(0.5);
   let i0  = floor(p);
@@ -99,13 +98,17 @@ fn uto_bilinear(t: texture_2d<f32>, uv: vec2<f32>) -> vec3<f32> {
   let y0  = clamp(i32(i0.y), 0, my);
   let x1  = clamp(x0 + 1, 0, mx);
   let y1  = clamp(y0 + 1, 0, my);
-  let c00 = textureLoad(t, vec2<i32>(x0, y0), 0).rgb;
-  let c10 = textureLoad(t, vec2<i32>(x1, y0), 0).rgb;
-  let c01 = textureLoad(t, vec2<i32>(x0, y1), 0).rgb;
-  let c11 = textureLoad(t, vec2<i32>(x1, y1), 0).rgb;
+  let c00 = ${value("textureLoad(t, vec2<i32>(x0, y0), 0).rgb")};
+  let c10 = ${value("textureLoad(t, vec2<i32>(x1, y0), 0).rgb")};
+  let c01 = ${value("textureLoad(t, vec2<i32>(x0, y1), 0).rgb")};
+  let c11 = ${value("textureLoad(t, vec2<i32>(x1, y1), 0).rgb")};
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 `;
+
+// An I32 field's texel as a value. The fixed-point scale is a power of two, so
+// the division is exact.
+const intTexelToValue = (texel) => `(vec3<f32>(${texel}) / ${UTO_DEFAULTS.field.scale}.0)`;
 
 
 export class WGSLFormationBackend {
@@ -114,13 +117,13 @@ export class WGSLFormationBackend {
    // PUBLIC ENTRY POINTS
    // ============================================================
 
-   static compileSurface({ program, uniforms, uniformBindings, depDims, size }) {
-      const backend = new WGSLFormationBackend(program, uniforms, { uniformBindings, depDims, size });
+   static compileSurface({ program, uniforms, uniformBindings, depDims, depModes, size }) {
+      const backend = new WGSLFormationBackend(program, uniforms, { uniformBindings, depDims, depModes, size });
       return backend._buildSurfaceKernel();
    }
 
-   static compileInstance({ program, uniforms, uniformBindings, primitive, size, depDims }) {
-      const backend = new WGSLFormationBackend(program, uniforms, { uniformBindings, depDims });
+   static compileInstance({ program, uniforms, uniformBindings, primitive, size, depDims, depModes }) {
+      const backend = new WGSLFormationBackend(program, uniforms, { uniformBindings, depDims, depModes });
       return backend._buildInstanceKernel({
          instanceSize: size || [...UTO_DEFAULTS.formation.dim],
          primitive: primitive || UTO_DEFAULTS.formation.primitive,
@@ -138,7 +141,6 @@ export class WGSLFormationBackend {
 
    constructor(program, uniformRecords = [], options = {}) {
       this.program = program;
-      this.aliases = program.aliases || {};   // needed for &ALIAS expansion
 
       // Formation grid resolution (compile-time constant; the pipeline is keyed
       // on size so the shader recompiles when it changes). Used by SMOOTH
@@ -206,6 +208,10 @@ export class WGSLFormationBackend {
       // binds texture_3d and is addressed with vec3 texels.
       this.depDims = options.depDims || program.dependencyDims || {};
 
+      // Per-dep mode ("FLOAT" | "INT"): an INT dep binds an i32 texture and
+      // its texels are converted as they are loaded.
+      this.depModes = options.depModes || program.dependencyModes || {};
+
       // Live field params used by formations:
       //   #A.dim -> field_A_size (the binding keeps the internal name; the language name is dim)
       //   #A.step -> field_A_step
@@ -229,6 +235,36 @@ export class WGSLFormationBackend {
       // DSL->WGSL symbol scope, non-null only while lowering a LATT body
       // (P/D/R from the lexicon's lattice scope).
       this._latticeScope = null;
+   }
+
+   /** Does this field dependency hold fixed-point integers? */
+   _depIsInt(name) {
+      return this.depModes?.[name] === "INT";
+   }
+
+   /** WGSL texture type of a field dependency. */
+   _depTextureType(name) {
+      return `${this._depIs3D(name) ? "texture_3d" : "texture_2d"}<${this._depIsInt(name) ? "i32" : "f32"}>`;
+   }
+
+   /** Texture bindings (@group(2)) for the formation's field deps. */
+   _emitFieldTextureDecls(fieldDeps) {
+      return (fieldDeps || [])
+         .map((dep, i) => `
+@group(2) @binding(${i})
+var ${dep}Tex : ${this._depTextureType(dep)};`)
+         .join("\n");
+   }
+
+   /** Bilinear helpers for sample = INTERPOLATE, one per texture type in use. */
+   _emitBilinearHelpers() {
+      const filter = this.program?.sampleFilter ?? UTO_DEFAULTS.formation.sampleFilter;
+      if (filter !== "INTERPOLATE") return "";
+      const flat = this.fieldDeps.filter((dep) => !this._depIs3D(dep));
+      return [
+         flat.some((dep) => !this._depIsInt(dep)) ? bilinearHelper("uto_bilinear", "f32", (t) => t) : "",
+         flat.some((dep) => this._depIsInt(dep)) ? bilinearHelper("uto_bilinear_int", "i32", intTexelToValue) : "",
+      ].join("");
    }
 
    /** Is this field dependency a volume (depth > 1)? */
@@ -323,7 +359,7 @@ export class WGSLFormationBackend {
          cameraLayout,
          paramsLayout,
          texturesLayout,
-         textureDeps3D,
+         textureDepKinds,
          fieldUniformLayout,
          vertexBufferLayout,
       } = this._buildCommonBindingLayouts("SURFACE");
@@ -339,7 +375,7 @@ export class WGSLFormationBackend {
             // source for the texture bind group, so it can never drift from the
             // live (possibly rejected) program.
             textureDeps: this.fieldDeps,
-            textureDeps3D,
+            textureDepKinds,
             fieldUniformLayout,
             fieldUniforms: this.fieldUniforms,
             userUniform: this._getUserUniformBinding(),
@@ -457,7 +493,7 @@ export class WGSLFormationBackend {
          cameraLayout,
          paramsLayout,
          texturesLayout,
-         textureDeps3D,
+         textureDepKinds,
          fieldUniformLayout,
          vertexBufferLayout,
       } = this._buildCommonBindingLayouts("INSTANCE_PNUV");
@@ -472,7 +508,7 @@ export class WGSLFormationBackend {
             // COMMITTED dep list (see surface kernel) — keeps the texture bind
             // group consistent with the committed pipeline.
             textureDeps: this.fieldDeps,
-            textureDeps3D,
+            textureDepKinds,
             fieldUniformLayout,
             fieldUniforms: this.fieldUniforms,
             userUniform: this._getUserUniformBinding(),
@@ -527,7 +563,7 @@ export class WGSLFormationBackend {
       };
    }
 
-   _assertDependencyFreeLabelExpr(ast, slotName, seenAliases = new Set()) {
+   _assertDependencyFreeLabelExpr(ast, slotName) {
       if (!ast) return;
 
       const visit = (node) => {
@@ -548,17 +584,7 @@ export class WGSLFormationBackend {
                throw new Error(`label ${slotName} uses uniform ${name}`);
             }
 
-            if (name.startsWith("&")) {
-               const aliasName = name.slice(1);
-               if (seenAliases.has(aliasName)) return;
-               const alias = this.aliases?.[aliasName];
-               if (!alias?.ast) {
-                  throw new Error(`label ${slotName} uses unknown alias ${name}`);
-               }
-               seenAliases.add(aliasName);
-               visit(alias.ast);
-               return;
-            }
+            if (name.startsWith("&")) throw new Error(`label ${slotName} uses unknown macro ${name}`);
 
             if (FORMATION_BUILTINS.get(name) === "globalStep") {
                throw new Error(`label ${slotName} uses global step`);
@@ -615,9 +641,8 @@ export class WGSLFormationBackend {
          const texEntries = this.fieldDeps.map((dep, i) => ({
             binding: i,
             visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-            // 3D dep → texture_3d view; 2D unchanged.
             texture: {
-               sampleType: "unfilterable-float",
+               sampleType: this._depIsInt(dep) ? "sint" : "unfilterable-float",
                viewDimension: this._depIs3D(dep) ? "3d" : "2d",
             },
          }));
@@ -672,11 +697,11 @@ export class WGSLFormationBackend {
          };
       }
 
-      // Tell the runtime which texture-dep slots are volumes so it
-      // binds the field's native 3D view (and a 3D fallback when missing).
-      const textureDeps3D = {};
+      // The texture kind compiled into each slot, so the runtime binds only a
+      // texture that fits it.
+      const textureDepKinds = {};
       this.fieldDeps.forEach((dep) => {
-         if (this._depIs3D(dep)) textureDeps3D[dep] = true;
+         textureDepKinds[dep] = { is3D: this._depIs3D(dep), isInt: this._depIsInt(dep) };
       });
 
       return {
@@ -684,7 +709,7 @@ export class WGSLFormationBackend {
          paramsLayout,
          texturesLayout,
          textureDeps: [...this.fieldDeps],
-         textureDeps3D,
+         textureDepKinds,
          fieldUniformLayout,
          vertexBufferLayout,
       };
@@ -792,8 +817,8 @@ export class WGSLFormationBackend {
    // The zero-vector here is only an unreachable safety for a missing AST.
    _emitVec3Expr(ast, ctx) {
       if (!ast) return "vec3<f32>(0.0, 0.0, 0.0)";
-      const expr = this._emitExpression(ast, ctx);
-      return expr || "vec3<f32>(0.0, 0.0, 0.0)";
+      // A bare number fills all three components: `scl = 0.5` is `(0.5)`.
+      return vec3f(this._emitTypedArg(ast, ctx));
    }
 
    _emitExpression(node, ctx) {
@@ -944,17 +969,7 @@ export class WGSLFormationBackend {
          return this._applyVec3Swizzle(expr, node.swizzle);
       }
 
-      if (name.startsWith('&')) {
-         const aliasName = name.slice(1);
-         const alias = this.aliases[aliasName];
-
-         if (!alias || !alias.ast) {
-            throw new Error(`Unknown alias &${aliasName}`);
-         }
-
-         const expr = this._emitExpression(alias.ast, ctx);
-         return this._applyVec3Swizzle(expr, node.swizzle);
-      }
+      if (name.startsWith('&')) throw new Error(`Unknown macro ${name}.`);
 
       // Lattice-body scope (P/D/R -> lattice point/offset/random parameters),
       // active only while lowering a LATT body. Spellings come from the
@@ -1168,7 +1183,7 @@ fn ${bodyFn}(
   return ${bodyExpr};
 }`.trim();
 
-      const prelude = `  let lattCoord = lattCoordIn;`;
+      const prelude = `  let lattCoord = ${descriptor.planar ? "vec3<f32>(lattCoordIn.xy, 0.0)" : "lattCoordIn"};`;
 
       const bodyCall = (pointExpr, randExpr) =>
          `${bodyFn}(${pointExpr}, lattCoord - ${pointExpr}, ${randExpr}, uvParam, uvwParam)`;
@@ -1263,14 +1278,30 @@ fn ${bodyFn}(
          !is3D &&
          (this.program?.sampleFilter ?? UTO_DEFAULTS.formation.sampleFilter) === "INTERPOLATE";
 
-      // 3D-dep texel: vec3 with the z axis. The 2D paths below are
-      // kept verbatim so 2D-dep emission stays byte-identical.
-      const axis3 = (coord, ax) => `clamp(
+      // Nearest texel on one axis for a unit coordinate.
+      const texel = (coord, ax) => `clamp(
       i32(floor(clamp(${coord}, 0.0, 0.999999)
                 * f32(textureDimensions(${texName}).${ax}))),
       0,
       i32(textureDimensions(${texName}).${ax} - 1u)
     )`;
+      const isInt = this._depIsInt(field);
+      const load = (coord) => {
+         const raw = `textureLoad(${texName}, ${coord}, 0).rgb`;
+         return isInt ? intTexelToValue(raw) : raw;
+      };
+
+      // The field's value at unit coordinates, with the authored swizzle.
+      const sample2D = (x, y) => this._applyVec3Swizzle(
+         interpolate
+            ? `uto_bilinear${isInt ? "_int" : ""}(${texName}, vec2<f32>(${x}, ${y}))`
+            : load(`vec2<i32>(${texel(x, "x")}, ${texel(y, "y")})`),
+         node.swizzle
+      );
+      const sample3D = (x, y, z) => this._applyVec3Swizzle(
+         load(`vec3<i32>(${texel(x, "x")}, ${texel(y, "y")}, ${texel(z, "z")})`),
+         node.swizzle
+      );
 
       if (!node.mode || !node.coords) {
          // Bare #A on a 3D dep: the element's own position mapped into the
@@ -1281,33 +1312,10 @@ fn ${bodyFn}(
             const uvw = ctx.uvwExpr;
             const zCoord = uvw ? `${uvw}.z` : FLAT_UNIT_Z;
             const xy = uvw || uvExpr;
-            const expr = `textureLoad(${texName}, vec3<i32>(${axis3(`${xy}.x`, "x")}, ${axis3(`${xy}.y`, "y")}, ${axis3(zCoord, "z")}), 0).rgb`;
-            return this._applyVec3Swizzle(expr, node.swizzle);
+            return sample3D(`${xy}.x`, `${xy}.y`, zCoord);
          }
 
-         const expr = interpolate
-            ? `uto_bilinear(${texName}, vec2<f32>(${uvExpr}.x, ${uvExpr}.y))`
-            : `
-textureLoad(
-  ${texName},
-  vec2<i32>(
-    clamp(
-      i32(floor(clamp(${uvExpr}.x, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).x))),
-      0,
-      i32(textureDimensions(${texName}).x - 1u)
-    ),
-    clamp(
-      i32(floor(clamp(${uvExpr}.y, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).y))),
-      0,
-      i32(textureDimensions(${texName}).y - 1u)
-    )
-  ),
-  0
-).rgb`.trim();
-
-         return this._applyVec3Swizzle(expr, node.swizzle);
+         return sample2D(`${uvExpr}.x`, `${uvExpr}.y`);
       }
 
       if (node.mode === "abs") {
@@ -1328,34 +1336,11 @@ textureLoad(
             const uz = coords.hasZ
                ? this._coordDomToUnit(coords.z)
                : (ctx.uvwExpr ? `${ctx.uvwExpr}.z` : FLAT_UNIT_Z);
-            const expr = `textureLoad(${texName}, vec3<i32>(${axis3(ux, "x")}, ${axis3(uy, "y")}, ${axis3(uz, "z")}), 0).rgb`;
-            return this._applyVec3Swizzle(expr, node.swizzle);
+            return sample3D(ux, uy, uz);
          }
 
          // 2D dep: z dropped (no third axis).
-         const expr = interpolate
-            ? `uto_bilinear(${texName}, vec2<f32>(${ux}, ${uy}))`
-            : `
-textureLoad(
-  ${texName},
-  vec2<i32>(
-    clamp(
-      i32(floor(clamp(${ux}, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).x))),
-      0,
-      i32(textureDimensions(${texName}).x - 1u)
-    ),
-    clamp(
-      i32(floor(clamp(${uy}, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).y))),
-      0,
-      i32(textureDimensions(${texName}).y - 1u)
-    )
-  ),
-  0
-).rgb`.trim();
-
-         return this._applyVec3Swizzle(expr, node.swizzle);
+         return sample2D(ux, uy);
       }
 
       if (node.mode === "rel") {
@@ -1392,36 +1377,13 @@ textureLoad(
                   ? `(${zAnchor} + round(${coords.z}) * ${lit(steps.z)})`
                   : zAnchor;
 
-               const expr = `textureLoad(${texName}, vec3<i32>(${axis3(rx, "x")}, ${axis3(ry, "y")}, ${axis3(rz, "z")}), 0).rgb`;
-               return this._applyVec3Swizzle(expr, node.swizzle);
+               return sample3D(rx, ry, rz);
             }
 
             const rx = `(${uvExpr}.x + round(${coords.x}) * ${lit(steps.x)})`;
             const ry = `(${uvExpr}.y + round(${coords.y}) * ${lit(steps.y)})`;
 
-            const expr = interpolate
-               ? `uto_bilinear(${texName}, vec2<f32>(${rx}, ${ry}))`
-               : `
-textureLoad(
-  ${texName},
-  vec2<i32>(
-    clamp(
-      i32(floor(clamp(${rx}, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).x))),
-      0,
-      i32(textureDimensions(${texName}).x - 1u)
-    ),
-    clamp(
-      i32(floor(clamp(${ry}, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).y))),
-      0,
-      i32(textureDimensions(${texName}).y - 1u)
-    )
-  ),
-  0
-).rgb`.trim();
-
-            return this._applyVec3Swizzle(expr, node.swizzle);
+            return sample2D(rx, ry);
          }
 
          // SOURCE (default): dep-texel offsets.
@@ -1440,37 +1402,14 @@ textureLoad(
                ? `(${zAnchor} + round(${coords.z}) / ${texDim("z")})`
                : zAnchor;
 
-            const expr = `textureLoad(${texName}, vec3<i32>(${axis3(rx, "x")}, ${axis3(ry, "y")}, ${axis3(rz, "z")}), 0).rgb`;
-            return this._applyVec3Swizzle(expr, node.swizzle);
+            return sample3D(rx, ry, rz);
          }
 
          // 2D dep: z offset dropped (no third axis), like field rel lookups.
          const rx = `(${uvExpr}.x + round(${coords.x}) / ${texDim("x")})`;
          const ry = `(${uvExpr}.y + round(${coords.y}) / ${texDim("y")})`;
 
-         const expr = interpolate
-            ? `uto_bilinear(${texName}, vec2<f32>(${rx}, ${ry}))`
-            : `
-textureLoad(
-  ${texName},
-  vec2<i32>(
-    clamp(
-      i32(floor(clamp(${rx}, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).x))),
-      0,
-      i32(textureDimensions(${texName}).x - 1u)
-    ),
-    clamp(
-      i32(floor(clamp(${ry}, 0.0, 0.999999)
-                * f32(textureDimensions(${texName}).y))),
-      0,
-      i32(textureDimensions(${texName}).y - 1u)
-    )
-  ),
-  0
-).rgb`.trim();
-
-         return this._applyVec3Swizzle(expr, node.swizzle);
+         return sample2D(rx, ry);
       }
 
       throw new Error("Unsupported lookup mode in formations: " + node.mode);
@@ -1498,11 +1437,7 @@ textureLoad(
       const layered = layerCount > 1;
 
       // fieldDeps already includes #default (injected in the constructor).
-      const textureDecls = fieldDeps
-         .map((dep, i) => `
-@group(2) @binding(${i})
-var ${dep}Tex : ${this._depIs3D(dep) ? "texture_3d" : "texture_2d"}<f32>;`)
-         .join("\n");
+      const textureDecls = this._emitFieldTextureDecls(fieldDeps);
 
       const fieldUniformDecls = this._emitFieldUniformDecls();
       const userUniformDecls = this._emitUserUniformDecls();
@@ -1518,8 +1453,7 @@ var ${dep}Tex : ${this._depIs3D(dep) ? "texture_3d" : "texture_2d"}<f32>;`)
       const dvLit = (1 / rows).toPrecision(8); // v step = 1/rows
 
       // Bilinear helper injected when sample = INTERPOLATE (rendering only).
-      const interpolate = (this.program?.sampleFilter ?? UTO_DEFAULTS.formation.sampleFilter) === "INTERPOLATE";
-      const bilinearHelper = interpolate ? UTO_BILINEAR_HELPER : "";
+      const bilinearHelpers = this._emitBilinearHelpers();
 
       return /* wgsl */`
 ${WGSL_PREAMBLE_FLOAT}
@@ -1589,7 +1523,7 @@ fn uto_depth01(fragCoord : vec4<f32>) -> f32 {
 var<uniform> plane : PlaneParams;
 
 ${textureDecls}
-${bilinearHelper}${this._emitLatticeDecls()}
+${bilinearHelpers}${this._emitLatticeDecls()}
 ${fieldUniformDecls}
 
 ${userUniformDecls}
@@ -1857,18 +1791,13 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
   );`
          : "";
 
-      const textureDecls = (fieldDeps || [])
-         .map((dep, i) => `
-@group(2) @binding(${i})
-var ${dep}Tex : ${this._depIs3D(dep) ? "texture_3d" : "texture_2d"}<f32>;`)
-         .join("\n");
+      const textureDecls = this._emitFieldTextureDecls(fieldDeps);
 
       const fieldUniformDecls = this._emitFieldUniformDecls();
       const userUniformDecls = this._emitUserUniformDecls();
 
       // Bilinear helper injected when sample = INTERPOLATE (rendering only).
-      const interpolate = (this.program?.sampleFilter ?? UTO_DEFAULTS.formation.sampleFilter) === "INTERPOLATE";
-      const bilinearHelper = interpolate ? UTO_BILINEAR_HELPER : "";
+      const bilinearHelpers = this._emitBilinearHelpers();
 
       return /* wgsl */`
 ${WGSL_PREAMBLE_FLOAT}
@@ -1938,7 +1867,7 @@ fn uto_depth01(fragCoord : vec4<f32>) -> f32 {
 var<uniform> instParams : InstanceParams;
 
 ${textureDecls}
-${bilinearHelper}${this._emitLatticeDecls()}
+${bilinearHelpers}${this._emitLatticeDecls()}
 ${fieldUniformDecls}
 
 ${userUniformDecls}

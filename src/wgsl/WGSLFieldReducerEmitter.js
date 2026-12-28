@@ -87,8 +87,8 @@ export class WGSLFieldReducerEmitter {
       this._lattice3DRandEmitted = false;
       this._latticeCount = 0;
 
-      // Reducer dedup (perf): aliases are macro-expanded, so an alias
-      // containing a reducer re-emits it at EVERY reference — alias reuse
+      // Reducer dedup (perf): macros are expanded, so a macro
+      // containing a reducer re-emits it at EVERY reference — macro reuse
       // multiplies identical full-window loops (a canonical boids sketch
       // expands 5 unique reducers into 14 copies). Identical emitted
       // sources collapse to one helper here; the backend then hoists each
@@ -98,7 +98,7 @@ export class WGSLFieldReducerEmitter {
       this._reducerCount = 0;
 
       // Lattice dedup: same rationale and mechanism as the reducer cache —
-      // an alias holding a LATT re-emits it at every reference; identical
+      // a macro holding a LATT re-emits it at every reference; identical
       // sources intern to one helper pair, and the backend's call hoist
       // then collapses the executions too (same fn name = same hoist slot).
       this._latticeSourceCache = new Map();
@@ -149,7 +149,7 @@ export class WGSLFieldReducerEmitter {
    // a later helper sees it as "not new" and fails to declare its dims
    // even when its own body uses `posTexDims`. (This is the actual cause
    // of `unresolved 'posTexDims'` errors in programs with multiple
-   // reducers that share a dependency through dynamic rect aliases.)
+   // reducers that share a dependency through dynamic rect macros.)
    //
    // The robust strategy is to scan the helper's actual content strings
    // for `${tex}Dims` identifier references and declare exactly those.
@@ -286,11 +286,7 @@ export class WGSLFieldReducerEmitter {
          ? this._emitAbsoluteWalk(node, g, args, { valueType, countType, combineLine })
          : this._emitRelativeWalk(node, g, args, { valueType, countType, combineLine });
 
-      const locals = g.runIs3D
-         ? `
-  let cell = ${this.profile.emitCellCoord3({ ix: "ix", iy: "iy", iz: "iz", dims: "dims" })};
-  let field = ${valueType}(f32(dims.x), f32(dims.y), f32(dims.z));`
-         : this.expressions.emitHelperCommonLocals();
+      const locals = this.expressions.emitHelperCommonLocals();
 
       const targetDimsDecl = g.isSelf
          ? ""
@@ -726,7 +722,7 @@ ${combineLine}
    // emitted via `expressions.emitValue` and then component-extracted via
    // .x/.y at the seam. Whether the resulting WGSL is a literal or a
    // runtime expression depends on the args; count math always runs at
-   // runtime so live-coded reducers respond to alias changes.
+   // runtime so live-coded reducers respond to macro changes.
    //
    // For both shapes, returning `{ shape, mode, ...extracted }` lets the
    // emitter dispatch uniformly.
@@ -1010,7 +1006,7 @@ ${coordTexDimsDecls ? coordTexDimsDecls + "\n" : ""}
   // NOTE: deliberately NOT named Q — that is the fixed-point scale constant
   // in INT-mode preambles. Keep lattice locals
   // out of that namespace even though LATT is FLOAT-only today.
-  let lattCoord = ${coordExpr};`;
+  let lattCoord = ${descriptor.planar ? `vec3<f32>((${coordExpr}).xy, 0.0)` : coordExpr};`;
 
       const bodyCall = (pointExpr, randExpr) =>
          `${bodyFn}(${pointExpr}, lattCoord - ${pointExpr}, ${randExpr}, ${callArgs})`;
@@ -1023,7 +1019,7 @@ ${coordTexDimsDecls ? coordTexDimsDecls + "\n" : ""}
          bodyCall,
       });
 
-      // Intern by source: identical lattices (macro-expanded alias reuse)
+      // Intern by source: identical lattices (macro reuse)
       // collapse to one helper pair, sharing one hoisted call in main.
       const combinedSrc = `${bodySrc}\n\n${scaffoldSrc}`;
       let internedName = this._latticeSourceCache.get(combinedSrc);

@@ -41,7 +41,7 @@
 
 import { FieldKernel } from './FieldKernel.js';
 import { FieldRuntime } from './FieldRuntime.js';
-import { normalizeEnum, enumConstants } from '../lang/lexiconQueries.js';
+import { enumConstants } from '../lang/lexiconQueries.js';
 import {
   resolveEnumParam,
   resolveScaleParam,
@@ -131,9 +131,8 @@ export class Field {
     // _kernel/_runtime exist because update() may invalidate kernel candidates.
     this.update(config || {});
 
-    // Allocate textures if none yet. (publicTex alone is not a valid
-    // sentinel: FLOAT ping-pong fields have no mirror.)
-    if (!this._runtime.publicTex && !this._runtime.readTex) {
+    // Allocate textures if update() has not.
+    if (!this._runtime.readTex) {
       this._runtime._allocateTextures();
     }
 
@@ -143,7 +142,7 @@ export class Field {
 
     // Initial compilation. WebGPU shader/pipeline diagnostics are async, so we
     // kick a compile and chain set() after it accepts. The kernel owns its own
-    // _compilePromise; we don't need to mirror it here.
+    // _compilePromise; we don't need to keep it here.
     this._kernel.compileAsync()
       .then((ok) => {
         if (ok && this._isAlive) this.set();
@@ -337,7 +336,7 @@ export class Field {
       setAfterCompile:
         sizeChanged ||
         resourcePolicyChanged ||
-        (programChanged && oldBehavior === "FLOAT_STATIC_DIRECT" && newBehavior === "FLOAT_STATIC_DIRECT") ||
+        (programChanged && oldBehavior === "STATIC" && newBehavior === "STATIC") ||
         modeChanged ||
         storeChanged ||
         scaleChanged ||
@@ -493,21 +492,15 @@ export class Field {
 
   setRate(rate) {
     this.rate = rate;
-    // NOTE: this._updateInterval is never read elsewhere — likely vestigial,
-    // kept for API parity with the pre-split version.
-    this._updateInterval = this.rate && this.rate > 0 ? 1.0 / this.rate : null;
   }
 
   // ---- public texture accessors (delegate to runtime) ----------------------
 
   getTexture() { return this._runtime.getTexture(); }
   getTextureView() { return this._runtime.getTextureView(); }
-  /** Parity-sampling read: { view, epoch }. See FieldRuntime.getPresentableRead. */
-  getPresentableRead() { return this._runtime.getPresentableRead(); }
-  getStateTextureView() { return this._runtime.getStateTextureView(); }
+  getTextureEpoch() { return this._runtime._textureEpoch; }
   getViewportTexture(name) { return this._runtime.getViewportTexture(name); }
   getViewportTextureView(name) { return this._runtime.getViewportTextureView(name); }
-  getTextureDebugInfo(role) { return this._runtime.getTextureDebugInfo(role); }
 
   // ---- getter proxies for compatibility with code that reads field.<x> -----
   // Other engine classes (Scheduler, profiler, etc.) read these.
@@ -522,8 +515,6 @@ export class Field {
   get workgroupSizeX() { return this._kernel.workgroupSizeX; }
   get workgroupSizeY() { return this._kernel.workgroupSizeY; }
   get viewportSampleNames() { return this._kernel.viewportSampleNames; }
-  get mirrorPublishPipeline() { return this._kernel.mirrorPublishPipeline; }
-  get mirrorPublishShaderModule() { return this._kernel.mirrorPublishShaderModule; }
 
   get _compilePromise() { return this._kernel._compilePromise; }
   get _kernelDirty() { return this._kernel._kernelDirty; }
@@ -539,10 +530,6 @@ export class Field {
   get writeTex() { return this._runtime.writeTex; }
   get readView() { return this._runtime.readView; }
   get writeView() { return this._runtime.writeView; }
-  get presentTex() { return this._runtime.presentTex; }
-  get presentView() { return this._runtime.presentView; }
-  get mirrorTex() { return this._runtime.mirrorTex; }
-  get mirrorView() { return this._runtime.mirrorView; }
   get viewportTextures() { return this._runtime.viewportTextures; }
   get runUniformBuffer() { return this._runtime.runUniformBuffer; }
   get setUniformBuffer() { return this._runtime.setUniformBuffer; }
@@ -553,13 +540,11 @@ export class Field {
   // Internal: queries / predicates
   // ===========================================================================
 
-  /** Runtime private-state path: dynamic fields and self-read fields need it. */
+  /**
+   * Whether the field needs two state textures: something reads the field
+   * while it is being written. Mode and depth make no difference.
+   */
   _isPingPong() {
-    if (this.mode === "INT") return true;
-    // 3D fields always ping-pong: FLOAT_DIRECT writes into the public
-    // texture, which is 2D-shaped plumbing, so the single-texture
-    // optimization does not apply to volumes.
-    if (this._is3D()) return true;
     if (this.program && this.program.usesSelf) return true;
     // A dynamic field that does not read itself
     // needs ping-pong ONLY to give samplers a stable previous-tick texture.
@@ -573,7 +558,7 @@ export class Field {
   /**
    * Sampling-graph seam. Called by the orchestrator whenever the
    * field/formation dependency graph changes. A policy flip transitions
-   * textures LIVE, copying current state so live-coding (adding/removing a
+   * textures LIVE, keeping the current state so live-coding (adding/removing a
    * sampler of this field) never resets the simulation.
    */
   setExternallySampled(sampled) {
@@ -590,23 +575,18 @@ export class Field {
     // Kernel is policy-agnostic for non-self-reading fields (no selfInput
     // binding either way), so this is a texture transition only — no
     // recompile, no pipeline drop.
-    this._runtime._transitionResourcePolicy(oldPolicy, newPolicy);
+    this._runtime._applyResourcePolicyChange();
   }
 
   _getResourcePolicy() {
-    if (this.mode === "INT") return "INT_LEGACY";
-    return this._isPingPong() ? "FLOAT_PINGPONG" : "FLOAT_DIRECT";
+    return this._isPingPong() ? "PINGPONG" : "DIRECT";
   }
 
   _getBehaviorPolicy() {
-    if (this.mode === "INT") return "INT_LEGACY";
-    if (this._isPingPong()) return "FLOAT_PINGPONG";
-    // Dynamic single-texture (unsampled, not self-reading) is a
-    // DISTINCT behavior from static-direct — it keeps running and must NOT
-    // inherit the static-field "re-set() on program edit" rule in update()
-    // (that would reset a live simulation's continuity).
-    if (this._hasRunProgram()) return "FLOAT_DYNAMIC_DIRECT";
-    return "FLOAT_STATIC_DIRECT";
+    if (this._isPingPong()) return "PINGPONG";
+    // A field that runs without reading itself is not static: it keeps
+    // running, so a program edit must not re-run its set() as in update().
+    return this._hasRunProgram() ? "DYNAMIC" : "STATIC";
   }
 
   _hasRunProgram() {
@@ -745,7 +725,7 @@ export class Field {
         severity: "warning",
         phase: "storeContainment",
         message:
-          `Field "${this.name}" requested store ${this._requestedStore} but reverted to F32: ${reason}.`,
+          `Field "${this.name}" asks for store = ${this._requestedStore} but uses F32: ${reason}.`,
       }, { consoleMirror: true });
     }
   }
@@ -765,7 +745,6 @@ export class Field {
       requestedMode: this._requestedMode,
       stateDom: this.stateDom,
       hasLattices: Boolean(this.program?.lattices?.length),
-      is3D: this._is3D(),
     });
 
     const effective = (this._requestedMode === "INT" && reasons.length === 0)
@@ -782,7 +761,7 @@ export class Field {
         severity: "warning",
         phase: "intModeContainment",
         message:
-          `Field "${this.name}" requested mode INT but reverted to FLOAT: ` +
+          `Field "${this.name}" asks for mode = I32 but runs as F32: ` +
           `${reasons.join("; ")}.`,
       }, { consoleMirror: true });
     }

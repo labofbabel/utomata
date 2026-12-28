@@ -11,7 +11,7 @@
 // Identity keys for GPUTextureView objects, for parity-sampling bind-group
 // caches.
 //
-// A ping-pong field's presentable read view alternates between two STABLE
+// A ping-pong field's read view alternates between two STABLE
 // view objects (FieldRuntime swaps by reference). A consumer binding several
 // fields caches one bind group per *combination* of view identities; this
 // module mints a small integer id per view object (WeakMap — ids die with

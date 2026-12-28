@@ -44,3 +44,20 @@ for (let y = 0; y < H; y++) {
 }
 assert.deepEqual(out, rgba, "pixels round-trip");
 console.log(`test-png: ${W}x${H} RGBA round-trips (${png.length} bytes)`);
+
+// Deno has an OffscreenCanvas whose 2D context is null: the logger must use
+// this encoder there.
+{
+   const { UtoLogger } = await import("../../src/core/UtoLogger.js");
+   const saved = { ImageData: globalThis.ImageData, OffscreenCanvas: globalThis.OffscreenCanvas };
+   globalThis.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
+   globalThis.OffscreenCanvas = class { getContext() { return null; } };
+   try {
+      const blob = await UtoLogger.prototype.imageDataToPngBlob(new ImageData(new Uint8ClampedArray(rgba), W, H));
+      assert.equal(blob.type, "image/png");
+      assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), new Uint8Array(png));
+      console.log("ok  no 2D context: falls back to the built-in encoder");
+   } finally {
+      Object.assign(globalThis, saved);
+   }
+}

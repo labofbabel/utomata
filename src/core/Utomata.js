@@ -103,7 +103,7 @@ export class Utomata {
    *   device?: GPUDevice,
    *   clock?: "auto" | "manual",   // default "auto" with a canvas, "manual" without
    *   render?: boolean,            // draw formations; default true with a canvas
-   *   overlay?: boolean,           // debug grid/axes/bounds; default true
+   *   overlay?: boolean,           // grid and axes of the default viewport; default true
    *   controls?: boolean,          // mouse/keyboard camera; default true
    * }} [input]
    */
@@ -205,7 +205,7 @@ export class Utomata {
   }
 
   /**
-   * Show or hide the debug overlay (grid, axes, bounds) on every viewport.
+   * Show or hide the default viewport's grid and axes. Its grid type is kept.
    * @param {boolean} on
    * @returns {boolean} the new state
    */
