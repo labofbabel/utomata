@@ -25,6 +25,9 @@ anything that can change how an existing sketch looks. Newest first.
 
 **JavaScript API**
 
+- Programs as JSON: `programToJSON`, `programFromJSON`, and `patchProgram`, which
+  edits part of a source and keeps the rest as written, comments included. Also
+  as `utomata/json`.
 - `init()` can be called more than once and returns the same result.
 - `destroy()` during `init()` releases the GPU device, and `init()` rejects.
 - `destroy()` during `runBatch()` ends the batch with `{ ok: false, destroyed: true }`.

@@ -33,3 +33,6 @@ export { UtoSourceError } from "./compiler/UtoSourceError.js";
 // Same format as utomata.encodeBlob()/decodeBlob(), which encode the
 // instance's last valid program.
 export { encode as encodeSketch, decode as decodeSketch } from "./core/UtoBlobCodec.js";
+
+// A program as JSON, and edits that keep the source's comments and layout.
+export { toJSON as programToJSON, fromJSON as programFromJSON, patch as patchProgram } from "./core/UtoJSON.js";

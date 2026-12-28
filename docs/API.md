@@ -13,6 +13,7 @@ and enumerated in [LANGUAGE.md](./LANGUAGE.md).
 - [Handing a field to another library](#handing-a-field-to-another-library)
 - [Reading fields back](#reading-fields-back)
 - [Sketch capsules](#sketch-capsules)
+- [Programs as JSON](#programs-as-json)
 - [Events](#events)
 - [Profiler](#profiler)
 - [Teardown](#teardown)
@@ -29,6 +30,7 @@ import { Utomata } from "utomata";
 |---|---|
 | `Utomata` | the engine |
 | `encodeSketch`, `decodeSketch` | the sketch codec, without an engine instance (pure, runs in Node) |
+| `programToJSON`, `programFromJSON`, `patchProgram` | a program as JSON, and edits to part of a source (pure, runs in Node) |
 | `getSyntaxFeed`, `Feeder` | the language vocabulary as data (the same object as `utomata/feeder.json`; also `Utomata.syntaxFeed()`) |
 | `UtoSourceIndex`, `UtoSourceError` | source scanning and the diagnostic error type |
 | `UTOMATA_VERSION` | the engine version |
@@ -41,6 +43,7 @@ single-file build with the same exports, for a plain page with no bundler:
 | `utomata` | the source modules |
 | `utomata/utomata.min.js` | the single-file build (`utomata/utomata.js` is the readable one) |
 | `utomata/codec` | the sketch codec alone |
+| `utomata/json` | the JSON functions alone, as `toJSON`, `fromJSON` and `patch` |
 | `utomata/feeder.json` | the language feed |
 
 ## Constructing
@@ -323,6 +326,36 @@ u.compile(source, { set: true });
 has errors. `encodeBlobBytes` returns bytes instead. `settings` is opaque to
 the engine. Without an instance, use the `encodeSketch` / `decodeSketch`
 exports.
+
+## Programs as JSON
+
+For tools that read or edit a sketch without parsing the language.
+
+```js
+import { programToJSON, programFromJSON, patchProgram } from "utomata";
+
+programToJSON(source);
+// { v: 1, program: {
+//     "&k":    "mlt(C,2)",
+//     "#A":    { "dim": "(64,64,1)", "run": "add(#A,&k)" },
+//     "@stop": { "when": "step==3", "do": "stop(#A);" } } }
+
+programFromJSON(json);   // readable source
+
+patchProgram(source, {
+  "#A": { run: "add(#A, 0.1)", set: null },   // change run, remove set
+  "&k": "3",
+  "~old": null,                               // remove a definition
+});
+```
+
+- Keys are names with their sigil; values are expressions as text. Comments and
+  layout are not part of the JSON.
+- `patchProgram` returns the source with only those parts changed. The rest
+  stays as written, comments included; a comment on the last line of something
+  removed goes with it. New definitions go after the last of their kind.
+- All three throw on input with the wrong shape, an unfinished definition, or
+  text outside a definition. They don't check the language: `compile()` does.
 
 ## Events
 

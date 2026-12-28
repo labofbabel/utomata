@@ -35,7 +35,7 @@ export const CAPSULE_VERSION = 1;
 // --- program forms (tight = identity/hash, readable = display) ---------------
 
 // Tab markers ("<!-- tab: name -->") are editor-only segment boundaries; no program semantics, so they are removed and segments joined.
-const TAB_MARKER_RE = /^[ \t]*<!--\s*tab:\s*.+?\s*-->[ \t]*\r?\n?/gm;
+export const TAB_MARKER_RE = /^[ \t]*<!--\s*tab:\s*.+?\s*-->[ \t]*\r?\n?/gm;
 
 // The DSL has NO string literals and no block comments, so `//` to end-of-line
 // is an exact lexical comment and the token grammar below is unambiguous.
