@@ -468,10 +468,12 @@ export class Utomata {
     const controller = this._core.renderer?.getActiveController?.() ?? null;
     if (!vp && !controller) return null;
 
+    // The viewport's pose, not the controller's: code can move the camera too.
+    const pose = vp?.getCameraPose?.();
     return {
-      position: vp?.position ?? controller?.eye ?? [0, 0, 3],
-      target: vp?.target ?? controller?.target ?? [0, 0, 0],
-      mode: controller?.mode ?? controller?.type ?? vp?.cameraMode ?? "ORBIT",
+      position: pose?.eye ?? controller?.eye ?? [0, 0, 3],
+      target: pose?.target ?? controller?.target ?? [0, 0, 0],
+      mode: controller?.mode ?? controller?.type ?? vp?.getCameraMode?.() ?? "ORBIT",
     };
   }
 

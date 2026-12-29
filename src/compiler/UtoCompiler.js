@@ -69,9 +69,18 @@ import {
 } from '../lang/lexiconQueries.js'
 
 
+/** `(1, 2, 3)` with one to three plain numbers, or one without brackets if `bare`; else null. */
+function staticNumbers(src, { bare = false } = {}) {
+   const text = src.trim();
+   const inside = text.match(/^\(([^()]*)\)$/)?.[1] ?? (bare ? text : "");
+   const parts = inside.split(",").map((s) => (s.trim() ? Number(s) : NaN));
+   return parts.length <= 3 && parts.every(Number.isFinite) ? parts : null;
+}
+
+const LIGHT_PROPS = ["diffuseColor", "lightDir"];
+
 // DSL / WGSL built-in functions that the backend actually implements.
 // Single source of truth: all valid DSL functions = keys of WGSL_FUNCTIONS
-const LIGHT_PROPS = ["diffuseColor", "lightDir"];
 const UTO_KNOWN_FUNCTIONS = new Set(Object.keys(WGSL_FUNCTIONS));
 
 
@@ -1653,8 +1662,27 @@ export class UtoCompiler {
          }));
       };
 
+      // Read once, when the block is compiled: these take no expression.
+      const warnNotNumbers = ({ entityKind, entityName, propName, rec, fallback }) => {
+         const example = `(${fallback.map((n) => +n.toFixed(4)).join(", ")})`;
+         if (!rec?.src?.trim() || staticNumbers(rec.src, { bare: propName === "eps" })) return;
+         const displayProp = this._authoredPropName(entityKind, entityName, propName);
+         warnings.push(UtoSourceError.warning({
+            stage: "authoring",
+            entityKind,
+            name: entityName,
+            propName: displayProp,
+            code: "INVALID_NUMBER_VALUE",
+            message: `${entityKind} ${entityName}: ${displayProp} takes plain numbers, such as ${example}; "${rec.src.trim()}" is ignored and the default is used.`,
+            from: rec.start,
+            to: rec.end,
+            extra: { value: rec.src, fallback },
+         }));
+      };
+
       for (const [name, def] of Object.entries(compiledProgram.fields || {})) {
          const props = def.props || {};
+         warnNotNumbers({ entityKind: "field", entityName: name, propName: "eps", rec: props.eps, fallback: UTO_DEFAULTS.field.eps });
 
          // Scale is project-locked:
          // surface the coercion at AUTHORING time with a source range, not
@@ -1686,6 +1714,9 @@ export class UtoCompiler {
 
       for (const [name, def] of Object.entries(compiledProgram.formations || {})) {
          const props = def.props || {};
+         for (const propName of ["iGeo", "iRes"]) {
+            warnNotNumbers({ entityKind: "formation", entityName: name, propName, rec: props[propName], fallback: UTO_DEFAULTS.formation[propName] });
+         }
          warnInvalidEnum({ entityKind: "formation", entityName: name, propName: "type", enumKind: "formationType", rec: textModel.formations?.[name]?.type, fallback: UTO_DEFAULTS.formation.type });
          warnInvalidEnum({ entityKind: "formation", entityName: name, propName: "primitive", enumKind: "shape", rec: props.primitive, fallback: UTO_DEFAULTS.formation.primitive });
          warnInvalidEnum({ entityKind: "formation", entityName: name, propName: "rotationUnit", enumKind: "rotationUnit", rec: props.rotationUnit, fallback: UTO_DEFAULTS.formation.rotationUnit });
@@ -3014,13 +3045,8 @@ export class UtoCompiler {
       const src = (typeof def.props?.eps?.src === "string") ? def.props.eps.src.trim() : "";
       if (!src) return [...fallback];
 
-      const m = src.match(/^\(([^)]*)\)$/);
-      const parts = (m ? m[1] : src)
-         .split(",")
-         .map((s) => Number(s.trim()))
-         .filter((n) => Number.isFinite(n));
-
-      if (parts.length === 0) return [...fallback];
+      const parts = staticNumbers(src, { bare: true });
+      if (!parts) return [...fallback];
 
       const clamp = (n) => Math.max(0, n);
       if (parts.length === 1) {
@@ -3164,15 +3190,8 @@ export class UtoCompiler {
       // it never matched, so custom geometry silently fell back to the default
       // — which mirrors the QUAD preset, hence "reverts to default quad".)
       const src = (typeof prop?.src === "string") ? prop.src.trim() : "";
-      const m = src.match(/^\(([^)]*)\)$/);
-      if (m) {
-         const parts = m[1].split(",").map((s) => Number(s.trim()));
-         return [
-            Number.isFinite(parts[0]) ? parts[0] : (fallback[0] ?? 0),
-            Number.isFinite(parts[1]) ? parts[1] : (fallback[1] ?? 0),
-            Number.isFinite(parts[2]) ? parts[2] : (fallback[2] ?? 0),
-         ];
-      }
+      const parts = staticNumbers(src);
+      if (parts) return [0, 1, 2].map((i) => parts[i] ?? fallback[i] ?? 0);
 
       // Back-compat: honour a pre-parsed AST vector if one is ever supplied.
       const node = prop?.ast;

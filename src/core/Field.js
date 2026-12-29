@@ -136,10 +136,6 @@ export class Field {
       this._runtime._allocateTextures();
     }
 
-    // Report size + initial step to internal field metadata.
-    this.utomata.setInternalUniform(`field_${this.name}_size`, this.size);
-    this.utomata.setInternalUniform(`field_${this.name}_step`, [0, 0, 0]);
-
     // Initial compilation. WebGPU shader/pipeline diagnostics are async, so we
     // kick a compile and chain set() after it accepts. The kernel owns its own
     // _compilePromise; we don't need to keep it here.
@@ -297,8 +293,6 @@ export class Field {
       this._runtime._destroyViewportTextures();
       this._runtime._allocateTextures();
 
-      this.utomata.setInternalUniform(`field_${this.name}_size`, this.size);
-
       if (typeof this.utomata.onFieldResized === "function") {
         this.utomata.onFieldResized(this.name);
       }
@@ -353,7 +347,10 @@ export class Field {
   /** Run the SET kernel once. See FieldRuntime.set for options. */
   set(context) { return this._runtime.set(context); }
 
-  /** Scheduler calls this per-tick. Field decides whether to actually dispatch. */
+  /** Scheduler calls this per-tick, before any field is encoded: does this one run? */
+  planStep(tick) { this._runtime.planStep(tick); }
+
+  /** Scheduler calls this per-tick. Dispatches if planStep() said so. */
   encodeStep(encoder, tick, timeSeconds = 0) {
     return this._runtime.encodeStep(encoder, tick, timeSeconds);
   }
@@ -436,7 +433,6 @@ export class Field {
     this._kernel._invalidateKernelCandidate("resize");
 
     this.utomata.onFieldResized?.(this.name);
-    this.utomata.setInternalUniform(`field_${this.name}_size`, this.size);
   }
 
   /** Free GPU resources. Idempotent. */

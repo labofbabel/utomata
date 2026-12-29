@@ -14,6 +14,12 @@ anything that can change how an existing sketch looks. Newest first.
   trigger that reset `#A` used to change what a later one saw in `#A.step`.
 - A cell is compared with a threshold as a 32-bit number: a cell set to `0.1` is
   no longer `> 0.1`.
+- `#A.step` read in another field is `#A`'s step. It used to be the step of the
+  field reading it, which differs when `#A` has an `every`, is stopped or is
+  reset.
+- A picture drawn within a step, as in `run = ^cam`, shows `#A.step` as of the
+  step before, like the values of `#A`. It used to depend on the order in which
+  the fields were written.
 - When several steps ran in one frame, each read the last one's `step`. Each now
   reads its own.
 - Moving the camera by hand takes over from a `position`, `look` or `up` that has
@@ -42,6 +48,9 @@ Sketches with one light look the same.
 
 **Fixes**
 
+- `getActiveCameraState()` gives the camera's place when the code moves it, by an
+  expression or a uniform, and `viewport.camera`, `viewport.position` and
+  `viewport.target` fire for such moves. Both only knew moves by hand.
 - `destroy()` while a step was being submitted could leave an unhandled
   "pushErrorScope of null" error.
 - In a trigger, an `emit()` after a `set()` reads the field as set. It used to
@@ -49,6 +58,8 @@ Sketches with one light look the same.
 - `compile()` reports mistakes inside a trigger's body: an unknown action or
   field, a wrong `emit`, a trigger that still says `log(#A)`. The action was
   skipped without a word. The trigger's other actions still run.
+- `eps`, `i_geometry` and `i_resolution` take plain numbers only, and now give a
+  warning for anything else. The default was used without a word.
 - Comments work inside a trigger. An action after a `;` in a comment, as in
   `// stop(#A); set(#A);`, used to run.
 

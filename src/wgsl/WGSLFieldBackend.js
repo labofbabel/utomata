@@ -393,6 +393,7 @@ export class WGSLFieldBackend {
          selfInput: null,
          selfOutput: null,
          sim: null,
+         steps: [...(this.program.fieldParamDependencies ?? [])],   // fields behind sim.steps
          deps: {},
          depPolicies: {},
          viewportDeps: {},
@@ -641,7 +642,8 @@ struct SimUniforms {
   phase : u32,
   globalStep : u32,    // global scheduler tick (the bare step builtin)
   seed : vec3<u32>,   // scalar project RNG salt replicated across xyz; 0 = identity
-  _pad2 : u32,
+  _pad2 : u32,${b.steps.length ? `
+  steps : array<vec4<f32>, ${Math.ceil(b.steps.length / 4)}>,   // #A.step of other fields` : ""}
 };
 
 @group(0) @binding(${b.sim})

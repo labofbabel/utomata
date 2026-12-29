@@ -620,6 +620,12 @@ export class WGSLFieldExpressionEmitter {
       // fieldParam emits vec3 to comply with the strict-vec3 invariant.
       // The DSL exposes dim/step as values like everything else.
 
+      if (prop === "step" && !isSelf) {
+         const i = this.program.fieldParamDependencies.indexOf(target);
+         const expr = this._emitCounter(`vec3<f32>(sim.steps[${i >> 2}][${i & 3}])`, role);
+         return this._applyVec3Swizzle(expr, node.swizzle);
+      }
+
       if (prop === "step") {
          const expr = this._emitCounter("vec3<f32>(f32(sim.step), f32(sim.step), f32(sim.step))", role);
          return this._applyVec3Swizzle(expr, node.swizzle);

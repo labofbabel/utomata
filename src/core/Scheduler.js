@@ -488,6 +488,8 @@ export class Scheduler {
   encodeSimulationTick(encoder, tick, simTimeSeconds) {
     const fields = this.getFieldsInStepOrder();
 
+    for (const field of fields) field.planStep?.(tick);
+
     // Encode all first.
     let steppedCount = 0;
     for (const field of fields) {
@@ -560,6 +562,8 @@ export class Scheduler {
   }
 
   setAllFields() {
+    // A `set` may read `#A.step` of a field whose turn comes later.
+    for (const field of this.getFieldsInStepOrder()) if (field) field.step = 0;
     for (const field of this.getFieldsInStepOrder()) {
       if (field && typeof field.set === "function") field.set();
     }

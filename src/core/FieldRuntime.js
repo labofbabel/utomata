@@ -50,11 +50,7 @@ export class FieldRuntime {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       label: `Field ${field.name} set-uniforms`,
     });
-    // CPU staging for the per-phase writeBuffer (lazy-allocated on first use).
-    this._setUniformData = null;
-    this._setUniformView = null;
-    this._runUniformData = null;
-    this._runUniformView = null;
+    this._simData = null;   // CPU staging for both
 
     // ---- state textures -----------------------------------------------------
     // One texture (A) when nothing reads the field while it is written; two
@@ -88,6 +84,7 @@ export class FieldRuntime {
     this.step = 0;
     this._fieldStarted = false;
     this._steppedThisTick = false;
+    this._plan = null;   // { step } between planStep() and commitStep(); step is null at rest
 
     // Bumped whenever the current read texture changes (swap, reallocation,
     // one <-> two textures), not every tick: a field on rate N keeps its view
@@ -121,6 +118,7 @@ export class FieldRuntime {
     this.step = 0;
     this._fieldStarted = false;
     this._steppedThisTick = false;
+    this._plan = null;
 
     const ok = this._encodeKernelOnce(encoder, {
       phase: FIELD_PHASE_SET,
@@ -131,8 +129,6 @@ export class FieldRuntime {
     });
 
     if (ok && field._isPingPong()) this._swapTextures();
-
-    field.utomata.setInternalUniform(`field_${field.name}_step`, [this.step, 0, 0]);
 
     if (ownEncoder) {
       if (typeof field.utomata._submitCommandEncoderSafely === "function") {
@@ -149,9 +145,28 @@ export class FieldRuntime {
   }
 
   /**
+   * Decide whether the field runs on this tick, and as which step. The scheduler
+   * plans every field before it encodes any, so that `#A.step` read in another
+   * field does not depend on the order of the fields.
+   */
+  planStep(tick) {
+    const field = this.field;
+    // `step(#A)` advances the field once, even while stopped or off its beat.
+    // Consumed here whatever happens, so that a request never piles up.
+    const forced = field._consumeStepOnce();
+    const due = field._isAlive && field._hasRunProgram()
+      && (forced || (!field._paused && field.shouldStepOnTick(tick)));
+    this._plan = { step: due ? (this._fieldStarted ? this.step + 1 : 0) : null };
+  }
+
+  /** `#A.step` as other fields read it: on the tick being encoded, or else the last. */
+  get stepOnTick() {
+    return this._plan?.step != null && this.field._kernel.pipeline ? this._plan.step : this.step;
+  }
+
+  /**
    * Encode one RUN dispatch for this tick, if the field is due. The scheduler
-   * calls this for every field every tick; the field decides whether to act
-   * based on rate/paused/alive.
+   * calls this for every field every tick, after planStep().
    */
   // Returns true iff the field actually dispatched a RUN this tick. This is
   // informational for the scheduler — the global clock advances every tick
@@ -165,63 +180,58 @@ export class FieldRuntime {
   // dispatches index 0 (the SET frame, selected by `sim.step == 0` in WGSL);
   // thereafter the index advances by one per executed run.
   encodeStep(encoder, tick, timeSeconds = 0) {
-    const field = this.field;
     this._steppedThisTick = false;
-
-    if (!field._isAlive) return false;
-
-    // A DSL `step(#A)` armed one manual advance (Field.stepOnce). It overrides
-    // BOTH gates below — the field steps once even while stopped and even off
-    // its rate beat. Consumed before every other guard so a request can never
-    // accumulate across ticks or survive as a stale advance. The one case it
-    // is silently spent is a dispatch that fails downstream because the kernel
-    // is still compiling; the compile(set:true) load path re-anchors all fields
-    // once kernels are ready, so early-tick requests are throwaway regardless.
-    const forced = field._consumeStepOnce();
-
-    if (!field._hasRunProgram()) return false;
-    if (field._paused && !forced) return false;
-
-    const frameStep = this._fieldStarted ? this.step + 1 : 0;
-
-    if (!forced && !field.shouldStepOnTick(tick)) return false;
+    if (!this._plan) this.planStep(tick);
+    const { step } = this._plan;
+    if (step === null || !this.field._isAlive) return false;
 
     this._renderViewportIntoTextures(encoder, timeSeconds);
-    if (!field._isAlive) return false;
+    if (!this.field._isAlive) return false;
 
-    const ok = this._encodeKernelOnce(encoder, {
+    this._steppedThisTick = this._encodeKernelOnce(encoder, {
       phase: FIELD_PHASE_RUN,
-      step: frameStep,
+      step,
       globalStep: tick,
       timeSeconds,
-      label: `Field ${field.name} run`,
+      label: `Field ${this.field.name} run`,
     });
-    if (!ok) return false;
-
-    this.step = frameStep;
-    this._fieldStarted = true;
-    this._steppedThisTick = true;
-    return true;
+    return this._steppedThisTick;
   }
 
   /**
    * Called by the scheduler after all fields have encoded for a tick. Swaps
-   * ping-pong textures and updates the step uniform.
+   * ping-pong textures.
    */
   commitStep() {
     const field = this.field;
+    const plan = this._plan;
+    this._plan = null;
     if (!field._isAlive) return;
     if (!this._steppedThisTick) return;
 
+    // Only now: until then the textures, and so the pictures drawn while
+    // encoding, are those of the step before.
+    this.step = plan.step;
+    this._fieldStarted = true;
+
     if (field._isPingPong()) this._swapTextures();
 
-    field.utomata.setInternalUniform(`field_${field.name}_step`, [this.step, 0, 0]);
     this._steppedThisTick = false;
   }
 
   // ---------------------------------------------------------------------------
   // Single-dispatch internals
   // ---------------------------------------------------------------------------
+
+  /** The uniform buffer of a phase, grown to `size` bytes if the kernel reads more steps. */
+  _simBuffer(isSet, size, encoder) {
+    const key = isSet ? "setUniformBuffer" : "runUniformBuffer";
+    const old = this[key];
+    if (old.size >= size) return old;
+    this[key] = this.field.device.createBuffer({ size, usage: old.usage, label: old.label });
+    this.field.utomata._leaseUntilSubmitted(encoder, () => old.destroy());
+    return this[key];
+  }
 
   /** Encode one compute dispatch for the given phase. Returns false if no pipeline. */
   _encodeKernelOnce(encoder, {
@@ -245,21 +255,11 @@ export class FieldRuntime {
 
     // Pick the phase-isolated uniform buffer + staging arrays.
     const isSet = (phase >>> 0) === FIELD_PHASE_SET;
-    const uniformBuffer = isSet ? this.setUniformBuffer : this.runUniformBuffer;
-
-    if (isSet) {
-      if (!this._setUniformData) {
-        this._setUniformData = new ArrayBuffer(32);
-        this._setUniformView = new DataView(this._setUniformData);
-      }
-    } else {
-      if (!this._runUniformData) {
-        this._runUniformData = new ArrayBuffer(32);
-        this._runUniformView = new DataView(this._runUniformData);
-      }
-    }
-    const view = isSet ? this._setUniformView : this._runUniformView;
-    const data = isSet ? this._setUniformData : this._runUniformData;
+    const names = kernel.bindingLayout?.steps ?? [];
+    const uniformBuffer = this._simBuffer(isSet, 32 + 16 * Math.ceil(names.length / 4), encoder);
+    if (this._simData?.byteLength !== uniformBuffer.size) this._simData = new ArrayBuffer(uniformBuffer.size);
+    const data = this._simData;   // writeBuffer copies it, so both phases can share
+    const view = new DataView(data);
 
     // SimUniforms: time(0) step(4) phase(8) globalStep(12) seed.xyz(16/20/24) _pad2(28)
     // The project seed is scalar; it is replicated into the vec3 uniform to
@@ -274,6 +274,11 @@ export class FieldRuntime {
     view.setUint32(20, seed >>> 0, true);
     view.setUint32(24, seed >>> 0, true);
     view.setUint32(28, 0, true);
+
+    names.forEach((name, i) => {
+      const source = field.utomata.getFieldForLookup?.(name);
+      view.setFloat32(32 + 4 * i, source?._runtime?.stepOnTick ?? 0, true);
+    });
 
     field.device.queue.writeBuffer(uniformBuffer, 0, data);
 

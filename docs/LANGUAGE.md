@@ -31,7 +31,7 @@ Fixed values, set once in the `#field { … }` block. Not re-evaluated as the pr
 | `dim` | `(256, 256, 1)` | grid dimensions (x, y, z) |
 | `every` | `1` | advance the field once every N runtime ticks |
 | `scale` | `65536` | fixed-point scale (int mode); harmless for float |
-| `eps` | `(0.0001, 0.0001, 0.0001)` | per-channel comparison tolerance for eql/lrg/sml (default 0.0001) |
+| `eps` | `(0.0001, 0.0001, 0.0001)` | per-channel comparison tolerance for eql/lrg/sml (default 0.0001); plain numbers only |
 
 ### Field expressions
 
@@ -104,7 +104,7 @@ Identifiers available inside a field's `set` / `run` expressions, and metadata r
 | `C` | coord | current cell coordinate of the containing field |
 | `step` | value | global simulation step counter (scheduler tick); available in any expression |
 | `#field.dim` | read | the field's grid dimensions (x, y, z); swizzleable, e.g. #A.dim.x |
-| `#field.step` | read | the field's own advancement step (its run count), distinct from the global step |
+| `#field.step` | read | the field's own advancement step (its run count), distinct from the global step; read in another field, the step #A is on at that moment, in whatever order the fields are written |
 
 ### Reducers
 
@@ -194,8 +194,8 @@ Fixed values, set once in the `~formation { … }` block. Not re-evaluated as th
 | Property | Default | Description |
 | --- | --- | --- |
 | `dim` | `(1, 1, 1)` | formation-domain dimensions |
-| `i_geometry` | `(1, 0, -0.4615385)` | custom instance geometry form [profile, bias, silhouette]; overrides shape *(short: `i_geo`)* |
-| `i_resolution` | `(0, 2, 0)` | custom instance geometry resolution [rings, segments, twist]; overrides shape *(short: `i_res`)* |
+| `i_geometry` | `(1, 0, -0.4615385)` | custom instance geometry form [profile, bias, silhouette], plain numbers only; overrides shape *(short: `i_geo`)* |
+| `i_resolution` | `(0, 2, 0)` | custom instance geometry resolution [rings, segments, twist], plain numbers only; overrides shape *(short: `i_res`)* |
 
 ### Formation expressions
 

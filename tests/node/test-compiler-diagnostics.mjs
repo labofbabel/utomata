@@ -258,6 +258,28 @@ for (const body of [
   assert.deepEqual(compiledProgram.triggers.t.actions.map((a) => a.verb), ["run"], JSON.stringify(body));
 }
 
+// Properties read once take numbers only: anything else warns, and none of it is used.
+{
+  const codes = (source) => {
+    const result = compile(source);
+    assert.equal(result.ok, true, source);
+    return result.errors.map((e) => `${e.kind} ${e.code} ${e.propName}`);
+  };
+  for (const eps of ["0.01", "(0.01)", "(0.1, 0.2)", "(0.1, 0.2, 1e-3)"]) {
+    assert.deepEqual(codes(`#A { eps = ${eps}; run = 1; }`), [], eps);
+  }
+  for (const eps of ["$e", "mlt(0.1, 2)", "(0.1, $e, 0.2)", "(0.1, 0.1, 0.1, 0.1)", "((0.1))"]) {
+    assert.deepEqual(codes(`#A { eps = ${eps}; run = 1; }`), ["warning INVALID_NUMBER_VALUE eps"], eps);
+  }
+  for (const prop of ["i_geometry", "i_resolution"]) {
+    assert.deepEqual(codes(`~s { type = INSTANCE; ${prop} = (1, 0, -0.5); }`), [], prop);
+    for (const value of ["#A[0, 0]", "(1, add(1, 1), 0)", "3", "($a, 1, 1)"]) {
+      assert.deepEqual(codes(`#A { run = 1; }\n~s { type = INSTANCE; ${prop} = ${value}; }`),
+        [`warning INVALID_NUMBER_VALUE ${prop}`], `${prop} = ${value}`);
+    }
+  }
+}
+
 // Invalid enum/static values warn and fall back without blocking compilation.
 {
   const result = compile(`#A { mode = F13; run = ^missingView; }

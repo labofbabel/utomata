@@ -100,6 +100,39 @@ export default async function expressions(report) {
       u.destroy();
    }
 
+   // ---- the camera, told to JavaScript --------------------------------------
+   for (const [label, props, moves] of [
+      ["an expression", "position = (add(#A[0, 0].x, 1), 1, 2); up = add((1, 2, 0.3), 0);", true],
+      ["a uniform", "position = $u;", true],
+      ["an expression that stays", "position = add((1, 1, 2), 0); up = add((1, 2, 0.3), 0);", false],
+      ["numbers", "position = (1, 1, 2);", false],
+   ]) {
+      const u = await engine(`${SCENE}^v { ${props} }`);
+      const vp = u.getViewport("v");
+      u._core.getActiveCanvasViewport = () => vp;   // there is no canvas here
+      const seen = [];
+      const draw = async () => { await shot(u); await settled(); };
+      await draw();
+      u.onRendererEvent("viewport.camera", ({ eye }) => seen.push(eye.join()));
+      for (let i = 0; i < 4; i++) {
+         await u.stepOnce();
+         u.setUniform("u", [i, 1, 2]);
+         await draw();
+      }
+      const now = vp.getCameraPose().eye.join();
+      check(`${label}: viewport.camera fires when the camera moves`,
+         moves ? new Set(seen).size === seen.length && seen.length >= 3 && seen.at(-1) === now : seen.length === 0, `${seen.length}: ${seen.join(" | ")}`);
+      check(`${label}: getActiveCameraState() is the camera`, u.getActiveCameraState().position.join() === now, `${u.getActiveCameraState().position}`);
+
+      vp.setCameraPose({ eye: [0.5, 0, 1.5] }, { emit: false });
+      seen.length = 0;
+      await u.stepOnce();
+      u.setUniform("u", [9, 1, 2]);
+      await draw();
+      check(`${label}: silent while a person holds the camera`, seen.length === 0 && !vp.followsCode(), seen.join(" | "));
+      u.destroy();
+   }
+
    // ---- drag and reset ------------------------------------------------------
    for (const [label, position] of [["an expression", "add($u, 0)"], ["a uniform", "$u"]]) {
       const u = await engine(`${SCENE}^v { position = ${position}; look = (0, 0, 0); }`);

@@ -200,12 +200,8 @@ export function analyzeASTs(fieldName, asts) {
         const target = node.fieldName || fieldName;
 
         if (target !== fieldName) {
+          // Its step comes with each dispatch (sim.steps, in this order).
           fieldParamDepNames.add(target);
-
-          // Cross-field step is dynamic and still travels via global uniforms.
-          if (node.prop === "step") {
-            uniforms.add(`field_${target}_step`);
-          }
         }
         // For self (#.dim/#.step) we can derive from dims + sim.step.
         break;

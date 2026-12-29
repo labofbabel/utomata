@@ -134,8 +134,10 @@ test. Two limits follow:
 A viewport property with an expression is evaluated as the picture is drawn, so
 the picture shows the current values. Its result comes back to JavaScript a
 little later: `getActiveCameraState()` and the `viewport.camera` event follow the
-picture by a frame or more. Moving the camera by hand overrides `position`,
-`look` and `up` until the view is reset or the viewport's code changes.
+picture by a frame or more. The event fires only when the camera really moved.
+`viewport.followsCode()` tells such moves from a person's. Moving the camera by
+hand overrides `position`, `look` and `up` until the view is reset or the
+viewport's code changes.
 
 ## Method reference
 

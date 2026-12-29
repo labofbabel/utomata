@@ -157,7 +157,6 @@ export class UtomataOrchestrator {
     this.streams = new Map();
 
     this.uniforms = new Map();
-    this._internalUniforms = new Map();
     this._uniformNextIndex = 0;
     this._uniformPacking = new Float32Array(UTO_PARAMETER_CAPACITY * 4);
     this._uniformDirtySlots = new Set();
@@ -1984,24 +1983,6 @@ export class UtomataOrchestrator {
     return u ? u.shaderVec4 : [0, 0, 0, 0];
   }
 
-  setInternalUniform(name, value) {
-    const uniformName = UtoParameter.normalizeName(name);
-    const existing = this._internalUniforms.get(uniformName);
-
-    if (existing) {
-      existing.set(value);
-    } else {
-      this._internalUniforms.set(uniformName, new UtoParameter(uniformName, value));
-    }
-
-    return this;
-  }
-
-  getInternalUniform(name) {
-    const u = this._internalUniforms.get(UtoParameter.normalizeName(name));
-    return u ? u.cpuVec3 : [0, 0, 0];
-  }
-
   listUniforms() {
     return Array.from(this.uniforms.values(), (u) => u.toRecord());
   }
@@ -2612,6 +2593,7 @@ export class UtomataOrchestrator {
       const encoder = this.device.createCommandEncoder({
         label: "Utomata thumbnail capture",
       });
+      runtime.planStep(tick);
       const ok = runtime.encodeStep(encoder, tick, timeSeconds);
       if (!ok) {
         console.warn("[Utomata.captureThumbnail] thumbnail step did not dispatch — no image captured.");

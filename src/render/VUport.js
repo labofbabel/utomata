@@ -486,6 +486,7 @@ export class VUport {
 
   emitCameraPose() {
     const cam = this.spec.camera;
+    this._emittedPose = [...cam.eye, ...cam.target, ...cam.up];
 
     this._emit("viewport.position", [...cam.eye]);
     this._emit("viewport.target", [...cam.target]);
@@ -495,6 +496,16 @@ export class VUport {
       target: [...cam.target],
       up: [...cam.up],
     });
+  }
+
+  /** Emit the pose if the code moved the camera since the last time. */
+  _emitMoveByCode() {
+    if (!this.followsCode()) return;
+    const { eye, target, up } = this.spec.camera;
+    const last = this._emittedPose;
+    // `up` is made unit length more than once, which can change its last digit.
+    const moved = [...eye, ...target, ...up].some((v, i) => Math.abs(v - last[i]) > 1e-6 * Math.max(1, Math.abs(v)));
+    if (moved) this.emitCameraPose();
   }
 
   emitCameraMode() {
@@ -630,9 +641,10 @@ export class VUport {
       this._lastValues.set(prop, value);
       if (!this._overrides.has(prop)) this.spec[group][key] = [...value];
     }
+    this._emitMoveByCode();
   }
 
-  /** True while the code moves the camera: it can differ from the last pose a controller saw. */
+  /** True while the code moves the camera, and not a person: a controller may hold an older pose. */
   followsCode() {
     const { uniforms, expressions } = this.spec.__sources ?? {};
     return POSE.some((p) => (uniforms?.[p] || expressions?.asts[p]) && !this._overrides.has(p));
@@ -952,6 +964,7 @@ export class VUport {
     this._applyUniformSources();
     this._normalizeCamera();
     this._normalizeShading();
+    this._emitMoveByCode();
 
     // ---------------------------------------------------------------------------
     // Camera uniform buffer — pooled, leased to this encoder.

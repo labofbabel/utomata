@@ -542,7 +542,7 @@ export const UTO_SCHEMA = deepFreeze({
       // type in the language): `eps = (0.001)` splats to all channels;
       // `eps = (0.001, 0.001, 0.1)` sets them independently. Baked into the
       // kernel as CMP_EPS; mode-independent (INT uses round(eps·Q)).
-      eps:      { kind: "vec",  dsl: ["eps"], note: "per-channel comparison tolerance for eql/lrg/sml (default 0.0001)" },
+      eps:      { kind: "vec",  dsl: ["eps"], note: "per-channel comparison tolerance for eql/lrg/sml (default 0.0001); plain numbers only" },
 
       bound:    { kind: "enum", enum: "bound", dsl: ["bound"], note: "out-of-bounds addressing policy" },
    },
@@ -560,8 +560,8 @@ export const UTO_SCHEMA = deepFreeze({
       iRot:         { kind: "expr", dsl: ["i_rotation", "i_rot"], note: "per-instance rotation expression", tags: ["instance"] },
       iScl:         { kind: "expr", dsl: ["i_scale", "i_scl"], note: "per-instance scale expression", tags: ["instance"] },
       iPiv:         { kind: "expr", dsl: ["i_pivot", "i_piv"], note: "per-instance pivot point (rotation/scale centre, in primitive-local space)", tags: ["instance"] },
-      iGeo:         { kind: "vec", dsl: ["i_geometry", "i_geo"], note: "custom instance geometry form [profile, bias, silhouette]; overrides shape", tags: ["instance"] },
-      iRes:         { kind: "vec", dsl: ["i_resolution", "i_res"], note: "custom instance geometry resolution [rings, segments, twist]; overrides shape", tags: ["instance"] },
+      iGeo:         { kind: "vec", dsl: ["i_geometry", "i_geo"], note: "custom instance geometry form [profile, bias, silhouette], plain numbers only; overrides shape", tags: ["instance"] },
+      iRes:         { kind: "vec", dsl: ["i_resolution", "i_res"], note: "custom instance geometry resolution [rings, segments, twist], plain numbers only; overrides shape", tags: ["instance"] },
       rotationUnit: { kind: "enum", dsl: ["rotation_unit", "rot_unit"], enum: "rotationUnit", note: "how rotation values are interpreted" },
       coordDom:     { kind: "enum", dsl: ["coord_domain", "coord_dom"], enum: "coordDom", note: "how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1)" },
       shade:        { kind: "enum", dsl: ["shade"], enum: "shade", note: "surface normal shading: FACE (faceted) or SMOOTH (interpolated)", tags: ["surface"] },
@@ -597,7 +597,7 @@ export const UTO_SCHEMA = deepFreeze({
 // -----------------------------------------------------------------------------
 export const UTO_FIELD_READS = deepFreeze({
    dim:  { dsl: ["dim"],  kind: "vec", note: "the field's grid dimensions (x, y, z); swizzleable, e.g. #A.dim.x" },
-   step: { dsl: ["step"], kind: "int", note: "the field's own advancement step (its run count), distinct from the global step" },
+   step: { dsl: ["step"], kind: "int", note: "the field's own advancement step (its run count), distinct from the global step; read in another field, the step #A is on at that moment, in whatever order the fields are written" },
 });
 
 

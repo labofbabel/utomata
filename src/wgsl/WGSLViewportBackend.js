@@ -14,7 +14,6 @@
 // _normalizeCamera, _packCameraUniform).
 
 import { WGSLFieldBackend } from "./WGSLFieldBackend.js";
-import { WGSLFieldExpressionEmitter } from "./WGSLFieldExpressionEmitter.js";
 import { CAMERA_VEC4S, LIGHTS_AT } from "./cameraWGSL.js";
 import { VIEWPORT_VALUES, LIGHTS } from "../render/viewportValues.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
@@ -30,15 +29,6 @@ export const INPUT_VEC4S = 3 + N;
 const at = (prop) => VIEWPORT_VALUES.findIndex(([p]) => p === prop);
 const vec3 = (v) => `vec3<f32>(${v.map((n) => Number(n).toFixed(6)).join(", ")})`;
 
-class ViewportExpressionEmitter extends WGSLFieldExpressionEmitter {
-   /** `#A.step` comes with the input; a viewport has no step of its own. */
-   _emitFieldParam(node, role) {
-      if (node.prop !== "step") return super._emitFieldParam(node, role);
-      const i = this.program.fieldParamDependencies.indexOf(node.fieldName);
-      return this._applyVec3Swizzle(`vec3<f32>(sim.steps[${i >> 2}][${i & 3}])`, node.swizzle);
-   }
-}
-
 export class WGSLViewportBackend extends WGSLFieldBackend {
    static compile({ program, uniforms, uniformBindings }) {
       const backend = new WGSLViewportBackend(program, uniforms, {
@@ -51,8 +41,6 @@ export class WGSLViewportBackend extends WGSLFieldBackend {
          bindingLayout: backend.bindingLayout,
       };
    }
-
-   _emitterClass() { return ViewportExpressionEmitter; }
 
    _wrap(props, exprs, { reducerDecls, latticeDecls }) {
       const b = this.bindingLayout;
