@@ -12,14 +12,14 @@
 // descriptor contract). The reducer emitter resolves `LATT.<GEOMETRY>` here.
 //
 // Two authorities, cross-checked at load:
-//   - The LEXICON (UTO.grammar.lattice.geometries) decides what is
+//   - The LEXICON (UTO.grammar.lattice.tags.geometry) decides what is
 //     AUTHORABLE — the parser validates against it.
 //   - This REGISTRY decides what is LOWERABLE — the emitter dispatches on it.
 // They must agree. The load-time guardrail below warns on drift, mirroring
 // the operator-vocabulary check in WGSLRegistry.js.
 //
 // Adding a geometry (built-in or, eventually, plugin):
-//   1. Add the name to UTO_GRAMMAR.lattice.geometries in the lexicon
+//   1. Add the name to UTO_GRAMMAR.lattice.tags.geometry in the lexicon
 //      (data-only edit — the parser needs nothing else).
 //   2. Create the descriptor file and register it below.
 // Registration is the ONLY sanctioned extension point — never edit lexicon

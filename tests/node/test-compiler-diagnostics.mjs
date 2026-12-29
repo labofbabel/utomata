@@ -411,4 +411,38 @@ function fieldDef(source, name = "A") {
   assert.deepEqual(codes("#default { run = 1; }\n#default { run = 2; }"), [], "#default may be overridden");
 }
 
+// LATT tags: any order, each optional, one from each group, one error per mistake.
+{
+  const latt = (head) => {
+    const result = compile(`&tags = LINEAR.CUBE;\n#A { dim = (4, 4); run = ${head}[C]{ R }; }`);
+    return result.errors.map((e) => e.code);
+  };
+  const { UtoAST } = await import("../../src/compiler/UtoAST.js");
+  const { latticeTag, getLatticeTags } = await import("../../src/lang/lexiconQueries.js");
+
+  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags"]) {
+    assert.deepEqual(latt(head), [], head);
+  }
+  for (const head of ["LATT.RECT.CUBE", "LATT.RECT.RECT", "LATT.LINEAR.RECT.CUBIC", "LATT.&tags.RECT"]) {
+    assert.deepEqual(latt(head), ["CONFLICTING_LATTICE_TAGS"], head);
+  }
+  for (const head of ["LATT.FOO", "LATT.rect", "LATT.CUBE.FOO", "LATT.toString", "LATT.geometry"]) {
+    assert.deepEqual(latt(head), ["UNKNOWN_LATTICE_TAG"], head);
+  }
+  for (const head of ["LATT.", "LATT.RECT."]) assert.deepEqual(latt(head), ["EXPECTED_LATTICE_TAG"], head);
+
+  const tagsOf = (head) => {
+    const { geometry, blend } = UtoAST.parse(`${head}[C]{ R }`);
+    return `${geometry} ${blend}`;
+  };
+  assert.equal(tagsOf("LATT"), "RECT QUINTIC");
+  assert.equal(tagsOf("LATT.LINEAR"), "RECT LINEAR");
+  assert.equal(tagsOf("LATT.CUBE"), "CUBE QUINTIC");
+  assert.equal(tagsOf("LATT.LINEAR.CUBE"), "CUBE LINEAR");
+
+  // No word may belong to two groups: its place would have to say which.
+  assert.equal(new Set(getLatticeTags()).size, getLatticeTags().length);
+  for (const word of getLatticeTags()) assert.equal(latticeTag(word).word, word);
+}
+
 console.log("Compiler diagnostic metadata tests passed");

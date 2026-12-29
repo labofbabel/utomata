@@ -397,7 +397,7 @@ export const UTO_BUILTINS = deepFreeze({
    latticePoint:  { dsl: ["P"], role: "coord", scope: "lattice",
                     note: "current lattice-point position" },
    latticeOffset: { dsl: ["D"], role: "coord", scope: "lattice",
-                    note: "displacement from evaluation position to lattice point" },
+                    note: "offset from the lattice point to the evaluated coordinate" },
    latticeRandom: { dsl: ["R"], role: "value", scope: "lattice",
                     note: "deterministic random value at the lattice point" },
 
@@ -430,13 +430,10 @@ export const UTO_BUILTINS = deepFreeze({
 // (_isReducerKeyword / _isReducerShape / _isLattice*) and partially mirrored
 // in UtoCommon.UTO_IDENTIFIERS.
 //
-// `blendAliases` captures the parser's SMOOTH -> QUINTIC fold (lattice only:
-// reducers take no blend — weighting is authored in the body via V, U and I).
-//
-// OBJECT FORM: each keyword set (ops/shapes/blends/kinds/geometries) is an
-// object keyed by the keyword, value carrying a `note` — mirroring the enum /
-// operator tables so the keywords are documentable from the single source.
-// `defaultShape` / `defaultGeometry` / `defaultBlend` and `blendAliases` stay as
+// OBJECT FORM: each keyword set is an object keyed by the keyword, value
+// carrying a `note` — mirroring the enum / operator tables so the keywords are
+// documentable from the single source. `defaultShape` and a tag group's
+// `default` and `aliases` are
 // plain values. Membership tests use Object.hasOwn (see lexiconQueries.js).
 // -----------------------------------------------------------------------------
 export const UTO_GRAMMAR = deepFreeze({
@@ -458,20 +455,31 @@ export const UTO_GRAMMAR = deepFreeze({
 
    lattice: {
       kinds: {
-         LATT: { note: "value-noise lattice family" },
+         LATT: { note: "evaluates its body at the lattice points around a coordinate and blends the results" },
       },
-      geometries: {
-         RECT: { note: "2D rectangular lattice — bilinear over the cell's 4 corners" },
-         CUBE: { note: "3D cubic lattice — trilinear over the cell's 8 corners" },
+      // Tags: the words after the dots. They go in any order; each group gives
+      // at most one, and its default applies when it gives none. A group's key
+      // is the AST property that holds the choice. `category` is its feed name.
+      tags: {
+         geometry: {
+            category: "latticeGeometry",
+            default: "RECT",
+            words: {
+               RECT: { note: "2D rectangular lattice — bilinear over the cell's 4 corners" },
+               CUBE: { note: "3D cubic lattice — trilinear over the cell's 8 corners" },
+            },
+         },
+         blend: {
+            category: "latticeBlend",
+            default: "QUINTIC",
+            words: {
+               LINEAR:  { note: "linear interpolation between lattice points" },
+               CUBIC:   { note: "cubic (smoothstep) interpolation" },
+               QUINTIC: { note: "quintic interpolation (smoothest)" },
+            },
+            aliases: { SMOOTH: "QUINTIC" },
+         },
       },
-      blends: {
-         LINEAR:  { note: "linear interpolation between lattice points" },
-         CUBIC:   { note: "cubic (smoothstep) interpolation" },
-         QUINTIC: { note: "quintic interpolation (smoothest)" },
-      },
-      blendAliases: { SMOOTH: "QUINTIC" },
-      defaultGeometry: "RECT",
-      defaultBlend: "QUINTIC",
    },
 });
 

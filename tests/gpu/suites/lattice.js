@@ -48,6 +48,10 @@ const SAME = [
    { label: "LATTs that differ only in their coordinate stay apart",
      nested: `add(LATT[mlt(C, 4)]{ R }, LATT[mlt(C, 9)]{ R })`,
      flat: `add(LATT[mlt(C, 4)]{ mlt(R, 1) }, LATT[mlt(C, 9)]{ add(R, 0) })` },
+   { label: "tags go in any order",
+     nested: `LATT.LINEAR.CUBE[mlt(C, 4)]{ dot(R, D) }`, flat: `LATT.CUBE.LINEAR[mlt(C, 4)]{ dot(R, D) }`, tolerance: 0 },
+   { label: "a blend alone keeps the default geometry",
+     nested: `LATT.LINEAR[mlt(C, 4)]{ dot(R, D) }`, flat: `LATT.RECT.LINEAR[mlt(C, 4)]{ dot(R, D) }`, tolerance: 0 },
    { label: "a bare number is a coordinate",
      nested: `LATT.CUBE[0.3]{ mlt(R, D) }`, flat: `LATT.CUBE[(0.3, 0.3, 0.3)]{ mlt(R, D) }` },
 ];

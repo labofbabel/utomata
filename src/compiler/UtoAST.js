@@ -12,11 +12,9 @@ import {
   reducerArity,
   reducerDefaultShape,
   isLatticeKind,
-  isLatticeGeometry,
-  isLatticeBlend,
-  normalizeLatticeBlend,
-  latticeDefaultGeometry,
-  latticeDefaultBlend,
+  latticeTag,
+  getLatticeTags,
+  latticeTagDefaults,
   getInputBuiltinNames,
 } from '../lang/lexiconQueries.js';
 
@@ -99,8 +97,8 @@ export class ReducerNode {
 export class LatticeNode {
   constructor(kind, coord, body) {
     this.type = "lattice";
-    this.kind = kind;       // lexicon lattice kind, e.g. "LATT" (geometry and
-                            // blend are separate props set by the parser)
+    this.kind = kind;       // "LATT"; the parser adds one property per tag
+                            // group (geometry, blend)
     this.coord = coord;     // AST expression inside [...]
     this.body = body;       // AST expression inside {...}
 
@@ -538,7 +536,7 @@ export class UtoAST {
     }
 
 
-    // LATT_RECT[coord]{ body }
+    // LATT[coord]{ body }
     if (
       tok.type === 'IDENT' &&
       this._isLatticeKeyword(tok.value)
@@ -1221,66 +1219,53 @@ export class UtoAST {
 
 
   // ================================
-  // Lattice / support comprehension:
+  // LATT[coord]{ body }, with tags:
   //
-  // New:
-  //   LATT[coord]{ body }                  default RECT + LINEAR
-  //   LATT.RECT[coord]{ body }             RECT + LINEAR
-  //   LATT.RECT.LINEAR[coord]{ body }      RECT + LINEAR
-  //   LATT.RECT.CUBIC[coord]{ body }       RECT + CUBIC
-  //   LATT.RECT.QUINTIC[coord]{ body }     RECT + QUINTIC
+  //   LATT.CUBE[…]{…}   LATT.LINEAR[…]{…}   LATT.LINEAR.CUBE[…]{…}
   //
-  // Legacy:
-  //   LATT_RECT[coord]{ body }             RECT + LINEAR
-  //   LATT_RECT_SMOOTH[coord]{ body }      RECT + QUINTIC
+  // Tags go in any order, at most one from each group (see the lexicon's
+  // grammar.lattice.tags). A bad tag is reported and skipped, so the rest of
+  // the LATT is still checked.
   // ================================
   _parseLattice() {
     const headTok = this._expect('IDENT');
-    const head = headTok.value;
+    const chosen = {};   // group -> the tag as written
 
-    let geometry = latticeDefaultGeometry();
-    let blend = latticeDefaultBlend();
-
-    if (isLatticeKind(head)) {
-      // Optional .GEOMETRY
-      if (this._match('.')) {
-        const geomTok = this._expect('IDENT');
-        geometry = geomTok.value;
-
-        if (!this._isLatticeGeometry(geometry)) {
-          this._addError({
-            code: "UNKNOWN_LATTICE_GEOMETRY",
-            message: `Unknown lattice geometry '${geometry}'`,
-            from: geomTok.from,
-            to: geomTok.to
-          });
-          return this._makeErrorNode(geomTok, "UNKNOWN_LATTICE_GEOMETRY");
-        }
-
-        // Optional .BLEND
-        if (this._match('.')) {
-          const blendTok = this._expect('IDENT');
-          blend = normalizeLatticeBlend(blendTok.value);
-
-          if (!this._isLatticeBlend(blend)) {
-            this._addError({
-              code: "UNKNOWN_LATTICE_BLEND",
-              message: `Unknown lattice blend '${blend}'`,
-              from: blendTok.from,
-              to: blendTok.to
-            });
-            return this._makeErrorNode(blendTok, "UNKNOWN_LATTICE_BLEND");
-          }
-        }
+    const tags = latticeTagDefaults();
+    while (this._match('.')) {
+      if (this._peek()?.type !== 'IDENT') {
+        const at = this._peek();
+        this._addError({
+          code: "EXPECTED_LATTICE_TAG",
+          message: `Expected a LATT tag after '.': ${getLatticeTags().join(", ")}`,
+          from: at?.from ?? this.source.length,
+          to: at?.to ?? this.source.length
+        });
+        break;
       }
-    } else {
-      this._addError({
-        code: "UNKNOWN_LATTICE_KIND",
-        message: `Unknown lattice construct '${head}'`,
-        from: headTok.from,
-        to: headTok.to
-      });
-      return this._makeErrorNode(headTok, "UNKNOWN_LATTICE_KIND");
+
+      const tok = this._next();
+      const tag = latticeTag(tok.value);
+      if (!tag) {
+        this._addError({
+          code: "UNKNOWN_LATTICE_TAG",
+          message: `Unknown LATT tag '${tok.value}'. Use ${getLatticeTags().join(", ")}`,
+          from: tok.from,
+          to: tok.to
+        });
+      } else if (chosen[tag.group]) {
+        this._addError({
+          code: "CONFLICTING_LATTICE_TAGS",
+          message: chosen[tag.group] === tok.value
+            ? `LATT has the tag ${tok.value} twice`
+            : `LATT takes one ${tag.group}: ${chosen[tag.group]} or ${tok.value}, not both`,
+          from: tok.from,
+          to: tok.to
+        });
+      } else {
+        chosen[tag.group] = tok.value;
+        tags[tag.group] = tag.word;
+      }
     }
 
     this._expect('[');
@@ -1291,12 +1276,8 @@ export class UtoAST {
     const bodyExpr = this._parseExpr();
     const closeTok = this._expect('}');
 
-    // `head` is the parsed, lexicon-validated lattice kind (e.g. "LATT").
-    const node = new LatticeNode(head, coordExpr, bodyExpr);
-
-    node.geometry = geometry;
-    node.blend = blend;
-    node.kind = head;
+    const node = new LatticeNode(headTok.value, coordExpr, bodyExpr);
+    Object.assign(node, tags);
 
     node.range = {
       from: headTok.from,
@@ -1375,13 +1356,6 @@ export class UtoAST {
     return isLatticeKind(value);
   }
 
-  _isLatticeGeometry(value) {
-    return isLatticeGeometry(value);
-  }
-
-  _isLatticeBlend(value) {
-    return isLatticeBlend(value);
-  }
 
   _isReducerKeyword(value) {
     return isReducerOp(value);

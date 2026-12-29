@@ -248,7 +248,9 @@ bodyIdentifiers("reducer");
 
 push("### Lattice");
 blank();
-push("Evaluate an expression at regular lattice points and blend the results: `LATT.GEOM.BLEND(…){ … }`.");
+push("Evaluate an expression at regular lattice points and blend the results: `LATT[coord]{ … }`.");
+blank();
+push("Tags change how it works: `LATT.CUBE[coord]{ … }`, `LATT.LINEAR.CUBE[coord]{ … }`. They go in any order, at most one from each group below; a group's default applies when none is given.");
 blank();
 grammarGroup("Families", ["latticeKind"], false);
 grammarGroup("Geometries", ["latticeGeometry"], true);

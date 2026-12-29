@@ -288,28 +288,26 @@ export function isLatticeKind(value) {
    return Object.hasOwn(LATTICE.kinds, value);
 }
 
-export function isLatticeGeometry(value) {
-   return Object.hasOwn(LATTICE.geometries, value);
-}
-
 /** Canonical lattice geometry names (parser validity source of truth). */
 export function getLatticeGeometries() {
-   return Object.keys(LATTICE.geometries);
+   return Object.keys(LATTICE.tags.geometry.words);
 }
 
-export function isLatticeBlend(value) {
-   return Object.hasOwn(LATTICE.blends, value);
+/** The group a LATT tag belongs to and its canonical word, or null if it is not a tag. */
+export function latticeTag(value) {
+   for (const [group, { words, aliases }] of Object.entries(LATTICE.tags)) {
+      const word = aliases && Object.hasOwn(aliases, value) ? aliases[value] : value;
+      if (Object.hasOwn(words, word)) return { group, word };
+   }
+   return null;
 }
 
-/** Fold lattice blend aliases (e.g. SMOOTH -> QUINTIC); identity otherwise. */
-export function normalizeLatticeBlend(value) {
-   return LATTICE.blendAliases[value] ?? value;
+/** Every LATT tag, group by group. */
+export function getLatticeTags() {
+   return Object.values(LATTICE.tags).flatMap(({ words }) => Object.keys(words));
 }
 
-export function latticeDefaultGeometry() {
-   return LATTICE.defaultGeometry;
-}
-
-export function latticeDefaultBlend() {
-   return LATTICE.defaultBlend;
+/** What each group is when a LATT has no tag from it: { geometry, blend }. */
+export function latticeTagDefaults() {
+   return Object.fromEntries(Object.entries(LATTICE.tags).map(([group, t]) => [group, t.default]));
 }

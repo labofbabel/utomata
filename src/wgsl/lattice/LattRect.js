@@ -15,7 +15,7 @@
 // registry in LatticeGeometries.js enforces the shape):
 //
 //   name          : internal geometry name — must match a value in the
-//                   lexicon's UTO.grammar.lattice.geometries. The lexicon
+//                   lexicon's UTO.grammar.lattice.tags.geometry. The lexicon
 //                   stays the single authority on what is *authorable*;
 //                   this registry is the authority on what is *lowerable*.
 //   emitScaffold  : ({ fnName, sig, prelude, blendExpr, bodyCall }) -> WGSL

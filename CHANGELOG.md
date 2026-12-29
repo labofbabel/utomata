@@ -32,6 +32,11 @@ in `mode = I32` fields only)
 
 - A bare number works in every formation property: `scl = 0.5;` is `(0.5)`. It
   used to stop the formation from drawing.
+- The words after `LATT` are tags: any order, each one optional. `LATT.LINEAR`
+  and `LATT.LINEAR.CUBE` work, as does a macro that holds a few of them. Two
+  tags of the same kind, such as `LATT.RECT.CUBE`, are an error. The compile
+  errors are `UNKNOWN_LATTICE_TAG`, `CONFLICTING_LATTICE_TAGS` and
+  `EXPECTED_LATTICE_TAG` (were `UNKNOWN_LATTICE_GEOMETRY` and `_BLEND`).
 - A LATT inside another LATT or a reducer can use the outer `P`, `D`, `R`, `V`,
   `U` and `I` in fields, as it could in formations. So can a reducer inside a
   LATT or another reducer. The field used to be rejected.

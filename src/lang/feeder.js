@@ -182,8 +182,9 @@ function grammar() {
    for (const [op, m] of Object.entries(r.ops)) out.push(rec(op, [op], "reducerOp", m.note, [], {}));
    for (const [sh, m] of Object.entries(r.shapes)) out.push(rec(sh, [sh], "reducerShape", m.note, [], { isDefault: sh === r.defaultShape }));
    for (const [k, m] of Object.entries(l.kinds)) out.push(rec(k, [k], "latticeKind", m.note, [], {}));
-   for (const [g, m] of Object.entries(l.geometries)) out.push(rec(g, [g], "latticeGeometry", m.note, [], { isDefault: g === l.defaultGeometry }));
-   for (const [bl, m] of Object.entries(l.blends)) out.push(rec(bl, [bl], "latticeBlend", m.note, [], { isDefault: bl === l.defaultBlend }));
+   for (const t of Object.values(l.tags)) {
+      for (const [w, m] of Object.entries(t.words)) out.push(rec(w, [w], t.category, m.note, [], { isDefault: w === t.default }));
+   }
    return out;
 }
 

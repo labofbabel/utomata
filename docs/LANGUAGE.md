@@ -136,13 +136,15 @@ Traverse a region of a field and accumulate an expression at each visited cell: 
 
 ### Lattice
 
-Evaluate an expression at regular lattice points and blend the results: `LATT.GEOM.BLEND(…){ … }`.
+Evaluate an expression at regular lattice points and blend the results: `LATT[coord]{ … }`.
+
+Tags change how it works: `LATT.CUBE[coord]{ … }`, `LATT.LINEAR.CUBE[coord]{ … }`. They go in any order, at most one from each group below; a group's default applies when none is given.
 
 #### Families
 
 | Name | Description |
 | --- | --- |
-| `LATT` | value-noise lattice family |
+| `LATT` | evaluates its body at the lattice points around a coordinate and blends the results |
 
 #### Geometries
 
@@ -164,7 +166,7 @@ Evaluate an expression at regular lattice points and blend the results: `LATT.GE
 | Name | Type | Description |
 | --- | --- | --- |
 | `P` | coord | current lattice-point position |
-| `D` | coord | displacement from evaluation position to lattice point |
+| `D` | coord | offset from the lattice point to the evaluated coordinate |
 | `R` | value | deterministic random value at the lattice point |
 
 ## Formations
