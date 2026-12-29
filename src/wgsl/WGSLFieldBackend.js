@@ -322,11 +322,31 @@ export class WGSLFieldBackend {
          );
       }
 
+      const { exprs: [setExpr, runExpr], ...decls } = this._emitExpressions([this.setAST, this.runAST]);
+      const code = this._wrapAsKernel({ setExpr, runExpr, ...decls });
+
+      return {
+         code,
+         bindingLayout: this.bindingLayout,
+         dependencies: [...this.depNames],
+         viewportDependencies: [...this.viewportNames],
+         // 2D keeps (8,8,1) — byte/behavior invariance. 3D trades footprint
+         // shape for a z lane (not yet benchmarked).
+         workgroupSizeX: this.is3D ? 4 : 8,
+         workgroupSizeY: this.is3D ? 4 : 8,
+         workgroupSizeZ: this.is3D ? 4 : 1,
+      };
+   }
+
+   _emitterClass() { return WGSLFieldExpressionEmitter; }
+
+   /** WGSL for each AST as a vec3, and the helper functions they need. */
+   _emitExpressions(asts) {
       // 1. Binding layout first.
       this.bindingLayout = this._makeBindingLayout();
 
       // 2. Construct emitters and wire them.
-      this.expressions = new WGSLFieldExpressionEmitter({
+      this.expressions = new (this._emitterClass())({
          profile: this.profile,
          program: this.program,
          uniformValues: this.uniformValues,
@@ -343,8 +363,7 @@ export class WGSLFieldBackend {
       this.reducers.setExpressionEmitter(this.expressions);
 
       // 3. Emit expressions. This is where reducers populate reducerFns.
-      const setExpr = this.expressions.emitValueVec3(this.setAST);
-      const runExpr = this.expressions.emitValueVec3(this.runAST);
+      const exprs = asts.map((ast) => this.expressions.emitValueVec3(ast));
 
       // 4. Collect generated helper functions.
       const reducerDecls =
@@ -358,24 +377,10 @@ export class WGSLFieldBackend {
       // only those this kernel uses. Module scope, so order does not matter.
       const zeroLoadDecls = [...this.expressions.zeroLoads].sort().map(zeroLoadHelper).join("\n\n");
 
-      // 5. Wrap kernel.
-      const code = this._wrapAsKernel({
-         setExpr,
-         runExpr,
+      return {
+         exprs,
          reducerDecls: zeroLoadDecls ? `\n${zeroLoadDecls}\n${reducerDecls}` : reducerDecls,
          latticeDecls,
-      });
-
-      return {
-         code,
-         bindingLayout: this.bindingLayout,
-         dependencies: [...this.depNames],
-         viewportDependencies: [...this.viewportNames],
-         // 2D keeps (8,8,1) — byte/behavior invariance. 3D trades footprint
-         // shape for a z lane (not yet benchmarked).
-         workgroupSizeX: this.is3D ? 4 : 8,
-         workgroupSizeY: this.is3D ? 4 : 8,
-         workgroupSizeZ: this.is3D ? 4 : 1,
       };
    }
 

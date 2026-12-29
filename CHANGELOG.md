@@ -5,8 +5,39 @@ anything that can change how an existing sketch looks. Newest first.
 
 ## Unreleased
 
+**Can change how a sketch looks**
+
+- A trigger on a cell, such as `@t(#A[0, 0].x > 1)`, acts right after the step
+  whose value it saw and before the next, in the same way every run. It used to
+  act a few steps late, and never within a batch.
+- All conditions are tested before any trigger acts. On the live clock, a
+  trigger that reset `#A` used to change what a later one saw in `#A.step`.
+- A cell is compared with a threshold as a 32-bit number: a cell set to `0.1` is
+  no longer `> 0.1`.
+- When several steps ran in one frame, each read the last one's `step`. Each now
+  reads its own.
+- Moving the camera by hand takes over from a `position`, `look` or `up` that has
+  a uniform in it, as it does from written numbers. Resetting the view, or
+  editing the viewport, gives it back to the code.
+- A viewport property with one number, as in `background = 0.5`, uses it for all
+  three channels. It used to be ignored. With two, the third is 0, as in every
+  other expression; it used to repeat the second.
+
+**Expressions in viewports**
+
+Every viewport property takes an expression:
+`look = mlt(#A[0, 0], 0.02);`, `background = #A.AVG[(-1, -1), (1, 1)]{ V };`.
+It is evaluated on the GPU as the viewport is drawn, so a cell shows its current
+value; it used to lag a few steps, and anything but numbers, uniforms and single
+cells gave the default without a word. What needs a cell of its own, such as `C`
+or `#A` without coordinates, is an error.
+
 **Fixes**
 
+- `destroy()` while a step was being submitted could leave an unhandled
+  "pushErrorScope of null" error.
+- In a trigger, an `emit()` after a `set()` reads the field as set. It used to
+  read it as it was before.
 - `compile()` reports mistakes inside a trigger's body: an unknown action or
   field, a wrong `emit`, a trigger that still says `log(#A)`. The action was
   skipped without a word. The trigger's other actions still run.

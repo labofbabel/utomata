@@ -96,11 +96,7 @@ export function buildFieldProgram({
     reducers,
     lattices,
     fieldLookups,
-  } = analyzeFieldASTs({
-    fieldName,
-    setAST: setAst,
-    runAST: hasRun ? runAst : null,
-  });
+  } = analyzeASTs(fieldName, [setAst, hasRun ? runAst : null]);
 
   // 3) Final IR object for WGSLFieldBackend
   return {
@@ -136,11 +132,8 @@ export function buildFieldProgram({
 // AST analysis: dependencies, functions, uniforms, etc.
 // ------------------------------------------------------------
 
-function analyzeFieldASTs({
-  fieldName,
-  setAST,
-  runAST,
-}) {
+/** What the expressions of one block read. `fieldName`: the field they belong to, if any. */
+export function analyzeASTs(fieldName, asts) {
   const depNames = new Set();
   const fieldParamDepNames = new Set();
   const viewDepNames = new Set();
@@ -248,8 +241,7 @@ function analyzeFieldASTs({
     }
   };
 
-  if (setAST) UtoAST.walk(setAST, visitNode);
-  if (runAST) UtoAST.walk(runAST, visitNode);
+  for (const ast of asts) if (ast) UtoAST.walk(ast, visitNode);
 
   return {
     dependencies: [...depNames],

@@ -283,6 +283,7 @@ export class FlyController {
   update(dt) {
     if (!dt || dt <= 0) return;
     if (this.keys.size === 0) return;
+    if (this.vuport?.followsCode?.()) this.syncFromViewport();
 
     const { fwd, right, upCam } = this._basisFromCurrentView();
 

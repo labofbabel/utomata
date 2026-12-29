@@ -55,6 +55,7 @@ import { sizeDims, sizeIs3D } from '../core/fieldDims.js';
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from '../lang/UtoDefaults.js'
 import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME, acceptsArgCount, argCountText } from '../lang/UtoLexicon.js'
 import {
+   builtinsForScope,
    normalizeEnum,
    resolveFieldMode,
    enumDefault,
@@ -71,6 +72,18 @@ import {
 // Single source of truth: all valid DSL functions = keys of WGSL_FUNCTIONS
 const UTO_KNOWN_FUNCTIONS = new Set(Object.keys(WGSL_FUNCTIONS));
 
+
+// Names that stand for the cell or loop an expression runs in.
+const BODY_LOCALS = {
+   reducer: builtinsForScope("reducer").map((b) => b.dsl),
+   lattice: builtinsForScope("lattice").map((b) => b.dsl),
+};
+const VIEWPORT_CELL_BUILTINS = new Set([
+   "field",
+   ...builtinsForScope("cell").flatMap((b) => [b.dsl, b.backend]),
+   ...BODY_LOCALS.reducer,
+   ...BODY_LOCALS.lattice,
+]);
 
 // These run with any number of arguments (missing ones get a default).
 const LOOSE_ARITY = new Set(["rand", "srand", "INPUT"]);
@@ -1689,6 +1702,54 @@ export class UtoCompiler {
       return warnings;
    }
 
+   /**
+    * A viewport property is one value, not one per cell: what a field reads
+    * "at its own cell" has no meaning there.
+    */
+   _checkViewportExpression(ast, { name, propName, prop }) {
+      const displayProp = this._authoredPropName("viewport", name, propName);
+      const problems = new Set();
+
+      const check = (node, locals) => {
+         const field = node.fieldName ? `#${node.fieldName}` : "#";
+         if (node.type === "identifier") {
+            const cell = VIEWPORT_CELL_BUILTINS.has(node.name) ? !locals.has(node.name) : false;
+            if (cell) problems.add(`${node.name} belongs to a cell or a loop, and a viewport has neither`);
+         } else if (node.type === "viewportLookup") {
+            problems.add("a viewport cannot read a viewport");
+         } else if (["lookup", "reducer", "fieldParam"].includes(node.type) && !node.fieldName) {
+            problems.add("a viewport has no cells of its own; name a field, e.g. #A[0, 0]");
+         } else if (node.type === "lookup" && node.mode !== "abs") {
+            problems.add(`give ${field} the cell to read, e.g. ${field}[0, 0]`);
+         } else if (node.type === "reducer" && node.mode !== "abs") {
+            problems.add(`give ${field} an absolute region in [ ], since a viewport has no cell to measure from`);
+         } else if (node.type === "call" && (node.name === "idx" || node.name === "crd")) {
+            problems.add(`${node.name}() counts the cells of the field it runs in, and a viewport has none`);
+         }
+      };
+      const visit = (node, locals) => {
+         if (!node || typeof node !== "object") return;
+         if (Array.isArray(node)) { for (const n of node) visit(n, locals); return; }
+         if (typeof node.type === "string") check(node, locals);
+         for (const [key, child] of Object.entries(node)) {
+            const inBody = key === "body" && (node.type === "reducer" || node.type === "lattice");
+            visit(child, inBody ? new Set([...locals, ...BODY_LOCALS[node.type]]) : locals);
+         }
+      };
+      visit(ast, new Set());
+
+      return [...problems].map((message) => UtoSourceError.semantic({
+         stage: "resolve",
+         entityKind: "viewport",
+         name,
+         propName: displayProp,
+         code: "NOT_IN_VIEWPORT",
+         message: `viewport ${name}.${displayProp}: ${message}.`,
+         from: prop.start,
+         to: prop.end,
+      }));
+   }
+
    _checkUnknownFunctionsInAST(ast, ctx) {
       const out = [];
       if (!ast) return out;
@@ -2231,7 +2292,15 @@ export class UtoCompiler {
                   baseStart: p.start,
                });
 
-               if (badRefs) {
+               const exprErrors = [
+                  ...this._checkUnknownFunctionsInAST(ast, {
+                     entityKind: "viewport", entityName: name, blockKind: propName, blockStart: p.start,
+                  }),
+                  ...this._checkViewportExpression(ast, { name, propName, prop: p }),
+               ];
+               errors.push(...exprErrors);
+
+               if (badRefs || exprErrors.length) {
                   viewportHasError = true;
                   continue;
                }

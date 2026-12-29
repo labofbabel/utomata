@@ -24,7 +24,7 @@
 // ============================================================================
 
 import { WGSLFieldBackend } from '../wgsl/WGSLFieldBackend.js';
-import { UTO_DEFAULTS } from '../lang/UtoDefaults.js';
+import { resolveSources } from './depTextures.js';
 // [PROFILER]
 import { djb2Hex } from './UtoProfiler.js';
 
@@ -205,7 +205,7 @@ export class FieldKernel {
         scale: field.scale,
         eps: field.eps,
         size: field.size,
-        sources: this._resolveSources(program),
+        sources: resolveSources(field.utomata, program),
         program,
       });
     } catch (_) {
@@ -213,37 +213,6 @@ export class FieldKernel {
       // every call (Date.now) so it forces a recompile rather than caching wrong.
       return `${field.name}:${field.mode}:${field.stateDom}:${field.scale}:${Date.now()}`;
     }
-  }
-
-  /**
-   * Live properties of every field this program samples or reads metadata
-   * from. They are compiled into the kernel, so they are part of its key.
-   */
-  _resolveSources(program) {
-    const { field: defaults } = UTO_DEFAULTS;
-    const out = {
-      dependencyModes: {},
-      dependencyScales: {},
-      dependencyDims: {},
-      dependencyCoordDoms: {},
-      dependencyStateDoms: {},
-      dependencyBounds: {},
-    };
-    const names = new Set([
-      ...(program?.dependencies || []),
-      ...(program?.fieldParamDependencies || []),
-    ]);
-    for (const name of names) {
-      const source = this.field.utomata.getFieldForLookup?.(name);
-      const dims = source?.dim ?? source?.size;
-      out.dependencyModes[name] = source?.getMode?.() ?? defaults.mode;
-      out.dependencyScales[name] = source?.getScale?.() ?? defaults.scale;
-      out.dependencyDims[name] = [...(Array.isArray(dims) ? dims : defaults.dim)];
-      out.dependencyCoordDoms[name] = source?.coordDom ?? defaults.coordDom;
-      out.dependencyStateDoms[name] = source?.stateDom ?? defaults.stateDom;
-      out.dependencyBounds[name] = source?.bound ?? defaults.bound;
-    }
-    return out;
   }
 
   /**
@@ -342,7 +311,7 @@ export class FieldKernel {
 
       program.viewportNames = program.viewportDependencies || [];
 
-      Object.assign(program, this._resolveSources(program));
+      Object.assign(program, resolveSources(field.utomata, program));
     } catch (err) {
       report({
         kind: "utomata-program-normalization",

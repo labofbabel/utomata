@@ -223,7 +223,7 @@ class TriggerParser {
          }
 
          // Single-cell field-value predicate: #A[x,y].component < | > value
-         // (read back asynchronously, last-available — see FieldSampleCache).
+         // Evaluated on the values the tick left (see Scheduler.settle).
          if (c.peekIs('[')) {
             const coords = this.#parseSampleCoords(c, errors);
             if (coords === undefined) {

@@ -17,6 +17,9 @@ import {
 import { DebugOverlay } from "./DebugOverlay.js";
 import { FormationLabelQuad } from "./FormationLabelQuad.js";
 
+import { ViewportProgram } from "./ViewportProgram.js";
+import { VIEWPORT_VALUES, plainValue } from "./viewportValues.js";
+
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";
 import { enumConstants } from "../lang/lexiconQueries.js";
@@ -29,6 +32,9 @@ const PROJECTION = enumConstants("projection");
 
 // Target sizes a viewport keeps a depth buffer for.
 const MAX_DEPTH_SIZES = 4;
+
+// The properties a camera controller moves.
+const POSE = ["position", "target", "up"];
 
 export class VUport {
   constructor(utomata, name = DEFAULT_VIEWPORT_NAME, spec = {}) {
@@ -68,6 +74,11 @@ export class VUport {
 
     // Camera facade for compatibility with existing code/controllers.
     this.camera = this._makeCameraHandle();
+
+    // Expressions, computed on the GPU at each render.
+    this.program = new ViewportProgram(this, (values) => this._receiveValues(values));
+    this._overrides = new Set();    // properties set by hand since the last reset
+    this._lastValues = new Map();   // property → the last value its expression had
 
     // Apply external spec.
     this.update(spec, { emit: false });
@@ -130,8 +141,10 @@ export class VUport {
     };
   }
 
+  /** Move the camera by hand. The code's position, look and up wait until a reset. */
   setCameraPose({ eye, target, up } = {}, { emit = true } = {}) {
     const cam = this.spec.camera;
+    for (const prop of POSE) this._overrides.add(prop);
 
     if (isVec3(eye)) {
       cam.eye = toVec3(eye);
@@ -180,6 +193,7 @@ export class VUport {
 
     this.spec.camera.baseFovY = home.baseFovY;
     this.spec.camera.projectionMode = home.projectionMode;
+    this._overrides.clear();
 
     if (emit) {
       this.emitCameraState();
@@ -194,12 +208,16 @@ export class VUport {
     if (!this._cameraHome) return null;
 
     const home = structuredClone(this._cameraHome);
-    const sources = this.spec?.__sources?.camera;
+    const sources = this.spec?.__sources;
 
-    const eye = this._resolveDynamicVec3(sources?.eye, home.eye);
-    const target = this._resolveDynamicVec3(sources?.target, home.target);
-    const up = this._resolveDynamicVec3(sources?.up, home.up);
-    const projection = this._resolveDynamicVec3(sources?.projection, home.projection);
+    // What the code gives now: a uniform's value, or an expression's last one.
+    const live = (prop) => sources?.uniforms?.[prop]
+      ? plainValue(sources.uniforms[prop], (name) => this.utomata?.getUniformVec3?.(name) ?? null)
+      : sources?.expressions?.asts[prop] ? this._lastValues.get(prop) : null;
+    const eye = live("position");
+    const target = live("target");
+    const up = live("up");
+    const projection = live("projection");
 
     if (eye) home.eye = toVec3(eye);
     if (target) home.target = toVec3(target);
@@ -227,6 +245,7 @@ export class VUport {
 
   setProjection(value, { emit = false } = {}) {
     const cam = this.spec.camera;
+    this._overrides.add("projection");
     cam.projection[2] = clamp01(Number(value));
     this._normalizeProjectionMode();
 
@@ -235,8 +254,16 @@ export class VUport {
     }
   }
 
+  /** Undo setProjection(0): back to what the code computes, else to the middle. */
+  restoreProjection() {
+    const { uniforms, expressions } = this.spec.__sources ?? {};
+    if (uniforms?.projection || expressions?.asts.projection) this._overrides.delete("projection");
+    else this.setProjection(0.5);
+  }
+
   setClipPlanes(near, far, { emit = false } = {}) {
     const cam = this.spec.camera;
+    this._overrides.add("projection");
 
     if (Number.isFinite(Number(near))) {
       cam.projection[0] = Number(near);
@@ -340,7 +367,18 @@ export class VUport {
   update(newSpec = {}, { emit = false, resetHome = false } = {}) {
     this.spec = this._mergeSpec(this.spec, newSpec);
 
-    this._applyDynamicSources();
+    if (newSpec?.__sources) {
+      this._overrides.clear();
+      this._lastValues.clear();
+      this.program.setProgram(newSpec.__sources.expressions ?? null);
+    } else {
+      for (const [prop, group, key] of VIEWPORT_VALUES) {
+        if (newSpec?.[group]?.[key] ?? newSpec?.[key]) this._overrides.add(prop);
+      }
+    }
+    const overrides = new Set(this._overrides);
+
+    this._applyUniformSources();
     this._normalizeCamera();
     this._normalizeShading();
 
@@ -358,7 +396,7 @@ export class VUport {
       this.snapshotCameraHome();
     }
 
-    // Keep facade coherent.
+    // Keep facade coherent. Its setters count as moves by hand; this is not one.
     const cam = this.spec.camera;
     const sh = this.spec.shading;
 
@@ -379,6 +417,7 @@ export class VUport {
       diffuseColor: sh.diffuseColor,
       doubleSided: sh.doubleSided,
     });
+    this._overrides = overrides;
 
     if (emit) {
       this.emitCameraState();
@@ -409,6 +448,7 @@ export class VUport {
   }
 
   destroy() {
+    this.program.destroy();
     for (const buf of this._cameraAll ?? []) { try { buf.destroy(); } catch { } }
     this._cameraAll = [];
     this._cameraFree = [];
@@ -571,152 +611,32 @@ export class VUport {
     return out;
   }
 
-  _applyDynamicSources() {
-    const sources = this.spec?.__sources;
-    if (!sources) return;
-
-    const cam = this.spec.camera;
-    const sh = this.spec.shading;
-
-    const eye = this._resolveDynamicVec3(sources.camera?.eye, cam.eye);
-    const target = this._resolveDynamicVec3(sources.camera?.target, cam.target);
-    const up = this._resolveDynamicVec3(sources.camera?.up, cam.up);
-    const projection = this._resolveDynamicVec3(sources.camera?.projection, cam.projection);
-
-    if (eye) cam.eye = eye;
-    if (target) cam.target = target;
-    if (up) cam.up = up;
-    if (projection) cam.projection = projection;
-
-    const background = this._resolveDynamicVec3(sources.shading?.background, sh.background);
-    const lightDir = this._resolveDynamicVec3(sources.shading?.lightDir, sh.lightDir);
-    const ambientColor = this._resolveDynamicVec3(sources.shading?.ambientColor, sh.ambientColor);
-    const diffuseColor = this._resolveDynamicVec3(sources.shading?.diffuseColor, sh.diffuseColor);
-
-    if (background) sh.background = background;
-    if (lightDir) sh.lightDir = lightDir;
-    if (ambientColor) sh.ambientColor = ambientColor;
-    if (diffuseColor) sh.diffuseColor = diffuseColor;
+  /** Values with a uniform in them, as the uniform is now. */
+  _applyUniformSources() {
+    const uniforms = this.spec.__sources?.uniforms;
+    if (!uniforms) return;
+    const getUniform = (name) => this.utomata?.getUniformVec3?.(name) ?? null;
+    for (const [prop, group, key] of VIEWPORT_VALUES) {
+      if (!uniforms[prop] || this._overrides.has(prop)) continue;
+      const value = plainValue(uniforms[prop], getUniform);
+      if (value) this.spec[group][key] = value;
+    }
   }
 
-  _resolveDynamicVec3(source, currentFallback = [0, 0, 0]) {
-    if (!source || !source.ast) return null;
-
-    const fallback = Array.isArray(source.fallback)
-      ? source.fallback
-      : Array.isArray(currentFallback)
-        ? currentFallback
-        : [0, 0, 0];
-
-    return this._evalViewportVec3(source.ast, fallback, 3);
+  /** Values that ViewportProgram computed, for controllers and readouts. */
+  _receiveValues(values) {
+    for (const [prop, group, key] of VIEWPORT_VALUES) {
+      const value = values.get(prop);
+      if (!value) continue;
+      this._lastValues.set(prop, value);
+      if (!this._overrides.has(prop)) this.spec[group][key] = [...value];
+    }
   }
 
-  // Resolve a `#A[x,y]` lookup node to its latest-available cell value via the
-  // async field-sample cache. Coords must be literal numbers (CPU-side, not
-  // WGSL expressions). Returns the cell vec (or null if unresolved / not yet
-  // landed). Registers the cell with the cache on first access.
-  _resolveViewportCellLookup(node) {
-    if (!node || node.type !== "lookup" || !node.fieldName) return null;
-    const lit = (n) => {
-      if (!n || n.type !== "scalar") return null;
-      const v = Number(n.value);
-      return Number.isFinite(v) ? v : null;
-    };
-    const coords = Array.isArray(node.coords) ? node.coords : [];
-    const x = lit(coords[0]);
-    const y = lit(coords[1]);
-    if (x === null || y === null) return null; // non-literal coords: unresolvable here
-    const cell = this.utomata?.fieldSampleCache?.get(node.fieldName, x, y);
-    return Array.isArray(cell) ? cell : null;
-  }
-
-  _evalViewportVec3(node, fallback = [0, 0, 0], dim = 3) {
-    if (!node || typeof node.type !== "string") return fallback.slice(0, dim);
-
-    if (node.type === "lookup") {
-      const cell = this._resolveViewportCellLookup(node);
-      if (!Array.isArray(cell)) return fallback.slice(0, dim);
-      const swizzle = typeof node.swizzle === "string" ? node.swizzle : "";
-      const out = [];
-      for (let i = 0; i < dim; i++) {
-        const channel = swizzle[i] || swizzle[swizzle.length - 1] || ["x", "y", "z"][i] || "z";
-        const index = channel === "y" ? 1 : channel === "z" ? 2 : 0;
-        const n = Number(cell[index] ?? fallback[i] ?? 0);
-        out.push(Number.isFinite(n) ? n : fallback[i] ?? 0);
-      }
-      return out;
-    }
-
-    if (node.type === "identifier" && typeof node.name === "string" && node.name.startsWith("$")) {
-      const value = this.utomata?.getUniformVec3?.(node.name.slice(1));
-      if (!Array.isArray(value)) return fallback.slice(0, dim);
-
-      const swizzle = typeof node.swizzle === "string" ? node.swizzle : "";
-      const out = [];
-      for (let i = 0; i < dim; i++) {
-        const channel = swizzle[i] || swizzle[swizzle.length - 1] || ["x", "y", "z"][i] || "z";
-        const index = channel === "y" ? 1 : channel === "z" ? 2 : 0;
-        const n = Number(value[index] ?? fallback[i] ?? 0);
-        out.push(Number.isFinite(n) ? n : fallback[i] ?? 0);
-      }
-      return out;
-    }
-
-    if (node.type !== "vector" || !Array.isArray(node.elements)) {
-      return fallback.slice(0, dim);
-    }
-
-    const out = [];
-    let last = fallback[0] ?? 0;
-
-    for (let i = 0; i < dim; i++) {
-      const el = node.elements[i];
-
-      if (el && el.type === "vector") {
-        const inner = this._evalViewportVec3(el, [last], 1);
-        last = inner[0];
-        out.push(last);
-      } else if (el) {
-        last = this._evalViewportScalar(el, last);
-        out.push(last);
-      } else {
-        out.push(last);
-      }
-    }
-
-    return out;
-  }
-
-  _evalViewportScalar(node, fallback = 0) {
-    if (!node || typeof node.type !== "string") return fallback;
-
-    if (node.type === "scalar") {
-      const n = Number(node.value);
-      return Number.isFinite(n) ? n : fallback;
-    }
-
-    if (node.type === "lookup") {
-      const cell = this._resolveViewportCellLookup(node);
-      if (!Array.isArray(cell)) return fallback;
-      const swizzle = typeof node.swizzle === "string" ? node.swizzle : "x";
-      const channel = swizzle[0] || "x";
-      const index = channel === "y" ? 1 : channel === "z" ? 2 : 0;
-      const n = Number(cell[index] ?? fallback);
-      return Number.isFinite(n) ? n : fallback;
-    }
-
-    if (node.type === "identifier" && typeof node.name === "string" && node.name.startsWith("$")) {
-      const value = this.utomata?.getUniformVec3?.(node.name.slice(1));
-      if (!Array.isArray(value)) return fallback;
-
-      const swizzle = typeof node.swizzle === "string" ? node.swizzle : "x";
-      const channel = swizzle[0] || "x";
-      const index = channel === "y" ? 1 : channel === "z" ? 2 : 0;
-      const n = Number(value[index] ?? fallback);
-      return Number.isFinite(n) ? n : fallback;
-    }
-
-    return fallback;
+  /** True while the code moves the camera: it can differ from the last pose a controller saw. */
+  followsCode() {
+    const { uniforms, expressions } = this.spec.__sources ?? {};
+    return POSE.some((p) => (uniforms?.[p] || expressions?.asts[p]) && !this._overrides.has(p));
   }
 
   _normalizeCamera() {
@@ -1056,7 +976,7 @@ export class VUport {
 
     const depthTexture = this._depthFor(encoder, width, height);
 
-    this._applyDynamicSources();
+    this._applyUniformSources();
     this._normalizeCamera();
     this._normalizeShading();
 
@@ -1073,7 +993,12 @@ export class VUport {
     // the formations' camera bind-group caches hit instead of rebuilding.
     // ---------------------------------------------------------------------------
 
-    const renderCameraBuffer = this._leaseCameraBuffer(encoder);
+    const computed = this.program.encode(encoder, {
+      spec: this.spec,
+      aspect: width / height,
+      isLive: (prop) => !this._overrides.has(prop),
+    });
+    const renderCameraBuffer = computed ?? this._leaseCameraBuffer(encoder);
 
     const sh = this.spec?.shading || this._makeDefaultSpec().shading;
 
@@ -1107,7 +1032,7 @@ export class VUport {
       eye
     );
 
-    this.device.queue.writeBuffer(renderCameraBuffer, 0, tmp);
+    if (!computed) this.device.queue.writeBuffer(renderCameraBuffer, 0, tmp);
 
     // ---------------------------------------------------------------------------
     // Render pass
@@ -1137,6 +1062,10 @@ export class VUport {
         depthStoreOp: "store",
       },
     });
+
+    if (computed && clear && this.spec.__sources.expressions.asts.background) {
+      this.program.drawBackground(pass, computed, { colorFormat: attachmentFormat, depthFormat: this.depthFormat });
+    }
 
     const formations = this.utomata.listFormations();
 

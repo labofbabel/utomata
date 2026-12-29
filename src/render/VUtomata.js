@@ -140,13 +140,13 @@ export class VUtomata {
     this.activeController = null;
 
     if (this.controllerMode === "ORBIT") {
-      vp.setProjection?.(0.5);
+      vp.restoreProjection?.();
       this.activeController = new OrbitController(vp, this.canvas, {
         rotateSpeed: 0.005,
         zoomSpeed: 0.001,
       });
     } else if (this.controllerMode === "FLY") {
-      vp.setProjection?.(0.5);
+      vp.restoreProjection?.();
       this.activeController = new FlyController(vp, this.canvas, {
         moveSpeed: 2.0,
         lookSpeed: 0.006,

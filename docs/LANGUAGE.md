@@ -308,9 +308,11 @@ Identifiers available inside a formation's expressions.
 
 Declared inside a `^viewport { … }` block. `projection` is `(near, far, fov)`; a fov of `0` selects orthographic projection, nonzero selects perspective.
 
-### Viewport values
+### Viewport expressions
 
-Fixed values, set once in the `^viewport { … }` block. Not re-evaluated as the program runs.
+One value for the whole viewport, evaluated each time it is drawn, e.g. `look = mlt(#A[0, 0], 0.02)`. There is no cell to compute for, so `C` is not available, a lookup names its cell in `[ ]`, and a reducer its region. A viewport cannot read another viewport.
+
+Moving the camera by hand takes over from `position`, `look` and `up` until the view is reset.
 
 | Property | Default | Description |
 | --- | --- | --- |
@@ -333,7 +335,15 @@ A `@on(…)` predicate compares runtime state. The accepted vocabulary:
 | --- | --- | --- |
 | Field step property | `step` | `==` |
 | Global clock identifiers | `step`, `tick` | `==` |
-| Single-cell components | `x`, `y`, `z` | `<`, `>` |
+| Single cell, `#A[x, y].x > 0.5` | `x`, `y`, `z` | `<`, `>` |
+
+### Timing
+
+Conditions are tested once per step, after the step has finished and all of them on the same state. The actions then run in source order, before the next step begins. So the delay is always the same, whatever the condition, the speed or the kind of run: a condition that becomes true on step `N` has its effect on step `N + 1`. After `set(#A)`, step `N + 1` shows the seed, other fields read the seed on it too, and `run` starts from the step after it.
+
+- A condition on a cell or `step == N` fires once, when it becomes true, and again only after it has been false. `step % N == P` fires on every matching step.
+- A cell is compared as the 32-bit number it holds. A field with a coarser format rounds first: `0.5` in a `U8` field is `0.50196`, which is `> 0.5`. Put the threshold between two values the field can hold, as in `> 9.5` for a count that should reach 10.
+- Testing a cell makes the program wait for the GPU after each step. This costs time, never accuracy.
 
 ### Actions
 

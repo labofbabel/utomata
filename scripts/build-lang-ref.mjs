@@ -146,11 +146,11 @@ function modeTables(entity, heading, blurb) {
    }
 }
 
-function propertySections(entity, label, declaredIn) {
+function propertySections(entity, label, declaredIn, expressions = "Evaluated for every element, on every step.") {
    valueTable(entity, ["vec", "int"], `${label} values`,
       `Fixed values, set once in the ${declaredIn} block. Not re-evaluated as the program runs.`);
    valueTable(entity, ["expr"], `${label} expressions`,
-      "Evaluated for every element, on every step.");
+      expressions);
    modeTables(entity, `${label} modes`,
       "Each of these takes one of a fixed set of values. The default applies when the property is omitted.");
 }
@@ -281,7 +281,8 @@ push("## Viewports");
 blank();
 push("Declared inside a `^viewport { … }` block. `projection` is `(near, far, fov)`; a fov of `0` selects orthographic projection, nonzero selects perspective.");
 blank();
-propertySections("viewport", "Viewport", "`^viewport { … }`");
+propertySections("viewport", "Viewport", "`^viewport { … }`",
+   "One value for the whole viewport, evaluated each time it is drawn, e.g. `look = mlt(#A[0, 0], 0.02)`. There is no cell to compute for, so `C` is not available, a lookup names its cell in `[ ]`, and a reducer its region. A viewport cannot read another viewport.\n\nMoving the camera by hand takes over from `position`, `look` and `up` until the view is reset.");
 
 // ===== Triggers =====
 push("## Triggers");
@@ -294,9 +295,17 @@ table(["Predicate", "Tokens", "Operators"],
    [
       ["Field step property", predicatesByRole("fieldProp"), predicatesByRole("operator")],
       ["Global clock identifiers", predicatesByRole("clockIdent"), predicatesByRole("operator")],
-      ["Single-cell components", predicatesByRole("cellComponent"), predicatesByRole("cellOperator")],
+      ["Single cell, `#A[x, y].x > 0.5`", predicatesByRole("cellComponent"), predicatesByRole("cellOperator")],
    ].filter(([, t]) => t.length).map(([label, t, ops]) => [label, t.map(code).join(", "), ops.map(code).join(", ")]));
 
+push("### Timing");
+blank();
+push("Conditions are tested once per step, after the step has finished and all of them on the same state. The actions then run in source order, before the next step begins. So the delay is always the same, whatever the condition, the speed or the kind of run: a condition that becomes true on step `N` has its effect on step `N + 1`. After `set(#A)`, step `N + 1` shows the seed, other fields read the seed on it too, and `run` starts from the step after it.");
+blank();
+push("- A condition on a cell or `step == N` fires once, when it becomes true, and again only after it has been false. `step % N == P` fires on every matching step.");
+push("- A cell is compared as the 32-bit number it holds. A field with a coarser format rounds first: `0.5` in a `U8` field is `0.50196`, which is `> 0.5`. Put the threshold between two values the field can hold, as in `> 9.5` for a count that should reach 10.");
+push("- Testing a cell makes the program wait for the GPU after each step. This costs time, never accuracy.");
+blank();
 push("### Actions");
 blank();
 push("Actions a trigger may dispatch when its condition is met.");

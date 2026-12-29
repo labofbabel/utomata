@@ -38,7 +38,6 @@ import { UtoCompiler } from "../compiler/UtoCompiler.js";
 import { Formation } from "./Formation.js";
 import { Field } from './Field.js';
 import { Scheduler } from './Scheduler.js';
-import { FieldSampleCache } from './FieldSampleCache.js';
 import { DataStream, STREAM_KIND } from './DataStream.js';
 import { VUtomata } from '../render/VUtomata.js';
 import { VUport } from '../render/VUport.js';
@@ -193,11 +192,6 @@ export class UtomataOrchestrator {
 
 
     this.reader = null;
-
-    // Single-cell field-value cache for triggers/viewports. Async, last-
-    // available; refreshed once per tick by the scheduler. Separate from the
-    // (synchronous, multi-cell) batch reader — see FieldSampleCache.
-    this.fieldSampleCache = new FieldSampleCache(this);
 
     // [PROFILER] Always present, off by default. Enable with utomata.profiler.enable().
     this.profiler = new UtoProfiler(this);
@@ -896,8 +890,17 @@ export class UtomataOrchestrator {
       for (const st of this.streams.values()) if (st.source) st.pumpLive();
     }
 
-    const encoder = this.device.createCommandEncoder();
-    const ticksToRun = this.scheduler ? this.scheduler.encodeDueTicksForFrame(encoder, timeMs) : 0;
+    let encoder = this.device.createCommandEncoder();
+    const submitAndRenew = () => {
+      this.queue.submit([encoder.finish()]);
+      this._releaseEncoderLeases(encoder);
+      return (encoder = this.device.createCommandEncoder());
+    };
+    const ticksToRun = this.scheduler ? this.scheduler.encodeDueTicksForFrame(encoder, timeMs, submitAndRenew) : 0;
+    if (this.scheduler?.needsSettle()) {
+      submitAndRenew();   // its triggers wait for a copy: not behind the drawing
+      this._settleAndCatchUp();
+    }
     const timeSeconds = timeMs * 0.001;
 
     let rendered = false;
@@ -938,6 +941,22 @@ export class UtomataOrchestrator {
     this._emitFrameEvent?.("frame.render", { timeMs, timeSeconds });
     __profFrame?.end({ ticksToRun, rendered });
     return ticksToRun;
+  }
+
+  /**
+   * Evaluate the triggers of the tick just submitted, then run the ticks that
+   * waited for them, one by one. With clock: "manual" only the host runs ticks.
+   */
+  async _settleAndCatchUp() {
+    const s = this.scheduler;
+    await s.settle();
+    while (this.clock !== "manual" && !this._destroyed && !this._deviceLost && s.canRunOwedTick()) {
+      const encoder = this.device.createCommandEncoder({ label: "owed tick" });
+      s.encodeOwedTick(encoder);
+      this.queue.submit([encoder.finish()]);
+      this._releaseEncoderLeases(encoder);
+      await s.settle();
+    }
   }
 
   /**
@@ -1107,6 +1126,8 @@ export class UtomataOrchestrator {
   // will now throw — fix it to use the scheduler/Utomata facade above.
 
   async step() {
+    await this.scheduler.settle();   // a realtime tick may still wait for its cells
+    if (this._destroyed) return false;
     const encoder = this.device.createCommandEncoder();
 
     // Encode simulation work FIRST.
@@ -1134,6 +1155,8 @@ export class UtomataOrchestrator {
     if (!submitted) {
       return false;
     }
+    await this.scheduler.settle();
+    if (this._destroyed) return false;
 
     // Manual step does not necessarily need to block on GPU completion,
     // but if you want readbacks to resolve immediately, wait and flush.
@@ -1224,6 +1247,10 @@ export class UtomataOrchestrator {
     for (const formation of this.listFormations?.() ?? []) {
       const deps = formation.program?.fieldDeps ?? [];
       for (const dep of deps) sampled.add(dep);
+    }
+
+    for (const viewport of this.viewports.values()) {
+      for (const dep of viewport.program?.program?.dependencies ?? []) sampled.add(dep);
     }
 
     for (const field of this.listFields?.({ includeInternal: true }) ?? []) {
@@ -1739,6 +1766,7 @@ export class UtomataOrchestrator {
       const wasCanvasViewport = this.getCanvasViewport?.() === name;
 
       existing.update(cfg, { resetHome: true });
+      this._scheduleSampledFlagsRefresh();
       existing.setViewportProps?.(cfg.props || {});
 
       if (wasCanvasViewport) {
@@ -1752,6 +1780,7 @@ export class UtomataOrchestrator {
 
     const viewport = new VUport(this, name, cfg);
     this.viewports.set(name, viewport);
+    this._scheduleSampledFlagsRefresh();
 
     this._emitViewportChanged("created", name);
 
@@ -1826,6 +1855,7 @@ export class UtomataOrchestrator {
 
     const existed = this.viewports.delete(name);
     if (!existed) return false;
+    this._scheduleSampledFlagsRefresh();
 
     if (wasCanvasViewport) {
       this.renderer?.setCanvasViewport?.(DEFAULT_VIEWPORT_NAME, {
@@ -2208,6 +2238,11 @@ export class UtomataOrchestrator {
         if (!this.device) break;
         f.ensurePipeline(this.device, this.presentationFormat || "bgra8unorm");
         if (f.compilePromise) ps.push(f.compilePromise);
+      }
+
+      for (const vp of this.viewports?.values?.() ?? []) {
+        vp.program?.ensure();
+        if (vp.program?.promise) ps.push(vp.program.promise);
       }
 
       if (ps.length === 0) return;
@@ -2866,117 +2901,60 @@ export class UtomataOrchestrator {
 
 
 
-  async _submitCommandEncoderSafely(encoder, options = {}) {
-    try {
-      return await this._submitCommandEncoderSafelyInner(encoder, options);
-    } finally {
-      // Submitted or rejected, the encoder's recorded commands are settled:
-      // per-render resources leased to it can be reused.
-      this._releaseEncoderLeases(encoder);
-    }
-  }
+  /**
+   * Submit `encoder` and report GPU errors. The submission itself happens
+   * before this returns, so GPU work keeps the order of the calls; only the
+   * verdict is awaited. @returns {Promise<boolean>} whether it was accepted
+   */
+  async _submitCommandEncoderSafely(encoder, { label = "command encoder", source = "Utomata" } = {}) {
+    const { device, queue } = this;   // destroy() clears both during the waits
+    if (!encoder || !device) return false;
 
-  async _submitCommandEncoderSafelyInner(encoder, {
-    label = "command encoder",
-    source = "Utomata",
-  } = {}) {
-    if (!encoder) return false;
+    // Run `fn` in an error scope of its own; no wait between push and pop.
+    const scoped = (fn) => {
+      device.pushErrorScope("validation");
+      let thrown = null;
+      try { fn(); } catch (err) { thrown = err; }
+      return { thrown, verdict: device.popErrorScope() };
+    };
 
     let commandBuffer = null;
-
-    // Scope command-buffer finish errors.
-    this.device.pushErrorScope("validation");
-
-    try {
-      commandBuffer = encoder.finish();
-    } catch (err) {
-      const payload = {
-        kind: "webgpu-command-encoding",
-        severity: "error",
-        phase: "commandEncoder.finish",
-        label,
-        message: err?.message || String(err),
-        stack: err?.stack,
-      };
-
-      this._emitSystemEvent?.("gpu.diagnostic", payload, { source });
-      console.warn(`[Utomata] ${label} finish failed: ${payload.message}`, payload);
-
-      try { await this.device.popErrorScope(); } catch (_) { }
-
-      return false;
+    const phases = [
+      ["webgpu-command-encoding", "commandEncoder.finish", "command encoding", scoped(() => { commandBuffer = encoder.finish(); })],
+    ];
+    if (commandBuffer) {
+      phases.push(["webgpu-submit", "queue.submit", "submit", scoped(() => queue.submit([commandBuffer]))]);
     }
+    // Submitted or rejected, the encoder's recorded commands are settled:
+    // per-render resources leased to it can be reused.
+    this._releaseEncoderLeases(encoder);
 
-    const finishError = await this.device.popErrorScope();
+    const verdicts = await Promise.all(phases.map(([, , , { verdict }]) => verdict.catch(() => null)));
 
-    if (finishError) {
+    for (let i = 0; i < phases.length; i++) {
+      const [kind, phase, what, { thrown }] = phases[i];
+      const error = thrown ?? verdicts[i];
+      if (!error) continue;
+      if (this._destroyed) return false;
+
+      const message = error.message || String(error);
       const payload = {
-        kind: "webgpu-command-encoding",
+        kind,
         severity: "error",
-        phase: "commandEncoder.finish",
-        label,
-        message: finishError.message,
-        errorType: finishError.constructor?.name || "GPUValidationError",
-      };
-
-      this._emitSystemEvent?.("gpu.diagnostic", payload, { source });
-      console.warn(`[Utomata] ${label} command encoding rejected: ${payload.message}`, payload);
-
-      return false;
-    }
-
-    // Scope submit errors too, so queue.submit does not fall through to uncaptured.
-    this.device.pushErrorScope("validation");
-
-    try {
-      this.queue.submit([commandBuffer]);
-    } catch (err) {
-      const payload = {
-        kind: "webgpu-submit",
-        severity: "error",
-        phase: "queue.submit",
-        label,
-        message: err?.message || String(err),
-        stack: err?.stack,
-      };
-
-      this._emitSystemEvent?.("gpu.diagnostic", payload, { source });
-      console.warn(`[Utomata] ${label} submit failed: ${payload.message}`, payload);
-
-      try { await this.device.popErrorScope(); } catch (_) { }
-
-      return false;
-    }
-
-    const submitError = await this.device.popErrorScope();
-
-    if (submitError) {
-      const message = submitError.message || String(submitError);
-
-      const payload = {
-        kind: "webgpu-submit",
-        severity: "error",
-        phase: "queue.submit",
+        phase,
         label,
         message,
-        errorType: submitError.constructor?.name || "GPUValidationError",
+        ...(thrown ? { stack: thrown.stack } : { errorType: error.constructor?.name || "GPUValidationError" }),
         secondary: this._isSecondaryWebGPUError?.(message) ?? false,
       };
-
       this._emitSystemEvent?.("gpu.diagnostic", payload, { source });
-
-      if (payload.secondary) {
-        console.debug(`[Utomata] ${label} secondary submit error: ${message}`, payload);
-      } else {
-        console.warn(`[Utomata] ${label} submit rejected: ${message}`, payload);
-      }
-
-      return false;
+      const log = payload.secondary ? console.debug : console.warn;
+      log(`[Utomata] ${label} ${what} ${thrown ? "failed" : "rejected"}: ${message}`, payload);
+      return false;   // a bad encoding makes the submit fail too: one report
     }
 
     return true;
   }
-
 
 }
 

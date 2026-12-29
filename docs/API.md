@@ -103,6 +103,40 @@ possible with no rendering, and resolves when done. DSL `emit()`, `flush()`,
 rate, draws the canvas if there is one, and submits. `runBatch()` is
 independent of both clocks.
 
+### Triggers on cells
+
+A trigger on a cell, such as `@t(#A[0, 0].x > 1)`, acts after the step whose
+value it saw and before the next one. This holds for `runBatch()`, `stepOnce()`
+and both clocks, so the same program gives the same steps in all of them. The
+picture may show the step that met the condition; it is a step like any other.
+
+To keep this, the engine waits for the GPU after each step while such a trigger
+is enabled. The wait depends on the browser or runtime, not on the number of
+triggers, and is added to the time of the step:
+
+| Measured on an Apple M1 Max | Wait per step | Clock rate reached |
+|---|---|---|
+| Chromium | about 0.5 ms | 1000 steps per second |
+| Deno | about 14 ms | 70 steps per second |
+
+If the clock is set faster than this, it runs slower instead of skipping a
+test. Two limits follow:
+
+- With `clock: "manual"`, `tick()` runs at most one step. A host that needs more
+  steps per frame uses `stepOnce()` or `runBatch()`.
+- If a cell cannot be read, `runBatch()` ends with `ok: false` and an `error`.
+  In realtime the step's triggers are skipped, with a warning in the console.
+
+`disableTrigger()` lifts the wait. `step` conditions never need it.
+
+### Viewports driven by expressions
+
+A viewport property with an expression is evaluated as the picture is drawn, so
+the picture shows the current values. Its result comes back to JavaScript a
+little later: `getActiveCameraState()` and the `viewport.camera` event follow the
+picture by a frame or more. Moving the camera by hand overrides `position`,
+`look` and `up` until the view is reset or the viewport's code changes.
+
 ## Method reference
 
 Methods marked † are mostly called by `compile()`; hosts rarely need them.

@@ -10,6 +10,9 @@
 
 import { DEFAULT_FIELD_NAME, THUMBNAIL_FIELD_NAME } from "../lang/UtoLexicon.js";
 
+/** A trigger's cell, as a key: the same cell of the same field is read once. */
+const cellKey = (p) => `${p.source}|${p.coords.x}|${p.coords.y}`;
+
 export class Scheduler {
   constructor(utomata, opts = {}) {
     this.utomata = utomata;
@@ -63,6 +66,14 @@ export class Scheduler {
     // offline loop breaks on it; the realtime loop idles (running=false). Set by
     // DSL halt() or the supervisory facade halt(). Cleared only by resume().
     this._haltRequested = false;
+
+    // A trigger on a cell, `@t(#A[x,y].x > v)`, needs a value from the GPU. The
+    // tick's encoder copies the cells; the triggers are evaluated when the copy
+    // arrives, and no tick runs before that. So a trigger always acts between
+    // the tick it reads and the next one. See step() and settle().
+    this._settling = null;      // { tick, simTimeSeconds, record, promise }
+    this._cellValues = null;    // Map(key → value) for the evaluation under way
+    this._owedTicks = 0;        // due ticks that wait for the copy
   }
 
   /**
@@ -76,6 +87,7 @@ export class Scheduler {
     this._haltRequested = true;
     this.running = false;
     this.simAccumulator = 0;
+    this._owedTicks = 0;
     this.lastSimFrameTimeMs = null;
     this._emitSystem("scheduler.halted", { reason, tick: this.tick });
   }
@@ -113,6 +125,7 @@ export class Scheduler {
 
     this.running = false;
     this.simAccumulator = 0;
+    this._owedTicks = 0;
     this.lastSimFrameTimeMs = null;
 
     if (wasRunning) {
@@ -148,10 +161,9 @@ export class Scheduler {
     this._clockStarted = false;
     this.resetTriggerState();
 
-    // Drop stale field-cell samples so a `#A[x,y]` trigger/viewport doesn't
-    // react to a pre-reset value before a fresh one lands (the reset
-    // "double-click" bug).
-    this.utomata?.fieldSampleCache?.invalidate?.();
+    // Triggers must not act on cells read before the reset.
+    this._settling = null;
+    this._owedTicks = 0;
   }
 
   set(field = null) {
@@ -205,24 +217,119 @@ export class Scheduler {
 
     this._clockStarted = true; // frameIndex was 0 for the first frame
     this.tick = frameIndex; // scheduler.tick == index of the frame just computed
-    this.evaluateTriggersAfterTick(this.tick, simTimeSeconds, encoder);
 
-    // Kick async, last-available single-cell readbacks for any registered
-    // trigger/viewport samples. Fire-and-forget: never awaited, so it doesn't
-    // block realtime or offline stepping. See FieldSampleCache.
-    this.utomata?.fieldSampleCache?.refresh();
+    const cells = this._triggerCells();
+    if (cells.length) {
+      // Every trigger waits, not only those on cells, to keep source order.
+      const record = this.utomata.reader.recordCells(encoder, cells);
+      this._settling = { tick: this.tick, simTimeSeconds, record, promise: null };
+    } else {
+      this.evaluateTriggersAfterTick(this.tick, simTimeSeconds, encoder);
+    }
 
     __profStep?.end({ tick: this.tick, fields: this.utomata?.fields?.size ?? 0 });
   }
 
-  encodeDueTicksForFrame(encoder, timeMs) {
-    const ticksToRun = this.getTicksForFrame(timeMs);
+  /** The cells that enabled triggers compare, each once. */
+  _triggerCells() {
+    const cells = new Map();
+    for (const { name, def } of this.utomata.listTriggers()) {
+      const p = def?.predicate;
+      if (p?.kind !== "fieldCell" || this.triggerEnabled.get(name) === false) continue;
+      const field = this.getFieldByTriggerRef(p.source);
+      const key = cellKey(p);
+      if (field) cells.set(key, { key, field, x: p.coords.x, y: p.coords.y });
+    }
+    return [...cells.values()];
+  }
+
+  /** True after a step() whose triggers still need settle(). */
+  needsSettle() {
+    return this._settling !== null && this._settling.promise === null;
+  }
+
+  /**
+   * Evaluate the triggers of a tick that read cells. Call it after submitting
+   * the encoder given to step(). Resolves at once when there is nothing to do.
+   */
+  settle() {
+    const s = this._settling;
+    if (!s) return Promise.resolve();
+    s.promise ??= (async () => {
+      let values = null;
+      try {
+        values = s.record ? await this.utomata.reader.takeCells(s.record) : new Map();
+      } catch (err) {
+        if (!this.utomata?._destroyed && !this.utomata?._deviceLost) {
+          console.warn("[Scheduler] could not read the cells of this tick's triggers:", err);
+          if (this._offline && this._settling === s) {
+            this._settling = null;
+            throw err;   // a batch must not go on without them
+          }
+        }
+      }
+      if (this._settling !== s) return;   // reset meanwhile
+      this._settling = null;
+      if (!values || this.utomata?._destroyed) return;
+      this._cellValues = values;
+      try {
+        this.evaluateTriggersAfterTick(s.tick, s.simTimeSeconds);
+      } finally {
+        this._cellValues = null;
+      }
+    })();
+    return s.promise;
+  }
+
+  /**
+   * With a trigger on a cell, one tick at a time: the rest is owed, and runs
+   * as soon as the triggers have been evaluated (see Utomata's tick()).
+   */
+  _limitToOneTick(due) {
+    const max = this.utomata?.clock === "manual" ? 1 : this.maxTicksPerFrame;
+    const total = this._owedTicks + due;
+    if (this._settling) {
+      this.settle();
+      this._owedTicks = Math.min(total, max);
+      return 0;
+    }
+    const run = Math.min(total, 1);
+    this._owedTicks = Math.min(total - run, max);
+    return run;
+  }
+
+  /** Whether a tick is owed and can run now. */
+  canRunOwedTick() {
+    return this._owedTicks > 0 && this.running && !this._offline && !this._settling &&
+      !this.utomata?.isBaselinePending?.();
+  }
+
+  /** Encode one owed tick. */
+  encodeOwedTick(encoder) {
+    this._owedTicks -= 1;
+    const startTick = this.tick;
+    this.step(encoder);
+    this.utomata?._emitFrameEvent?.('frame.ticks', {
+      ticksToRun: 1, startTick, endTick: this.tick, timeMs: this.lastSimFrameTimeMs,
+    }, { source: 'Scheduler' });
+  }
+
+  /**
+   * Encode the ticks due at `timeMs`. Uniform writes land before a submitted
+   * encoder runs, so ticks that share one would all read the last `step`:
+   * `next(encoder)` submits it and returns a new one for the following tick.
+   */
+  encodeDueTicksForFrame(encoder, timeMs, next = (e) => e) {
+    let ticksToRun = this.getTicksForFrame(timeMs);
+    if (this._settling || this._triggerCells().length) ticksToRun = this._limitToOneTick(ticksToRun);
+    else this._owedTicks = 0;
 
     if (ticksToRun <= 0) return 0;
 
     const startTick = this.tick;
 
     for (let i = 0; i < ticksToRun; i++) {
+      if (i > 0) encoder = next(encoder);
       this.step(encoder);
     }
 
@@ -499,6 +606,9 @@ export class Scheduler {
 
   evaluateTriggersAfterTick(tick, simTimeSeconds, encoder) {
     const triggers = this.utomata.listTriggers();
+    // Test every condition before acting: a trigger that resets a field must
+    // not change what the next one sees.
+    const due = [];
 
     for (const record of triggers) {
       const name = record.name;
@@ -521,11 +631,11 @@ export class Scheduler {
 
       if (isPeriodic ? !isActive : (!isActive || wasActive)) continue;
 
-      const actions = Array.isArray(trigger.actions) ? trigger.actions : [];
+      if (Array.isArray(trigger.actions)) due.push(...trigger.actions);
+    }
 
-      for (const action of actions) {
-        this.executeTriggerAction(action, { encoder, tick, simTimeSeconds });
-      }
+    for (const action of due) {
+      this.executeTriggerAction(action, { encoder, tick, simTimeSeconds });
     }
   }
 
@@ -553,17 +663,16 @@ export class Scheduler {
     if (!predicate || typeof predicate !== "object") return false;
 
     // Single-cell field-value predicate: #A[x,y].component < | > value.
-    // Reads the latest-available cell value from the async cache (registers it
-    // on first access). Returns false until a value has landed.
+    // The value is the one after the tick being evaluated (see settle()).
     if (predicate.kind === "fieldCell") {
-      const cache = this.utomata?.fieldSampleCache;
-      if (!cache) return false;
-      const cell = cache.get(predicate.source, predicate.coords.x, predicate.coords.y);
+      const cell = this._cellValues?.get(cellKey(predicate));
       if (!Array.isArray(cell)) return false;
       const idx = predicate.component === "y" ? 1 : predicate.component === "z" ? 2 : 0;
-      const c = Number(cell[idx] ?? 0);
-      if (!Number.isFinite(c)) return false;
-      return predicate.op === "<" ? c < predicate.value : c > predicate.value;
+      // Cells hold 32-bit numbers: compare with the threshold as one, or a cell
+      // set to 0.1 is "> 0.1". NaN is neither above nor below anything.
+      const c = Math.fround(cell[idx]);
+      const threshold = Math.fround(predicate.value);
+      return predicate.op === "<" ? c < threshold : c > threshold;
     }
 
     let value;
@@ -837,6 +946,8 @@ export class Scheduler {
     // the rest of the run. Awaiting here costs nothing once compiled.
     await u?.whenBaselineReady?.();
 
+    await this.settle();   // a realtime tick may still be waiting for its cells
+
     this.running = true;
     this._offline = true; // enables DSL emit/flush/end enqueue + drain
 
@@ -927,6 +1038,7 @@ export class Scheduler {
             return true;
           })();
 
+      if (u._destroyed) return this._destroyedBatchResult(i, captureIndex);
       if (!submitted) {
         this.running = wasRunning;
         this._offline = false;
@@ -939,6 +1051,21 @@ export class Scheduler {
           error: `GPU submission failed during offline tick ${this.tick}`,
         };
       }
+
+      try {
+        await this.settle();   // queues the actions of triggers on cells
+      } catch (err) {
+        this.running = wasRunning;
+        this._offline = false;
+        return {
+          ticks: i + 1,
+          captures: captureIndex,
+          finalTick: this.tick,
+          ok: false,
+          error: `Could not read the cells of the triggers on tick ${this.tick}: ${err?.message ?? err}`,
+        };
+      }
+      if (u._destroyed) return this._destroyedBatchResult(i + 1, captureIndex);
 
       // 5) Sync to the GPU only when needed: on a capture tick, on the
       // awaitEvery boundary (bounds in-flight work), or on the final tick.

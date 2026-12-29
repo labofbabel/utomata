@@ -124,6 +124,42 @@ export class UtoReader {
       return this._decodeCells(plan);
    }
 
+   /**
+    * Record copies of single cells into `encoder`, as they are at this point of
+    * it. Once it is submitted, takeCells() gives the values.
+    * @param {{ key: string, field: object, x: number, y: number }[]} wanted
+    */
+   recordCells(encoder, wanted) {
+      const plans = [];
+      for (const { key, field, x, y } of wanted) {
+         const plan = this._planRead(field, { cells: [[x, y]] }, "cells");
+         if (plan) plans.push({ ...plan, key });
+      }
+      if (!plans.length) return null;
+      const buffer = this.device.createBuffer({
+         label: "UtoReader/cells",
+         size: CELL_STRIDE * plans.length,
+         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      plans.forEach((plan, i) => this._recordCopies(encoder, { ...plan, buffer }, i * CELL_STRIDE));
+      return { buffer, plans };
+   }
+
+   /** The values recordCells() copied, by key. Waits for the GPU. */
+   async takeCells(record) {
+      const { buffer, plans } = record;
+      try {
+         await buffer.mapAsync(GPUMapMode.READ);
+         const bytes = new Uint8Array(buffer.getMappedRange().slice(0));
+         return new Map(plans.map((plan, i) => [
+            plan.key,
+            this._decodeCells({ ...plan, padded: bytes.subarray(i * CELL_STRIDE) }).samples[0].value,
+         ]));
+      } finally {
+         buffer.destroy();
+      }
+   }
+
    // ------------------------------------------------------------------------
    // Plan
    // ------------------------------------------------------------------------
@@ -239,14 +275,14 @@ export class UtoReader {
       }
    }
 
-   _recordCopies(encoder, plan) {
+   _recordCopies(encoder, plan, base = 0) {
       const { texture, width, height } = plan.target;
 
       if (plan.kind === "cells") {
          plan.cells.forEach((cell, i) => {
             encoder.copyTextureToBuffer(
                { texture, origin: { x: cell.x, y: cell.y, z: cell.z } },
-               { buffer: plan.buffer, offset: i * CELL_STRIDE, bytesPerRow: CELL_STRIDE, rowsPerImage: 1 },
+               { buffer: plan.buffer, offset: base + i * CELL_STRIDE, bytesPerRow: CELL_STRIDE, rowsPerImage: 1 },
                { width: 1, height: 1, depthOrArrayLayers: 1 },
             );
          });

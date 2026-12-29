@@ -567,14 +567,14 @@ export const UTO_SCHEMA = deepFreeze({
    },
 
    viewport: {
-      position:     { kind: "vec", dsl: ["position", "pos"], note: "camera position", tags: ["camera"] },
-      target:       { kind: "vec", dsl: ["look"], note: "camera look-at point", tags: ["camera"] },
-      up:           { kind: "vec", dsl: ["up"], note: "camera up vector", tags: ["camera"] },
-      projection:   { kind: "vec", dsl: ["projection", "proj"], note: "(near, far, fov); fov 0 = orthographic", tags: ["camera"] },
-      background:   { kind: "vec", dsl: ["background", "bg"], note: "background colour", tags: ["shading"] },
-      diffuseColor: { kind: "vec", dsl: ["light"], note: "key/diffuse light colour", tags: ["shading"] },
-      ambientColor: { kind: "vec", dsl: ["fill"], note: "ambient/fill light colour", tags: ["shading"] },
-      lightDir:     { kind: "vec", dsl: ["light_direction", "light_dir"], note: "directional light direction", tags: ["shading"] },
+      position:     { kind: "expr", dsl: ["position", "pos"], note: "camera position", tags: ["camera"] },
+      target:       { kind: "expr", dsl: ["look"], note: "camera look-at point", tags: ["camera"] },
+      up:           { kind: "expr", dsl: ["up"], note: "camera up vector", tags: ["camera"] },
+      projection:   { kind: "expr", dsl: ["projection", "proj"], note: "(near, far, fov); fov 0 = orthographic", tags: ["camera"] },
+      background:   { kind: "expr", dsl: ["background", "bg"], note: "background colour", tags: ["shading"] },
+      diffuseColor: { kind: "expr", dsl: ["light"], note: "key/diffuse light colour", tags: ["shading"] },
+      ambientColor: { kind: "expr", dsl: ["fill"], note: "ambient/fill light colour", tags: ["shading"] },
+      lightDir:     { kind: "expr", dsl: ["light_direction", "light_dir"], note: "directional light direction", tags: ["shading"] },
    },
 });
 
@@ -632,9 +632,8 @@ export const UTO_TRIGGERS = deepFreeze({
       clockIdents: ["step", "tick"],
       operators: ["=="],   // step/global predicates: equality only
 
-      // Single-cell field-value predicates, e.g. `#A[0,0].x > 0.2`. The cell
-      // value is read back asynchronously (FieldSampleCache, last-available),
-      // so coords are literal numbers and the comparison is a threshold.
+      // Single-cell field-value predicates, e.g. `#A[0,0].x > 0.2`. The scheduler
+      // copies the cell after each tick, so coords are literal numbers.
       cellComponents: ["x", "y", "z"],
       cellOperators: ["<", ">"],
    },

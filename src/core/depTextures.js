@@ -13,6 +13,39 @@
 // When the field changes kind, its readers recompile; until then the texture
 // no longer fits the old shader and must not be bound to it.
 
+import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
+
+/**
+ * Live properties of every field a program samples or reads metadata from.
+ * They are compiled into its shader, so they are part of its key.
+ */
+export function resolveSources(utomata, program) {
+   const { field: defaults } = UTO_DEFAULTS;
+   const out = {
+      dependencyModes: {},
+      dependencyScales: {},
+      dependencyDims: {},
+      dependencyCoordDoms: {},
+      dependencyStateDoms: {},
+      dependencyBounds: {},
+   };
+   const names = new Set([
+      ...(program?.dependencies || []),
+      ...(program?.fieldParamDependencies || []),
+   ]);
+   for (const name of names) {
+      const source = utomata.getFieldForLookup?.(name);
+      const dims = source?.dim ?? source?.size;
+      out.dependencyModes[name] = source?.getMode?.() ?? defaults.mode;
+      out.dependencyScales[name] = source?.getScale?.() ?? defaults.scale;
+      out.dependencyDims[name] = [...(Array.isArray(dims) ? dims : defaults.dim)];
+      out.dependencyCoordDoms[name] = source?.coordDom ?? defaults.coordDom;
+      out.dependencyStateDoms[name] = source?.stateDom ?? defaults.stateDom;
+      out.dependencyBounds[name] = source?.bound ?? defaults.bound;
+   }
+   return out;
+}
+
 /** The texture kind of a field or stream: { is3D, isInt }. */
 export function textureKind(source) {
    return {
