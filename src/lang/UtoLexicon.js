@@ -465,7 +465,9 @@ export const UTO_GRAMMAR = deepFreeze({
             category: "latticeGeometry",
             default: "RECT",
             words: {
+               LINE: { note: "1D lattice along x — linear over the 2 neighbouring points" },
                RECT: { note: "2D rectangular lattice — bilinear over the cell's 4 corners" },
+               TRI:  { note: "2D lattice of equilateral triangles, points one unit apart — over the triangle's 3 corners; hexagonal cells with MIN" },
                CUBE: { note: "3D cubic lattice — trilinear over the cell's 8 corners" },
             },
          },

@@ -420,7 +420,7 @@ function fieldDef(source, name = "A") {
   const { UtoAST } = await import("../../src/compiler/UtoAST.js");
   const { latticeTag, getLatticeTags } = await import("../../src/lang/lexiconQueries.js");
 
-  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags", "LATT.LOCAL", "LATT.LOCAL.LINEAR.CUBE", "LATT.MIN", "LATT.CUBE.MAX.LOCAL", "LATT.SUM.RECT"]) {
+  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags", "LATT.LOCAL", "LATT.LOCAL.LINEAR.CUBE", "LATT.MIN", "LATT.CUBE.MAX.LOCAL", "LATT.SUM.RECT", "LATT.TRI", "LATT.MIN.LINE", "LATT.LOCAL.TRI.CUBIC"]) {
     assert.deepEqual(latt(head), [], head);
   }
   for (const head of ["LATT.RECT.CUBE", "LATT.RECT.RECT", "LATT.LINEAR.RECT.CUBIC", "LATT.&tags.RECT", "LATT.GLOBAL.LOCAL", "LATT.MIN.MAX", "LATT.MIN.LINEAR"]) {

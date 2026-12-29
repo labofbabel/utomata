@@ -150,7 +150,9 @@ Tags change how it works: `LATT.CUBE[coord]{ … }`, `LATT.LINEAR.CUBE[coord]{ �
 
 | Name | Description |
 | --- | --- |
+| `LINE` | 1D lattice along x — linear over the 2 neighbouring points |
 | `RECT` *(default)* | 2D rectangular lattice — bilinear over the cell's 4 corners |
+| `TRI` | 2D lattice of equilateral triangles, points one unit apart — over the triangle's 3 corners; hexagonal cells with MIN |
 | `CUBE` | 3D cubic lattice — trilinear over the cell's 8 corners |
 
 #### Blend modes

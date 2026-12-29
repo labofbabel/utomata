@@ -62,7 +62,7 @@ fn _latt_rand_vec3(p: vec2<i32>) -> vec3<f32> {
 
 /**
  * 3D lattice-point rand variants, emitted only when a geometry declares
- * `needsRand3D` (CUBE). Kept separate from the 2D pair so RECT-only kernels
+ * 3 axes (CUBE). Kept separate from the 2D pair so RECT-only kernels
  * stay byte-identical and RECT noise output never shifts.
  */
 export const LATT_RAND3D_HELPERS_WGSL = `
@@ -91,24 +91,10 @@ fn _latt_rand_vec3_3d(p: vec3<i32>) -> vec3<f32> {
 }
 `.trim();
 
-/**
- * Blend-factor lowering: LATT blend enum -> WGSL expression in terms of a
- * local named `Pf` that the geometry descriptor declares (componentwise, so
- * it works for vec2 or vec3 Pf alike). Unknown blends throw — the parser
- * validates blends against the lexicon, so this is a defensive backstop.
- */
-export function lattBlendExpr(blend) {
-   if (blend === "LINEAR") {
-      return "Pf";
-   }
-
-   if (blend === "CUBIC") {
-      return `(Pf * Pf * (3.0 - 2.0 * Pf))`;
-   }
-
-   if (blend === "QUINTIC") {
-      return `(Pf * Pf * Pf * (Pf * (Pf * 6.0 - 15.0) + 10.0))`;
-   }
-
+/** The interpolation factor for each component of the WGSL variable `x` (0..1). */
+export function lattBlendExpr(blend, x) {
+   if (blend === "LINEAR") return x;
+   if (blend === "CUBIC") return `(${x} * ${x} * (3.0 - 2.0 * ${x}))`;
+   if (blend === "QUINTIC") return `(${x} * ${x} * ${x} * (${x} * (${x} * 6.0 - 15.0) + 10.0))`;
    throw new Error(`[LattShared] Unsupported LATT blend "${blend}".`);
 }

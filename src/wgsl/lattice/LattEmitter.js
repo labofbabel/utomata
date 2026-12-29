@@ -68,7 +68,8 @@ export class LattEmitter {
       const geometry = LattEmitter.geometryOf(node);
 
       this._share(LATT_COMMON_HELPERS_WGSL);
-      if (geometry.needsRand3D) this._share(LATT_RAND3D_HELPERS_WGSL);
+      if (geometry.axes === 3) this._share(LATT_RAND3D_HELPERS_WGSL);
+      if (geometry.skew) this._share(geometry.skew.wgsl);
 
       const fnName = "__LATT_FN__";
       const list = (render) => params.map(render).join(", ");
@@ -88,9 +89,10 @@ ${bodyDecls}  return ${bodyExpr};
       const combine = LATT_COMBINE[blend];
       const { type, prelude, point, offset, coord } = this._coordinate(node, leaf, geometry, Boolean(combine));
 
-      // The body at the lattice point `step` away from `cell`: the same step as f32 and i32 vectors.
+      // The body at the lattice point some whole steps from `cell`; the same
+      // steps as f32 and as i32 vectors.
       const evaluate = (step, istep) => {
-         const random = geometry.planar
+         const random = geometry.axes < 3
             ? `_latt_rand_vec3(cell.xy + (${istep}).xy)`
             : `_latt_rand_vec3_3d(cell + ${istep})`;
          return `${fnName}_body(${point(step, istep)}, ${offset(step)}, ${random}, ${names})`;
@@ -98,13 +100,15 @@ ${bodyDecls}  return ${bodyExpr};
       const sig = `lattCoordIn: ${type}, ${list((p) => `${p.name}: ${p.type}`)}`;
 
       const scaffold = combine
-         ? this._combineScaffold({ fnName, sig, prelude, evaluate, combine, planar: geometry.planar })
+         ? this._combineScaffold({ fnName, sig, prelude, evaluate, combine, geometry })
          : geometry.emitScaffold({
             fnName,
             sig,
             prelude,
-            blendExpr: lattBlendExpr(blend),
-            at: (dx, dy, dz = 0) => evaluate(`vec3<f32>(${dx}.0, ${dy}.0, ${dz}.0)`, `vec3<i32>(${dx}, ${dy}, ${dz})`),
+            blend: (x) => lattBlendExpr(blend, x),
+            at: (dx, dy, dz = 0) => typeof dx === "string"
+               ? evaluate(`vec3<f32>(${dx})`, dx)
+               : evaluate(`vec3<f32>(${dx}.0, ${dy}.0, ${dz}.0)`, `vec3<i32>(${dx}, ${dy}, ${dz})`),
          });
 
       const name = this._intern(`${body}\n\n${scaffold}`, geometry.name);
@@ -112,29 +116,26 @@ ${bodyDecls}  return ${bodyExpr};
    }
 
    /**
-    * MIN, MAX, SUM: the body at every lattice point next to the nearest one
-    * (3 per axis: 9 for a 2D lattice, 27 for a 3D one), without weights.
+    * MIN, MAX, SUM: the body at the nearest lattice point and those around it
+    * (the geometry's `near`), without weights.
     *
-    * A layer of 9 is written out and only z is a loop: a loop over all 27 runs
-    * at half the speed, and 27 written out compile slower for no gain.
+    * In 3D a layer of 9 is written out and only z is a loop: a loop over all 27
+    * runs at half the speed, and 27 written out compile slower for no gain.
     */
-   _combineScaffold({ fnName, sig, prelude, evaluate, combine, planar }) {
+   _combineScaffold({ fnName, sig, prelude, evaluate, combine, geometry }) {
       const { start, step } = combine;
-      const layer = [];
-      for (const y of [-1, 0, 1]) {
-         for (const x of [-1, 0, 1]) {
-            const val = planar
-               ? evaluate(`vec3<f32>(${x}.0, ${y}.0, 0.0)`, `vec3<i32>(${x}, ${y}, 0)`)
-               : evaluate(`vec3<f32>(${x}.0, ${y}.0, f32(layer))`, `vec3<i32>(${x}, ${y}, layer)`);
-            layer.push(`  acc = ${step(val)};`);
-         }
-      }
-      const points = layer.join("\n");
+      const layers = geometry.axes === 3;
+      const points = geometry.near.map(([x, y]) => {
+         const val = layers
+            ? evaluate(`vec3<f32>(${x}.0, ${y}.0, f32(layer))`, `vec3<i32>(${x}, ${y}, layer)`)
+            : evaluate(`vec3<f32>(${x}.0, ${y}.0, 0.0)`, `vec3<i32>(${x}, ${y}, 0)`);
+         return `  acc = ${step(val)};`;
+      }).join("\n");
       return `
 fn ${fnName}(${sig}) -> vec3<f32> {
 ${prelude}
   var acc = vec3<f32>(${start});
-${planar ? points : `  for (var layer = -1; layer <= 1; layer++) {\n${points}\n  }`}
+${layers ? `  for (var layer = -1; layer <= 1; layer++) {\n${points}\n  }` : points}
   return acc;
 }`.trim();
    }
@@ -142,43 +143,55 @@ ${planar ? points : `  for (var layer = -1; layer <= 1; layer++) {\n${points}\n 
    /**
     * How the coordinate reaches the scaffold, which works with `cell`
     * (vec3<i32>), a lattice point, and `Pf`, the offset from it. That is the
-    * point below the coordinate and 0..1, or with `nearest` the closest point
-    * and -0.5..0.5.
+    * point below the coordinate and 0..1, or with `nearest` the closest point.
     *
     * GLOBAL carries it as those two, see LattCoord.js. LOCAL is one f32 vector.
+    * On a skewed lattice both are in the square grid; P and D go back through
+    * `position`.
     */
-   _coordinate(node, leaf, geometry, nearest) {
+   _coordinate(node, leaf, { axes, skew }, nearest) {
+      const position = skew ? skew.position : (k) => k;
+      const up = skew ? skew.nearest("past") : "vec3<f32>(past >= vec3<f32>(0.5))";
+
       if (node.precision === "LOCAL") {
+         const used = ["vec3<f32>(lattCoordIn.x, 0.0, 0.0)", "vec3<f32>(lattCoordIn.xy, 0.0)", "lattCoordIn"][axes - 1];
          return {
             type: "vec3<f32>",
             coord: vec3f(leaf(node.coord)),
             // Not named Q: that is the fixed-point scale in INT preambles.
-            prelude: `  let lattCoord = ${geometry.planar ? "vec3<f32>(lattCoordIn.xy, 0.0)" : "lattCoordIn"};
-  let Pi = floor(lattCoord${nearest ? " + vec3<f32>(0.5)" : ""});
-  let Pf = ${nearest ? "lattCoord - Pi" : "fract(lattCoord)"};
+            prelude: `  let lattCoord = ${skew ? skew.index("lattCoordIn") : used};
+${nearest
+      ? `  let past = fract(lattCoord);
+  let Pi = floor(lattCoord) + ${up};
+  let Pf = lattCoord - Pi;`
+      : `  let Pi = floor(lattCoord);
+  let Pf = fract(lattCoord);`}
   let cell = vec3<i32>(Pi);`,
-            point: (step) => `Pi + ${step}`,
-            offset: (step) => `lattCoord - (Pi + ${step})`,
+            point: (step) => position(`Pi + ${step}`),
+            offset: (step) => position(`lattCoord - (Pi + ${step})`),
          };
       }
 
       const coord = emitExactCoord(node.coord, leaf);
       this._share(LATT_COORD_WGSL);
       exactSwizzles(coord).forEach((fn) => this._share(fn));
-      const cell = geometry.planar ? "vec3<i32>(lattCoordIn.i.xy, 0)" : "lattCoordIn.i";
-      const past = `_fx_fract(lattCoordIn)${geometry.planar ? " * vec3<f32>(1.0, 1.0, 0.0)" : ""}`;
+      if (skew) this._share(skew.exactWgsl);
+
+      const q = skew ? "lattIndex" : "lattCoordIn";
+      const cell = [`vec3<i32>(${q}.i.x, 0, 0)`, `vec3<i32>(${q}.i.xy, 0)`, `${q}.i`][axes - 1];
+      const past = `_fx_fract(${q})${[" * vec3<f32>(1.0, 0.0, 0.0)", " * vec3<f32>(1.0, 1.0, 0.0)", ""][axes - 1]}`;
       return {
          type: "_Fx",
          coord,
-         prelude: nearest
+         prelude: (skew ? `  let lattIndex = ${skew.exactIndex("lattCoordIn")};\n` : "") + (nearest
             ? `  let past = ${past};
-  let up = past >= vec3<f32>(0.5);
+  let up = ${up};
   let cell = ${cell} + vec3<i32>(up);
-  let Pf = past - vec3<f32>(up);`
+  let Pf = past - up;`
             : `  let cell = ${cell};
-  let Pf = ${past};`,
-         point: (_step, istep) => `vec3<f32>(cell + ${istep})`,
-         offset: (step) => `Pf - ${step}`,
+  let Pf = ${past};`),
+         point: (_step, istep) => position(`vec3<f32>(cell + ${istep})`),
+         offset: (step) => position(`Pf - ${step}`),
       };
    }
 

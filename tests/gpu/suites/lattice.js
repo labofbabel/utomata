@@ -16,6 +16,7 @@ export const title = "lattice";
 // #B holds a different value in every cell, so a wrong cell shows.
 const B = `#B { dim = (9, 9); val_dom = REAL; run = (add(C.x, 2), mlt(C.y, 3), rand(1)); }
 #W { dim = (5, 5, 4); run = C; }`;
+const GEOMETRIES = ["LINE", "RECT", "TRI", "CUBE"];
 const HERE = `#B.SUM.BOX((0, 0), (0, 0))`;   // visits only the running cell: V = #B, U = I = C
 const NOISE = `LATT[mlt(C, 4)]{ dot(R, D) }`;
 
@@ -84,6 +85,41 @@ const noise = (p, cube) => {
    return sum;
 };
 
+// LINE and TRI at (x, y), from every lattice point near it. The body is
+// (dot(R, D), R.y * dot(D, D), D.x - D.y).
+const search = (geometry, tag, x, y) => {
+   const tri = geometry === "TRI";
+   const v = tri ? y * Math.fround(1.1547005383792515) : 0;   // row, and place along it
+   const u = tri ? x - v / 2 : x;
+   const [i0, j0] = [Math.floor(u), Math.floor(v)];
+   const near = [];
+   for (let j = tri ? -3 : 0; j <= (tri ? 4 : 0); j++) for (let i = -4; i <= 5; i++) {
+      const [a, b] = [u - i0 - i, v - j0 - j];
+      const D = tri ? [a + b / 2, b * Math.sqrt(3) / 2] : [a, 0];
+      const R = [1, 2].map((c) => random([(i0 + i) | 0, (j0 + j) | 0], false, c));
+      near.push({ D, d: Math.hypot(...D), value: [R[0] * D[0] + R[1] * D[1], R[1] * (D[0] ** 2 + D[1] ** 2), D[0] - D[1]] });
+   }
+   near.sort((a, b) => a.d - b.d);
+   const fold = (fn, points) => [0, 1, 2].map((c) => points.map((p) => p.value[c]).reduce(fn));
+
+   if (["MIN", "MAX", "SUM"].includes(tag)) {
+      const [c] = near;
+      const reach = tri ? 1.8 : 1.1;
+      const window = near.filter((p) => Math.hypot(p.D[0] - c.D[0], p.D[1] - c.D[1]) < reach);
+      return fold({ MIN: (a, b) => Math.min(a, b), MAX: (a, b) => Math.max(a, b), SUM: (a, b) => a + b }[tag], window);
+   }
+   // Blend: the nearest points are the corners around (x, y); a weight is the
+   // distance to the opposite side.
+   const corners = near.slice(0, tri ? 3 : 2);
+   const weights = corners.map((p, k) => {
+      if (!tri) return corners[1 - k].d;
+      const [q, r] = corners.filter((_, m) => m !== k);
+      return Math.abs(q.D[0] * r.D[1] - q.D[1] * r.D[0]) / (Math.sqrt(3) / 2);
+   }).map((t) => (tag === "LINEAR" ? t : t * t * t * (t * (t * 6 - 15) + 10)));
+   const total = weights.reduce((a, b) => a + b, 0);
+   return [0, 1, 2].map((c) => corners.reduce((sum, p, k) => sum + p.value[c] * weights[k], 0) / total);
+};
+
 const cells = (f) => {
    const out = [];
    for (let z = 0; z < f.depth; z++) for (let y = 0; y < f.height; y++) for (let x = 0; x < f.width; x++) out.push(...f.at(x, y, z));
@@ -123,9 +159,16 @@ export default async function lattice({ check }) {
       "(add(mlt(C.x, 6), step), mlt(C.y, 6), mlt(step, 0.01))", "((mlt(C.y, 3)))", "mlt(sin(mlt(C, 3)), 4)",
       "add(mlt(C, 4), LATT[mlt(C, 3)]{ R })", "mlt(#B, 0.7)", "mlt(C, 70000, 0.0001)",
    ]) {
-      for (const geometry of ["RECT", "CUBE"]) {
-         const latt = (tag) => `LATT.${tag}.${geometry}[${coord}]{ add(mlt(R, D), mlt(P, 0.01), LATT.LOCAL[(C.x, 0.3)]{ R }) }`;
-         await same(`${geometry}[${coord}]: GLOBAL as LOCAL`, { nested: latt("GLOBAL"), flat: latt("LOCAL"), tolerance: 2e-5 });
+      const latt = (geometry, tag) => `LATT.${tag}.${geometry}[${coord}]{ add(mlt(R, D), mlt(P, 0.01), LATT.LOCAL[(C.x, 0.3)]{ R }) }`;
+      const field = (geometry, tag) => `#${geometry}_${tag} { dim = (9, 9); val_dom = REAL; run = ${latt(geometry, tag)}; }`;
+      const { fields, rejected } = await runSketch(
+         [B, ...GEOMETRIES.flatMap((g) => [field(g, "GLOBAL"), field(g, "LOCAL")])].join("\n"),
+         { read: GEOMETRIES.flatMap((g) => [`${g}_GLOBAL`, `${g}_LOCAL`]) });
+      for (const g of GEOMETRIES) {
+         const failed = rejected[`${g}_GLOBAL`] ?? rejected[`${g}_LOCAL`];
+         const [a, b] = failed ? [] : [cells(fields[`${g}_GLOBAL`]), cells(fields[`${g}_LOCAL`])];
+         const off = failed ? Infinity : Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+         check(off <= 2e-5 && new Set(b).size > 1, `${g}[${coord}]: GLOBAL as LOCAL`, failed ?? `differs by ${off}`);
       }
    }
 
@@ -175,10 +218,38 @@ export default async function lattice({ check }) {
       nested: `${HERE}{ LATT.MIN[mlt(I, 4)]{ mlt(dot(D, D), V, V) } }`, flat: `mlt(LATT.MIN[mlt(C, 4)]{ dot(D, D) }, #B, #B)`,
    });
 
+   // LINE and TRI, against a search over all points nearby.
+   for (const geometry of ["LINE", "TRI"]) {
+      for (const tag of ["LINEAR", "QUINTIC", "MIN", "MAX", "SUM"]) {
+         const cases = [["GLOBAL", 0], ["LOCAL", 0], ["GLOBAL", 1e8], ["GLOBAL", -1e8]];
+         const { fields, rejected } = await runSketch(cases.map(([precision, far], k) =>
+            `#A${k} { dim = (16, 16); val_dom = REAL; run = LATT.${geometry}.${tag}.${precision}[mlt(add(C, (${far}, ${-far}, 0.3)), 5)]{ (dot(R, D), mlt(R.y, dot(D, D)), sub(D.x, D.y)) }; }`).join("\n"),
+         { read: cases.map((_, k) => `A${k}`) });
+         for (const [k, [precision, far]] of cases.entries()) {
+            const failed = rejected[`A${k}`];
+            let off = failed ? Infinity : 0;
+            for (let y = 0; !failed && y < 16; y++) for (let x = 0; x < 16; x++) {
+               const want = search(geometry, tag, ((x + 0.5) / 8 - 1 + far) * 5, ((y + 0.5) / 8 - 1 - far) * 5);
+               const got = fields[`A${k}`].at(x, y);
+               for (const c of [0, 1, 2]) off = Math.max(off, Math.abs(got[c] - want[c]));
+            }
+            check(off < 2e-5, `${geometry}.${tag}.${precision} ${far * 5} cells out`, failed ?? `differs by ${off}`);
+         }
+      }
+   }
+   for (const geometry of GEOMETRIES) {
+      const lane = { LINE: "x", CUBE: "xyz" }[geometry] ?? "xy";
+      await same(`${geometry}: blending P linearly gives the coordinate back`, {
+         nested: `LATT.LINEAR.${geometry}[mlt(C, (4, 5, 6))]{ P }.${lane}`, flat: `mlt(C, (4, 5, 6)).${lane}`,
+      });
+      await same(`${geometry}: weights add up to 1`, { nested: `add(LATT.${geometry}[mlt(C, 4)]{ 1 }, C)`, flat: `add(C, 1)` });
+   }
+
    // The same LATT drawn by a surface and computed by a field.
    for (const [label, expr] of [
       ["a nested LATT", `add(mlt(LATT[mlt(C, 3)]{ LATT[mlt(add(P, C), 0.7)]{ R } }, 0.4), 0.5)`],
       ["MIN on RECT", `mlt(LATT.MIN[mlt(C, 3)]{ len(sub(D, mlt(R, (0.5, 0.5, 0)))) }, 0.7)`],
+      ["TRI", `add(mlt(LATT.TRI[mlt(C, 3)]{ dot(R, D) }, 0.6), 0.5)`],
       ["MIN on CUBE", `mlt(LATT.MIN.CUBE[mlt(C, 3)]{ len(sub(D, mlt(R, 0.5))) }, 0.7)`],
    ]) {
       const { fields: f, rejected } = await runSketch(`~s { col = ${expr}; }

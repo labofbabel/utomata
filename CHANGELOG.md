@@ -38,9 +38,13 @@ in `mode = I32` fields only)
   than a colour step). `LATT.LOCAL` gives the old values and is a little faster.
   The coordinate's own `add`, `sub`, `mlt` and `div` are exact; other functions
   in it, and `P`, are still F32.
+- New LATT lattices: `LINE` (1D, along x) and `TRI` (2D, equilateral triangles).
+  `TRI` noise is finer than `RECT` and less aligned with the axes, and
+  `LATT.TRI.MIN` gives hexagonal cells. They take every tag.
 - New LATT tags `MIN`, `MAX` and `SUM` combine the lattice points around the
-  coordinate without interpolating: 9 points on `RECT`, 27 on `CUBE`. Cellular
-  (Worley) noise is `LATT.MIN[mlt(C, 8)]{ len(sub(D, mlt(R, (0.5, 0.5, 0)))) }`.
+  coordinate without interpolating: 3 points on `LINE`, 9 on `RECT`, 13 on `TRI`,
+  27 on `CUBE`. Cellular (Worley) noise is
+  `LATT.MIN[mlt(C, 8)]{ len(sub(D, mlt(R, (0.5, 0.5, 0)))) }`.
 - The words after `LATT` are tags: any order, each one optional. `LATT.LINEAR`
   and `LATT.LINEAR.CUBE` work, as does a macro that holds a few of them. Two
   tags of the same kind, such as `LATT.RECT.CUBE`, are an error. The compile

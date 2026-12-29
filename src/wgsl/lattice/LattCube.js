@@ -22,14 +22,15 @@
 
 export const LATT_CUBE = Object.freeze({
    name: "CUBE",
+   axes: 3,
 
-   needsRand3D: true,
+   near: [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x) => [x, y])),
 
-   emitScaffold({ fnName, sig, prelude, blendExpr, at }) {
+   emitScaffold({ fnName, sig, prelude, blend, at }) {
       return `
 fn ${fnName}(${sig}) -> vec3<f32> {
 ${prelude}
-  let T = ${blendExpr};
+  let T = ${blend("Pf")};
 
   let V000 = ${at(0, 0, 0)};
   let V100 = ${at(1, 0, 0)};

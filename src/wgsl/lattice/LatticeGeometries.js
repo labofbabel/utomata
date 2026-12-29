@@ -29,6 +29,8 @@
 import { getLatticeGeometries } from "../../lang/lexiconQueries.js";
 import { LATT_RECT } from "./LattRect.js";
 import { LATT_CUBE } from "./LattCube.js";
+import { LATT_LINE } from "./LattLine.js";
+import { LATT_TRI } from "./LattTri.js";
 
 const REGISTRY = new Map();
 
@@ -57,7 +59,9 @@ export function getLatticeGeometry(name) {
 
 // ---- Built-in geometries ----------------------------------------------------
 
+registerLatticeGeometry(LATT_LINE);
 registerLatticeGeometry(LATT_RECT);
+registerLatticeGeometry(LATT_TRI);
 registerLatticeGeometry(LATT_CUBE);
 
 // ---- Lexicon <-> registry guardrail ------------------------------------------
