@@ -20,18 +20,13 @@
 // Responsibilities:
 //   - Emit reducer body helper functions (SUM, AVG, MIN, MAX over
 //     relative window or absolute rect).
-//   - Emit lattice helper functions. Geometry scaffolds (BOX, CUBE) live
-//     in ./lattice/ as registered descriptors; this file is the host that
-//     owns the body function, shared rand helpers, blends, and naming.
-//   - Track emitted helpers in reducerFns and latticeFns for the
-//     orchestrator to pick up after compile.
+//   - Give LATT (lattice/LattEmitter.js) what it needs from a field kernel.
+//   - Track emitted helpers for the orchestrator to pick up after compile.
 //
 // Cyclic reference handling: this emitter holds a reference to the
 // expression emitter (`this.expressions`) because reducer bodies and
 // lattice coordinate/body expressions are emitted via that emitter.
 // The reference is set by the orchestrator after both are constructed.
-//
-// Behavior is preserved byte-for-byte from the pre-split implementation.
 
 
 
@@ -43,12 +38,7 @@ import {
    builtinsForScope,
 } from "../lang/lexiconQueries.js";
 
-import { getLatticeGeometry } from "./lattice/LatticeGeometries.js";
-import {
-   LATT_COMMON_HELPERS_WGSL,
-   LATT_RAND3D_HELPERS_WGSL,
-   lattBlendExpr,
-} from "./lattice/LattShared.js";
+import { LattEmitter, LATT_SYMBOLS } from "./lattice/LattEmitter.js";
 
 const FIELD_MODE = enumConstants("arith");
 const FIELD_SAMPLE = enumConstants("sample");
@@ -61,9 +51,6 @@ const FIELD_SAMPLE = enumConstants("sample");
 const SAMPLE_VALUE = backendName("sampleValue");
 const SOURCE_COORD = backendName("sourceCoord");
 const DEST_COORD = backendName("destCoord");
-const LATTICE_POINT = backendName("latticePoint");
-const LATTICE_OFFSET = backendName("latticeOffset");
-const LATTICE_RANDOM = backendName("latticeRandom");
 
 
 export class WGSLFieldReducerEmitter {
@@ -78,14 +65,7 @@ export class WGSLFieldReducerEmitter {
 
       // Collected helper sources, consumed by the orchestrator.
       this.reducerFns = [];
-      this.latticeFns = [];
-
-      // Lattice bookkeeping: shared hash/rand helpers are emitted once per
-      // kernel (not per LATT instance), and instance names use their own
-      // counter (latticeFns.length also counts the shared block).
-      this._latticeCommonEmitted = false;
-      this._lattice3DRandEmitted = false;
-      this._latticeCount = 0;
+      this.latt = new LattEmitter();
 
       // Reducer dedup (perf): macros are expanded, so a macro
       // containing a reducer re-emits it at EVERY reference — macro reuse
@@ -96,27 +76,10 @@ export class WGSLFieldReducerEmitter {
       // WGSLFieldBackend._hoistHelperCalls), so the loop EXECUTES once too.
       this._reducerSourceCache = new Map();
       this._reducerCount = 0;
-
-      // Lattice dedup: same rationale and mechanism as the reducer cache —
-      // a macro holding a LATT re-emits it at every reference; identical
-      // sources intern to one helper pair, and the backend's call hoist
-      // then collapses the executions too (same fn name = same hoist slot).
-      this._latticeSourceCache = new Map();
    }
 
    setExpressionEmitter(expressions) {
       this.expressions = expressions;
-   }
-
-   reset() {
-      this.reducerFns = [];
-      this.latticeFns = [];
-      this._latticeCommonEmitted = false;
-      this._lattice3DRandEmitted = false;
-      this._latticeCount = 0;
-      this._reducerSourceCache = new Map();
-      this._reducerCount = 0;
-      this._latticeSourceCache = new Map();
    }
 
    /**
@@ -191,26 +154,6 @@ export class WGSLFieldReducerEmitter {
          .join("\n");
    }
 
-   // Backwards-compat shim. Existing call sites pass `usedBefore` as the
-   // first arg; if they do, we fall back to the old set-diff behavior so
-   // any unconverted call still works as before. New call sites should
-   // pass an array of content strings instead.
-   _emitBodyTexDimsDecls(firstArg, targetTexName = null) {
-      if (Array.isArray(firstArg)) {
-         return this._emitHelperTexDimsDecls(firstArg, targetTexName);
-      }
-      // Legacy snapshot-diff path (kept temporarily; soft-deprecated).
-      const usedBefore = firstArg;
-      const usedInside = [...this.expressions.usedTextures]
-         .filter(tex => !usedBefore.has(tex));
-      const excluded = new Set(["inputTex"]);
-      if (targetTexName) excluded.add(targetTexName);
-      return usedInside
-         .filter(tex => !excluded.has(tex))
-         .map(tex => `  let ${tex}Dims = textureDimensions(${tex});`)
-         .join("\n");
-   }
-
    // ============================================================
    // Reducer
    // ============================================================
@@ -257,8 +200,7 @@ export class WGSLFieldReducerEmitter {
    //   I            the visited cell in the running field's coordinates.
    //
    // The helper's signature follows the running field: (ix, iy, dims: vec2)
-   // or (ix, iy, iz, dims: vec3). For flat fields reading flat fields the
-   // emitted WGSL is the same as before z existed.
+   // or (ix, iy, iz, dims: vec3), then any outer locals it uses.
 
    emitReducer(node) {
       const mode = node.mode || node.lookupMode || node.coordMode || "rel";
@@ -275,16 +217,18 @@ export class WGSLFieldReducerEmitter {
       const g = this._reducerGrid(node);
       this.expressions.usedTextures.add(g.texName);
 
-      const args = this._normalizeReducerArgs(node);
       const valueType = this.profile.valueVec3Type();
       const countType = this.profile.mode === FIELD_MODE.INT ? "i32" : "f32";
 
       const { initAcc, declareExtra = "", combineLine, finalizeExpr } =
          this._emitReducerAccumulationParts({ kind, countExpr: "sampleCount", countIsRuntime: true });
 
-      const loopSrc = isAbs
-         ? this._emitAbsoluteWalk(node, g, args, { valueType, countType, combineLine })
-         : this._emitRelativeWalk(node, g, args, { valueType, countType, combineLine });
+      const { result: loopSrc, captures } = this.expressions.inHelper(() => {
+         const args = this._normalizeReducerArgs(node);
+         return isAbs
+            ? this._emitAbsoluteWalk(node, g, args, { valueType, countType, combineLine })
+            : this._emitRelativeWalk(node, g, args, { valueType, countType, combineLine });
+      });
 
       const locals = this.expressions.emitHelperCommonLocals();
 
@@ -294,12 +238,10 @@ export class WGSLFieldReducerEmitter {
 
       const bodyTexDimsDecls = this._emitHelperTexDimsDecls(loopSrc.content, g.isSelf ? null : g.texName);
 
-      const signature = g.runIs3D
-         ? "ix: u32, iy: u32, iz: u32, dims: vec3<u32>"
-         : "ix: u32, iy: u32, dims: vec2<u32>";
+      const params = [...this._cellParams(), ...captures];
 
       const fnSrc = `
-fn __REDUCER_FN__(${signature}) -> ${valueType} {
+fn __REDUCER_FN__(${params.map((p) => `${p.name}: ${p.type}`).join(", ")}) -> ${valueType} {
   var acc : ${valueType} = ${initAcc};${declareExtra}
 
 ${locals}
@@ -311,7 +253,7 @@ ${targetDimsDecl}${bodyTexDimsDecls ? bodyTexDimsDecls + "\n" : ""}${loopSrc.pre
 `.trim();
 
       const internedName = this._internReducerFn(fnSrc);
-      const call = g.runIs3D ? `${internedName}(ix, iy, iz, dims)` : `${internedName}(ix, iy, dims)`;
+      const call = `${internedName}(${params.map((p) => p.arg).join(", ")})`;
       return this.expressions._applyVec3Swizzle(call, node.swizzle);
    }
 
@@ -899,165 +841,35 @@ ${combineLine}
    // ============================================================
    // Lattice
    // ============================================================
-
+   //
+   // Shared with formations: see lattice/LattEmitter.js. Here the body gets
+   // the running cell (C, #.dim) and texture sizes as locals of its function.
    emitLattice(node) {
-      const geometry = node.geometry || "RECT";
-      const blend = node.blend || "QUINTIC";
-
-      const isLattKind = node.kind === "LATT" || node.kind == null;
-      const descriptor = isLattKind ? getLatticeGeometry(geometry) : null;
-
-      if (!descriptor) {
-         throw new Error(
-            `[WGSLFieldReducerEmitter] Unsupported lattice construct: kind=${node.kind}, geometry=${geometry}, blend=${blend}.`
-         );
-      }
-
-      return this._emitLatt(node, descriptor, { blend });
-   }
-
-   /**
-    * Geometry-agnostic LATT emission. The host owns everything that touches
-    * the expression emitter or the kernel namespace: the per-instance body
-    * function, the shared hash/rand helpers, blend lowering, texture-dims
-    * declarations, and naming. The geometry descriptor owns exactly one
-    * thing — the scaffold function that enumerates lattice points and mixes
-    * body results (see the contract in lattice/LattRect.js).
-    */
-   _emitLatt(node, descriptor, options = {}) {
-      const blend = options.blend || "QUINTIC";
-
-      // Blend lowering is host-independent (shared with the formation host).
-      const blendExpr = lattBlendExpr(blend);
-
       if (this.profile.mode !== FIELD_MODE.FLOAT) {
-         throw new Error(
-            `[WGSLFieldReducerEmitter] LATT (${descriptor.name}) is currently ported for FLOAT mode only.`
-         );
+         throw new Error(`[WGSLFieldReducerEmitter] LATT works in FLOAT mode only.`);
       }
 
-      this._ensureLatticeCommonHelpers();
-      if (descriptor.needsRand3D) this._ensureLatticeRand3DHelpers();
+      const coord = this.expressions.emitValueVec3(node.coord);
+      const { result: bodyExpr, captures } = this.expressions.inHelper(() =>
+         this.expressions.pushSymbols(LATT_SYMBOLS, () => this.expressions.emitValueVec3(node.body)));
 
-      // 3D field: the lattice helpers gain an iz param + vec3 dims so the
-      // executing `cell` (and thus `C` in the coord expression) carries its
-      // z lane. The lattice GEOMETRY itself is coordinate-space and
-      // unchanged — LATT.CUBE[C*8] just gets a real z in C per voxel. 2D
-      // fields emit the exact 2D signature as before (byte-identical).
-      const is3D = this.profile.is3D;
-      const sig = is3D
-         ? "ix: u32, iy: u32, iz: u32, dims: vec3<u32>"
-         : "ix: u32, iy: u32, dims: vec2<u32>";
-      const callArgs = is3D ? "ix, iy, iz, dims" : "ix, iy, dims";
-
-      // Built with a placeholder name; interned on registration (dedup).
-      const fnName = "__LATT_FN__";
-      const bodyFn = `${fnName}_body`;
-
-      const coordExpr = this.expressions.emitValue(node.coord);
-
-      // Lattice body symbols, keyed by DSL name -> WGSL local (lexicon backend).
-      // These are emitted value-space (plain), as today; the coord role in the
-      // lexicon is intentionally not applied here (behaviour-preserving).
-      const latticeSymbols = {};
-      for (const { dsl, backend } of builtinsForScope("lattice")) {
-         latticeSymbols[dsl] = backend;
-      }
-
-      const bodyExpr = this.expressions.pushSymbols(
-         latticeSymbols,
-         () => this.expressions.emitValueVec3(node.body)
-      );
-
-      // The body lives in its own function, so coord-referenced and
-      // body-referenced texture dims are declared in their own scopes.
-      const coordTexDimsDecls = this._emitHelperTexDimsDecls([coordExpr], null);
-      const bodyTexDimsDecls = this._emitHelperTexDimsDecls([bodyExpr], null);
-
-      const cellDecl = this.profile.emitCellCoord3({ ix: "ix", iy: "iy", dims: "dims" });
-
-      const fieldDecl = `  let field = vec3<f32>(
-    f32(dims.x),
-    f32(dims.y),
-    ${is3D ? "f32(dims.z)" : "1.0"}
-  );`;
-
-      // The per-instance body function. One corner evaluation = one call;
-      // the body source is emitted exactly once per LATT instance regardless
-      // of the geometry's corner count (4 bilinear, 8 trilinear, ...).
-      const bodySrc = `
-fn ${bodyFn}(
-  ${LATTICE_POINT} : vec3<f32>,
-  ${LATTICE_OFFSET} : vec3<f32>,
-  ${LATTICE_RANDOM} : vec3<f32>,
-  ${sig}
-) -> vec3<f32> {
-  let cell = ${cellDecl};
-${fieldDecl}
-${bodyTexDimsDecls ? bodyTexDimsDecls + "\n" : ""}
-  return ${bodyExpr};
-}`.trim();
-
-      // Host-rendered pieces handed to the geometry descriptor (see the
-      // contract in lattice/LattRect.js).
-      const prelude = `  let cell = ${cellDecl};
-${fieldDecl}
-${coordTexDimsDecls ? coordTexDimsDecls + "\n" : ""}
-  // NOTE: deliberately NOT named Q — that is the fixed-point scale constant
-  // in INT-mode preambles. Keep lattice locals
-  // out of that namespace even though LATT is FLOAT-only today.
-  let lattCoord = ${descriptor.planar ? `vec3<f32>((${coordExpr}).xy, 0.0)` : coordExpr};`;
-
-      const bodyCall = (pointExpr, randExpr) =>
-         `${bodyFn}(${pointExpr}, lattCoord - ${pointExpr}, ${randExpr}, ${callArgs})`;
-
-      const scaffoldSrc = descriptor.emitScaffold({
-         fnName,
-         sig,
-         prelude,
-         blendExpr,
-         bodyCall,
+      const texDims = this._emitHelperTexDimsDecls([bodyExpr]);
+      const call = this.latt.emit(node, {
+         coord,
+         bodyExpr,
+         bodyDecls: `${this.expressions.emitHelperCommonLocals()}\n${texDims ? texDims + "\n" : ""}`,
+         params: [...this._cellParams(), ...captures],
       });
-
-      // Intern by source: identical lattices (macro reuse)
-      // collapse to one helper pair, sharing one hoisted call in main.
-      const combinedSrc = `${bodySrc}\n\n${scaffoldSrc}`;
-      let internedName = this._latticeSourceCache.get(combinedSrc);
-      if (!internedName) {
-         internedName = `_latt_${descriptor.name.toLowerCase()}_${this._latticeCount++}`;
-         this.latticeFns.push(combinedSrc.replaceAll("__LATT_FN__", internedName));
-         this._latticeSourceCache.set(combinedSrc, internedName);
-      }
-
-      const expr = `${internedName}(${callArgs})`;
-      return this.expressions._applyVec3Swizzle(expr, node.swizzle);
+      return this.expressions._applyVec3Swizzle(call, node.swizzle);
    }
 
-   /**
-    * Shared lattice hash/rand helpers, emitted at most once per kernel.
-    * The WGSL bodies live in lattice/LattShared.js (host-independent; the
-    * formation backend injects the same block). Math unchanged from the
-    * historical per-instance copies, so noise output is identical.
-    */
-   _ensureLatticeCommonHelpers() {
-      if (this._latticeCommonEmitted) return;
-      this._latticeCommonEmitted = true;
-
-      this.latticeFns.push(LATT_COMMON_HELPERS_WGSL);
-   }
-
-   /**
-    * 3D lattice-point rand variants, emitted only when a geometry declares
-    * `needsRand3D` (CUBE). Gated separately so RECT-only kernels stay
-    * byte-identical to their pre-CUBE form (pipeline cache hashes included),
-    * and kept separate from the 2D pair so RECT noise output never shifts.
-    * WGSL module-scope functions are order-independent, so this block may
-    * land after earlier instance functions in latticeFns.
-    */
-   _ensureLatticeRand3DHelpers() {
-      if (this._lattice3DRandEmitted) return;
-      this._lattice3DRandEmitted = true;
-
-      this.latticeFns.push(LATT_RAND3D_HELPERS_WGSL);
+   /** The running cell, as every helper function takes it. */
+   _cellParams() {
+      const is3D = this.profile.is3D;
+      const index = (name) => ({ name, type: "u32", arg: name });
+      return [
+         index("ix"), index("iy"), ...(is3D ? [index("iz")] : []),
+         { name: "dims", type: is3D ? "vec3<u32>" : "vec2<u32>", arg: "dims" },
+      ];
    }
 }

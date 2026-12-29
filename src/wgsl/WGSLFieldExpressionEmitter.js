@@ -93,6 +93,7 @@ export class WGSLFieldExpressionEmitter {
       // when assembling the final kernel.
       this.usedTextures = new Set();
       this.localSymbols = [];
+      this._helpers = [];   // helper functions being emitted, outermost first
       // Guarded loads used under bound = ZERO, as "2f" / "2i" / "3f" (see
       // loadTexel); the backend emits one helper per entry.
       this.zeroLoads = new Set();
@@ -170,16 +171,55 @@ export class WGSLFieldExpressionEmitter {
       }
    }
 
+   /**
+    * Run `fn` for code that goes into a helper function of its own (a reducer,
+    * a LATT body). The locals of the code around it (V, U, I, P, D, R) are out
+    * of reach there, so each one the helper uses becomes a parameter, under a
+    * name of its own: the helper may have locals by the same name.
+    *
+    * @returns {{ result: any, captures: { name: string, type: string, arg: string }[] }}
+    *   `arg` is the value to pass, as written at the call site.
+    */
+   inHelper(fn) {
+      const helper = { base: this.localSymbols.length, captures: new Map() };
+      this._helpers.push(helper);
+      try {
+         const result = fn();
+         return { result, captures: [...helper.captures.values()] };
+      } finally {
+         this._helpers.pop();
+      }
+   }
+
    _lookupLocalSymbol(name) {
       for (let i = this.localSymbols.length - 1; i >= 0; i--) {
          const scope = this.localSymbols[i];
 
          if (Object.prototype.hasOwnProperty.call(scope, name)) {
-            return scope[name];
+            return this._captureInto(scope[name], i);
          }
       }
 
       return null;
+   }
+
+   /** The local `symbol` of scope `depth`, passed down through every helper between it and here. */
+   _captureInto(symbol, depth) {
+      const tagged = typeof symbol === "object";
+      const local = tagged ? symbol.expr : symbol;
+      const isCoord = tagged && symbol.space === "coord";
+      let expr = local;
+
+      for (const { base, captures } of this._helpers) {
+         if (depth >= base) continue;
+         const name = `${local}_outer${depth}`;
+         if (!captures.has(name)) {
+            captures.set(name, { name, type: isCoord ? "vec3<f32>" : this.profile.valueVec3Type(), arg: expr });
+         }
+         expr = name;
+      }
+
+      return tagged ? { ...symbol, expr } : expr;
    }
 
    // ============================================================

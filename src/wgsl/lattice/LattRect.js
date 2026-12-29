@@ -20,31 +20,23 @@
 //                   this registry is the authority on what is *lowerable*.
 //   emitScaffold  : ({ fnName, sig, prelude, blendExpr, bodyCall }) -> WGSL
 //                   string for `fn ${fnName}(${sig}) -> vec3<f32>`. `sig` is
-//                   the host-provided parameter list — 2D `(ix, iy, dims:
-//                   vec2<u32>)` or, inside a 3D field, `(ix, iy, iz, dims:
-//                   vec3<u32>)`. The geometry never inspects it; it just
-//                   forwards it to the fn header (the host's bodyCall already
-//                   passes the matching args).
-//   planar        : optional; set true for a 2D lattice. The host zeroes the
-//                   coordinate's z.
+//                   the parameter list; forward it, do not inspect it.
+//   planar        : optional; set true for a 2D lattice. The emitter zeroes
+//                   the coordinate's z.
 //   needsRand3D   : optional; set true if the scaffold calls the
 //                   _latt_rand_*_3d helpers (vec3<i32> lattice points). The
-//                   host emits that block only on demand so 2D-only kernels
-//                   stay byte-stable.
+//                   emitter adds them only when needed.
 //
-// What a descriptor receives (all host-rendered strings/closures):
+// What a descriptor receives from LattEmitter:
 //   fnName    — the function name to declare. Nothing else may be named.
-//   prelude   — host-emitted locals: `cell`, `field`, any `${tex}Dims`
-//               declarations the coord expression needs, and
-//               `let lattCoord = <coord expr>;` (vec3<f32>). The descriptor
-//               reads `lattCoord` and must not re-derive it.
+//   prelude   — declares `lattCoord` (vec3<f32>), the coordinate to evaluate.
 //   blendExpr — interpolation-factor expression written in terms of a local
 //               named `Pf` that the DESCRIPTOR declares (componentwise, so
 //               it works for vec2 or vec3 Pf alike).
 //   bodyCall(pointExpr, randExpr) — renders one corner evaluation: a call
 //               to the per-instance body function with (P, D, R) bound to
 //               (point, lattCoord - point, rand). The body itself, its
-//               symbols, and the shared rand helpers are host-owned.
+//               symbols, and the shared rand helpers are the emitter's.
 //
 // What a descriptor must NOT do: touch the lexicon, the expression emitter,
 // bindings, or naming beyond `fnName`. It enumerates lattice points and

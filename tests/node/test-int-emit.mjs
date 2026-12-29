@@ -378,19 +378,19 @@ for (const [label, program] of Object.entries(COORD_BOUNDARY_CASES)) {
 // ---------------------------------------------------------------------------
 // 7. LATT emission structure (FLOAT mode).
 // ---------------------------------------------------------------------------
-// The lattice body is emitted ONCE per instance as `_latt_rect_N_body` and
-// called per corner; the hash/rand helpers are shared per kernel, not
-// duplicated per instance. Regression for the body-as-function refactor —
+// The lattice body is emitted ONCE as `_latt_rect_N_body` and called per
+// corner. The coordinate is an argument, so LATTs that differ only in it
+// (octaves) share one function; the hash/rand helpers are shared per kernel. Regression for the body-as-function refactor —
 // also the contract any future lattice geometry (or 3D trilinear variant)
 // builds on.
 
 {
-   const lattNode = (mult) => ({
+   const lattNode = (mult, fn = "dot") => ({
       type: "lattice", kind: "LATT", geometry: "RECT", blend: "QUINTIC",
       coord: { type: "call", name: "mlt", args: [
          { type: "identifier", name: "C" }, scalar(mult),
       ] },
-      body: { type: "call", name: "dot", args: [
+      body: { type: "call", name: fn, args: [
          { type: "identifier", name: "R" }, { type: "identifier", name: "D" },
       ] },
       swizzle: null,
@@ -399,7 +399,7 @@ for (const [label, program] of Object.entries(COORD_BOUNDARY_CASES)) {
    const k = emit(
       {
          set: { ast: scalar(0) },
-         run: { ast: { type: "call", name: "add", args: [lattNode(8), lattNode(16)] } },
+         run: { ast: { type: "call", name: "add", args: [lattNode(8), lattNode(16), lattNode(8, "dst")] } },
       },
       { mode: "FLOAT" }
    );
@@ -407,7 +407,8 @@ for (const [label, program] of Object.entries(COORD_BOUNDARY_CASES)) {
    const count = (re) => (k.code.match(re) || []).length;
    assert.equal(count(/fn _latt_hash/g), 1, "shared lattice hash emitted exactly once");
    assert.equal(count(/fn _latt_rand_vec3\(/g), 1, "shared lattice rand emitted exactly once");
-   assert.equal(count(/fn _latt_rect_\d+_body/g), 2, "one body fn per LATT instance");
+   assert.equal(count(/fn _latt_rect_\d+_body/g), 2, "one body fn per distinct body: octaves share");
+   assert.equal(count(/let _latt_rect_0_v\d* = _latt_rect_0\(/g), 2, "one call per octave");
    // 4 corner calls per instance + 1 definition each = 5 occurrences each.
    assert.equal(count(/_latt_rect_0_body\(/g), 5, "instance 0: body defined once, called 4x");
    assert.equal(count(/_latt_rect_1_body\(/g), 5, "instance 1: body defined once, called 4x");
@@ -852,9 +853,9 @@ const DEP_VOL = (depthVal = 8) => ({
       } },
    };
    const k = emit(lattCube3D, { mode: "FLOAT", depth: 8, coordDom: "SIGNED" });
-   assert.ok(/fn _latt_cube_\d+\(ix: u32, iy: u32, iz: u32, dims: vec3<u32>\)/.test(k.code),
+   assert.ok(/fn _latt_cube_\d+\(lattCoordIn: vec3<f32>, ix: u32, iy: u32, iz: u32, dims: vec3<u32>\)/.test(k.code),
       "3D LATT helper has iz + vec3 dims");
-   assert.ok(/_latt_cube_\d+\(ix, iy, iz, dims\)/.test(k.code), "3D LATT call passes iz");
+   assert.ok(/_latt_cube_\d+\(.*, ix, iy, iz, dims\)/.test(k.code), "3D LATT call passes iz");
    assert.ok(k.code.includes("(f32(iz) + 0.5)"), "lattice cell carries a real z");
    console.log("ok  3D LATT.CUBE: volumetric lattice noise inside a 3D field");
 

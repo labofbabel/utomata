@@ -1,0 +1,99 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Lior Ben-Gai
+ */
+
+// tests/gpu/suites/lattice.js — LATT inside other constructs, against the same
+// thing written without nesting.
+
+import { runSketch } from "../harness.js";
+
+export const title = "lattice";
+
+// #B holds a different value in every cell, so a wrong cell shows.
+const B = `#B { dim = (9, 9); val_dom = REAL; run = (add(C.x, 2), mlt(C.y, 3), rand(1)); }
+#W { dim = (5, 5, 4); run = C; }`;
+const HERE = `#B.SUM.BOX((0, 0), (0, 0))`;   // visits only the running cell: V = #B, U = I = C
+const NOISE = `LATT[mlt(C, 4)]{ dot(R, D) }`;
+
+const SAME = [
+   { label: "a LATT's coordinate uses the P of the LATT around it",
+     nested: `LATT.RECT.LINEAR[C]{ LATT[add((0.25, 0.5), mlt(P, 0))]{ R } }`,
+     flat: `LATT[(0.25, 0.5)]{ R }` },
+   { label: "a LATT's coordinate uses the R of the LATT around it",
+     nested: `LATT.RECT.LINEAR[(0, 0)]{ LATT[mlt(R, 4)]{ R } }`,
+     flat: `LATT[LATT.RECT.LINEAR[(0, 0)]{ mlt(R, 4) }]{ R }` },
+   { label: "a LATT in a LATT's coordinate",
+     nested: `LATT[add(mlt(C, 4), ${NOISE})]{ R }`,
+     flat: `LATT[add(${NOISE}, mlt(C, 4))]{ R }` },
+   { label: "a LATT in a reducer uses I",
+     nested: `${HERE}{ LATT[mlt(I, 4)]{ dot(R, D) } }`, flat: NOISE },
+   { label: "a LATT in a reducer uses U",
+     nested: `${HERE}{ LATT[mlt(U, 4)]{ dot(R, D) } }`, flat: NOISE },
+   { label: "a LATT's body in a reducer uses V",
+     nested: `${HERE}{ LATT[mlt(C, 4)]{ mlt(R, V) } }`,
+     flat: `mlt(LATT[mlt(C, 4)]{ R }, #B)` },
+   { label: "a reducer in a LATT uses P",
+     nested: `LATT.RECT.LINEAR[C]{ ${HERE}{ mlt(V, add(P, 1)) } }`,
+     flat: `mlt(#B, LATT.RECT.LINEAR[C]{ add(P, 1) })` },
+   { label: "a reducer in a reducer uses the outer I for its centre, not its own",
+     nested: `${HERE}{ #B.SUM.RAD[I, (0.3)]{ add(V, 1) } }`,
+     flat: `#B.SUM.RAD[C, (0.3)]{ add(V, 1) }` },
+   { label: "three deep",
+     nested: `${HERE}{ LATT.RECT.LINEAR[(0, 0)]{ LATT[add(V, P)]{ R } } }`,
+     flat: `LATT[#B]{ R }` },
+   { label: "LATTs that differ only in their coordinate stay apart",
+     nested: `add(LATT[mlt(C, 4)]{ R }, LATT[mlt(C, 9)]{ R })`,
+     flat: `add(LATT[mlt(C, 4)]{ mlt(R, 1) }, LATT[mlt(C, 9)]{ add(R, 0) })` },
+   { label: "a bare number is a coordinate",
+     nested: `LATT.CUBE[0.3]{ mlt(R, D) }`, flat: `LATT.CUBE[(0.3, 0.3, 0.3)]{ mlt(R, D) }` },
+];
+
+const cells = (f) => {
+   const out = [];
+   for (let z = 0; z < f.depth; z++) for (let y = 0; y < f.height; y++) for (let x = 0; x < f.width; x++) out.push(...f.at(x, y, z));
+   return out;
+};
+
+export default async function lattice({ check }) {
+   const same = async (label, { nested, flat, props = "val_dom = REAL;", dim = "(9, 9)", tolerance = 1e-5 }) => {
+      const { fields, rejected } = await runSketch(
+         `${B}\n#nested { dim = ${dim}; ${props} run = ${nested}; }\n#flat { dim = ${dim}; ${props} run = ${flat}; }`,
+         { ticks: 3, read: ["nested", "flat"] });
+      const failed = Object.values(rejected).flat()[0];
+      if (failed) return check(false, label, failed);
+      const a = cells(fields.nested), b = cells(fields.flat);
+      const off = Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+      const varies = new Set(b).size > 1;
+      check(varies && off <= tolerance, label, varies ? `differs by ${off}` : "the reference is one flat value, so this proves nothing");
+   };
+
+   for (const { label, ...c } of SAME) await same(label, c);
+
+   await same("in a volume, a LATT in a reducer uses I", {
+      dim: "(5, 5, 4)", nested: `#W.SUM.BOX((0, 0, 0), (0, 0, 0)){ LATT.CUBE[mlt(I, 4)]{ dot(R, D) } }`,
+      flat: `LATT.CUBE[mlt(C, 4)]{ dot(R, D) }`,
+   });
+   await same("in I32, a reducer in a reducer uses the outer V and I", {
+      props: "mode = I32;", tolerance: 1e-3,
+      nested: `${HERE}{ add(${HERE}{ 0.25 }, #B.SUM.RAD[I, (0.3)]{ mlt(V, 0.1) }) }`,
+      flat: `add(0.25, #B.SUM.RAD[C, (0.3)]{ mlt(V, 0.1) })`,
+   });
+
+   // The same nested LATT drawn by a surface and computed by a field.
+   {
+      const expr = `add(mlt(LATT[mlt(C, 3)]{ LATT[mlt(add(P, C), 0.7)]{ R } }, 0.4), 0.5)`;
+      const { fields: f, rejected } = await runSketch(`~s { col = ${expr}; }
+^v { ~s; light = (0); fill = (1); }
+#img { dim = (9, 9); val_dom = UNIT; run = ^v; }
+#ref { dim = (9, 9); val_dom = UNIT; run = ${expr}; }`, {
+         ticks: 4, read: ["img", "ref"], until: (g) => g.img && Math.abs(g.img.at(4, 4)[0] - g.ref.at(4, 4)[0]) < 0.02,
+      });
+      const failed = Object.values(rejected).flat()[0];
+      const off = failed ? 1 : Math.max(...cells(f.img).map((v, i) => Math.abs(v - cells(f.ref)[i])));
+      check(!failed && off < 1.5 / 255, "a nested LATT is the same in a formation and a field", failed ?? `differs by ${off}`);
+   }
+}

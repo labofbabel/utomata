@@ -32,6 +32,10 @@ in `mode = I32` fields only)
 
 - A bare number works in every formation property: `scl = 0.5;` is `(0.5)`. It
   used to stop the formation from drawing.
+- A LATT inside another LATT or a reducer can use the outer `P`, `D`, `R`, `V`,
+  `U` and `I` in fields, as it could in formations. So can a reducer inside a
+  LATT or another reducer. The field used to be rejected.
+- A bare number works as a LATT coordinate: `LATT[0.5]{ R }`.
 - Several definitions can share a line: `&a = 1; &b = 2;`.
 - `compile()` reports a wrong number of arguments, a `dim` that is negative, zero
   or larger than the GPU allows, and a name or property defined twice (a warning;

@@ -34,18 +34,12 @@ import {
 import {
    builtinsForScope,
    getConstantNames,
-   backendName,
 } from "../lang/lexiconQueries.js";
 
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { DEFAULT_FIELD_NAME } from "../lang/UtoLexicon.js";
 
-import { getLatticeGeometry } from "./lattice/LatticeGeometries.js";
-import {
-   LATT_COMMON_HELPERS_WGSL,
-   LATT_RAND3D_HELPERS_WGSL,
-   lattBlendExpr,
-} from "./lattice/LattShared.js";
+import { LattEmitter, LATT_SYMBOLS } from "./lattice/LattEmitter.js";
 
 // ---------------------------------------------------------------------------
 // DIAGNOSTICS POLICY
@@ -73,12 +67,6 @@ const MATH_CONSTANTS = new Set(getConstantNames());
 // for a flat field (WGSLProfiles.flatZCoord). It maps to a volume's middle
 // plane, floor(0.5 * depth).
 const FLAT_UNIT_Z = "0.5";
-
-// Lattice-body symbol WGSL names, resolved through the same lexicon queries
-// the field host uses (the DSL spellings P/D/R live only in the lexicon).
-const LATTICE_POINT = backendName("latticePoint");
-const LATTICE_OFFSET = backendName("latticeOffset");
-const LATTICE_RANDOM = backendName("latticeRandom");
 
 const UTO_FORMATION_PARAMETER_CAPACITY = 32;
 
@@ -219,18 +207,7 @@ export class WGSLFormationBackend {
       this.fieldUniforms = [];
       this.fieldUniformIndex = new Map();
 
-      // LATT (formation host): helper sources registered during slot
-      // emission, injected into the shader by the wrap templates. Mirrors
-      // the field host's latticeFns registration; the noise math and the
-      // geometry descriptors are the SHARED modules (lattice/LattShared.js,
-      // lattice/LattRect.js, lattice/LattCube.js) — only the expression
-      // lowering of coord/body is formation-specific, like every other
-      // construct in this backend.
-      this.latticeFns = [];
-      this._latticeSourceCache = new Map();
-      this._latticeCount = 0;
-      this._latticeCommonEmitted = false;
-      this._lattice3DRandEmitted = false;
+      this.latt = new LattEmitter();
 
       // DSL->WGSL symbol scope, non-null only while lowering a LATT body
       // (P/D/R from the lexicon's lattice scope).
@@ -1096,124 +1073,39 @@ var<uniform> utoParams : UtoParameters;
    }
 
    // ============================================================
-   // LATT (formation host)
+   // LATT
    // ============================================================
    //
-   // The same lattice family fields use, lowered for the render stage. All
-   // host-independent pieces are SHARED with the field host: the geometry
-   // descriptors (corner enumeration/mixing), the hash/rand helpers, and the
-   // blend lowering — so LATT[coord] yields bit-identical noise in a field
-   // and a formation. Only this orchestration is formation-specific:
-   //
-   //   - coord is evaluated AT THE CALL SITE (full slot context: C, uv/uvw,
-   //     lookups, uniforms), then passed into the helper as a value — no
-   //     cell re-derivation, no hoisting.
-   //   - the body is lowered by THIS emitter inside the helper, with the
-   //     lexicon's lattice-scope symbols (P/D/R) bound to the helper params
-   //     and uv/uvw forwarded so C and bare lookups resolve exactly as they
-   //     would at the call site.
+   // Shared with fields (lattice/LattEmitter.js), so a LATT gives the same
+   // values in both. Here the body is lowered by this emitter, with uv / uvw
+   // passed along so that C and bare lookups mean the same as at the call site.
    _emitLattice(node, ctx) {
-      const geometry = node.geometry || "RECT";
-      const blend = node.blend || "QUINTIC";
-
-      const isLattKind = node.kind === "LATT" || node.kind == null;
-      const descriptor = isLattKind ? getLatticeGeometry(geometry) : null;
-
-      if (!descriptor) {
-         throw new Error(
-            `[WGSLFormationBackend] Unsupported lattice construct: kind=${node.kind}, geometry=${geometry}, blend=${blend}.`
-         );
-      }
-
-      const blendExpr = lattBlendExpr(blend);
-
-      if (!this._latticeCommonEmitted) {
-         this._latticeCommonEmitted = true;
-         this.latticeFns.push(LATT_COMMON_HELPERS_WGSL);
-      }
-      if (descriptor.needsRand3D && !this._lattice3DRandEmitted) {
-         this._lattice3DRandEmitted = true;
-         this.latticeFns.push(LATT_RAND3D_HELPERS_WGSL);
-      }
-
-      // Coord: full slot context — C / uv / lookups resolve at the call site.
-      const coordExpr = this._emitVec3Expr(node.coord, ctx);
-
-      // Body: lowered inside the helper's scope. uv (and uvw, when the call
-      // site has one) ride along as parameters so any C / bare lookup in the
-      // body means the same thing it would at the call site. When the call
-      // site has NO uvw lane, the body context omits it too, so C.z stays
-      // the same literal 0 in both places (uvwParam is passed but unused).
+      // Without a uvw lane C.z is a literal 0, and must be in the body too.
       const hasUVW = Boolean(ctx?.uvwExpr);
-      const bodyCtx = {
-         stage: ctx?.stage ?? "vertex",
-         uvExpr: "uvParam",
-         uvwExpr: hasUVW ? "uvwParam" : undefined,
-      };
-
-      const latticeSymbols = {};
-      for (const { dsl, backend } of builtinsForScope("lattice")) {
-         latticeSymbols[dsl] = backend;
-      }
+      const coord = this._emitVec3Expr(node.coord, ctx);
 
       const prevScope = this._latticeScope;
-      this._latticeScope = latticeSymbols;
+      this._latticeScope = LATT_SYMBOLS;
       let bodyExpr;
       try {
-         bodyExpr = this._emitVec3Expr(node.body, bodyCtx);
+         bodyExpr = this._emitVec3Expr(node.body, {
+            stage: ctx?.stage ?? "vertex",
+            uvExpr: "uvParam",
+            uvwExpr: hasUVW ? "uvwParam" : undefined,
+         });
       } finally {
          this._latticeScope = prevScope;
       }
 
-      // Built with a placeholder name; interned on registration (dedup),
-      // mirroring the field host.
-      const fnName = "__LATT_FN__";
-      const bodyFn = `${fnName}_body`;
-
-      const sig = "lattCoordIn: vec3<f32>, uvParam: vec2<f32>, uvwParam: vec3<f32>";
-
-      const bodySrc = `
-fn ${bodyFn}(
-  ${LATTICE_POINT} : vec3<f32>,
-  ${LATTICE_OFFSET} : vec3<f32>,
-  ${LATTICE_RANDOM} : vec3<f32>,
-  uvParam : vec2<f32>,
-  uvwParam : vec3<f32>
-) -> vec3<f32> {
-  return ${bodyExpr};
-}`.trim();
-
-      const prelude = `  let lattCoord = ${descriptor.planar ? "vec3<f32>(lattCoordIn.xy, 0.0)" : "lattCoordIn"};`;
-
-      const bodyCall = (pointExpr, randExpr) =>
-         `${bodyFn}(${pointExpr}, lattCoord - ${pointExpr}, ${randExpr}, uvParam, uvwParam)`;
-
-      const scaffoldSrc = descriptor.emitScaffold({
-         fnName,
-         sig,
-         prelude,
-         blendExpr,
-         bodyCall,
+      const call = this.latt.emit(node, {
+         coord,
+         bodyExpr,
+         params: [
+            { name: "uvParam", type: "vec2<f32>", arg: ctx?.uvExpr || "in.uv" },
+            { name: "uvwParam", type: "vec3<f32>", arg: hasUVW ? ctx.uvwExpr : "vec3<f32>(0.0)" },
+         ],
       });
-
-      const combinedSrc = `${bodySrc}\n\n${scaffoldSrc}`;
-      let internedName = this._latticeSourceCache.get(combinedSrc);
-      if (!internedName) {
-         internedName = `_latt_${descriptor.name.toLowerCase()}_${this._latticeCount++}`;
-         this.latticeFns.push(combinedSrc.replaceAll("__LATT_FN__", internedName));
-         this._latticeSourceCache.set(combinedSrc, internedName);
-      }
-
-      const uvArg = ctx?.uvExpr || "in.uv";
-      const uvwArg = hasUVW ? ctx.uvwExpr : "vec3<f32>(0.0)";
-      const expr = `${internedName}(${coordExpr}, ${uvArg}, ${uvwArg})`;
-      return this._applyVec3Swizzle(expr, node.swizzle);
-   }
-
-   /** LATT helper declarations for the wrap templates (empty when unused). */
-   _emitLatticeDecls() {
-      if (!this.latticeFns || this.latticeFns.length === 0) return "";
-      return "\n" + this.latticeFns.join("\n\n") + "\n";
+      return this._applyVec3Swizzle(call, node.swizzle);
    }
 
    _emitRotationRadiansExpr(exprWGSL, rotationUnit = UTO_DEFAULTS.formation.rotationUnit) {
@@ -1523,7 +1415,7 @@ fn uto_depth01(fragCoord : vec4<f32>) -> f32 {
 var<uniform> plane : PlaneParams;
 
 ${textureDecls}
-${bilinearHelpers}${this._emitLatticeDecls()}
+${bilinearHelpers}${this.latt.declarations()}
 ${fieldUniformDecls}
 
 ${userUniformDecls}
@@ -1693,7 +1585,7 @@ var<uniform> params : LabelParams;
 var glyphSampler : sampler;
 @group(0) @binding(2)
 var glyphAtlas : texture_2d<f32>;
-${this._emitLatticeDecls()}
+${this.latt.declarations()}
 
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
@@ -1867,7 +1759,7 @@ fn uto_depth01(fragCoord : vec4<f32>) -> f32 {
 var<uniform> instParams : InstanceParams;
 
 ${textureDecls}
-${bilinearHelpers}${this._emitLatticeDecls()}
+${bilinearHelpers}${this.latt.declarations()}
 ${fieldUniformDecls}
 
 ${userUniformDecls}

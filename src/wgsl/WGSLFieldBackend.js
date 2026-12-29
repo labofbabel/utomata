@@ -352,10 +352,7 @@ export class WGSLFieldBackend {
             ? "\n" + this.reducers.reducerFns.join("\n\n") + "\n"
             : "";
 
-      const latticeDecls =
-         this.reducers.latticeFns.length
-            ? "\n" + this.reducers.latticeFns.join("\n\n") + "\n"
-            : "";
+      const latticeDecls = this.reducers.latt.declarations();
 
       // Guarded loads for bound = ZERO (WGSLFieldExpressionEmitter.loadTexel),
       // only those this kernel uses. Module scope, so order does not matter.
@@ -477,34 +474,48 @@ export class WGSLFieldBackend {
     *
     * Macros duplicate helper CALLS as well as helper
     * sources: `&a` holding a reducer and referenced twice yields two
-    * identical `_reduce_N(ix, iy, dims)` executions — each a full window
-    * loop. Helper calls take only (ix, iy, dims) and are pure within an
-    * invocation, so each unique call is hoisted into a single `let` per
-    * phase branch and every occurrence references the local. A canonical
-    * boids sketch drops from 14 loop executions per cell to 5.
+    * identical `_reduce_N(…)` executions — each a full window loop. Helper
+    * calls are pure within an invocation, so each distinct call is computed
+    * once per phase branch, in a `let`, and every occurrence reads that. A
+    * canonical boids sketch drops from 14 loop executions per cell to 5.
+    *
+    * A call's arguments can hold calls (a LATT's coordinate); those come first.
     */
    _hoistHelperCalls(expr) {
-      // Helper calls take (ix, iy, dims) in 2D or (ix, iy, iz, dims) in 3D;
-      // both are pure within an invocation. Capture the FULL call so the
-      // hoisted local replaces the exact occurrences.
-      const callRe = /(_reduce_\d+|_latt_[a-z0-9]+_\d+)\((?:ix, iy, iz, dims|ix, iy, dims)\)/g;
+      const locals = new Map();   // full call -> local name
+      const perFn = new Map();    // function -> how many distinct calls so far
+      const decls = [];
 
-      const calls = new Map(); // full call string -> hoisted local name
-      let match;
-      while ((match = callRe.exec(expr)) !== null) {
-         if (!calls.has(match[0])) calls.set(match[0], `${match[1]}_v`);
-      }
+      const hoist = (text) => {
+         const callRe = /\b(?:_reduce_\d+|_latt_[a-z0-9]+_\d+)\(/g;
+         let out = "", at = 0, match;
+         while ((match = callRe.exec(text)) !== null) {
+            const open = callRe.lastIndex;
+            let end = open;
+            for (let depth = 1; depth > 0; end++) {
+               if (text[end] === "(") depth++;
+               else if (text[end] === ")") depth--;
+               else if (end >= text.length) throw new Error("[WGSLFieldBackend] Unbalanced helper call.");
+            }
 
-      if (calls.size === 0) return { decls: "", expr };
+            const call = `${match[0]}${hoist(text.slice(open, end - 1))})`;
+            let local = locals.get(call);
+            if (!local) {
+               const fn = match[0].slice(0, -1);
+               const n = perFn.get(fn) ?? 0;
+               perFn.set(fn, n + 1);
+               local = `${fn}_v${n || ""}`;
+               locals.set(call, local);
+               decls.push(`     let ${local} = ${call};\n`);
+            }
+            out += text.slice(at, match.index) + local;
+            at = callRe.lastIndex = end;
+         }
+         return out + text.slice(at);
+      };
 
-      let out = expr;
-      const declLines = [];
-      for (const [fullCall, local] of calls) {
-         declLines.push(`     let ${local} = ${fullCall};`);
-         out = out.split(fullCall).join(local);
-      }
-
-      return { decls: declLines.join("\n") + "\n", expr: out };
+      const hoisted = hoist(expr);
+      return { decls: decls.join(""), expr: hoisted };
    }
 
    _emitTexDimsDecls() {

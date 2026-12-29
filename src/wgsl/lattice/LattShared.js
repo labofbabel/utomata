@@ -8,18 +8,8 @@
 
 // LattShared.js
 // =============================================================================
-// Host-independent LATT pieces, consumed by BOTH kernel hosts:
-//
-//   - WGSLFieldReducerEmitter (field kernels — the original LATT host)
-//   - WGSLFormationBackend    (formation shaders — the LATT port)
-//
-// Division of labour across the lattice modules:
-//   - LattRect/LattCube (geometry descriptors): enumerate lattice points and
-//     mix body results. See the contract in LattRect.js.
-//   - The HOST: naming, scoping, the per-instance body function, coord/body
-//     expression emission, texture-dims declarations, helper registration.
-//   - THIS module: the pieces that are identical for every host — the shared
-//     hash/rand WGSL functions and the blend-factor lowering.
+// The WGSL that every LATT shares: the random value of a lattice point, and
+// the blend factors. Used by LattEmitter.js.
 //
 // The rand helpers reference `_uto_seed_salt` (project seed salt), declared
 // in the shared float preamble (WGSL_PREAMBLE_FLOAT) — present in both field
