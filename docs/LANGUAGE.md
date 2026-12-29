@@ -160,6 +160,9 @@ Tags change how it works: `LATT.CUBE[coord]{ â€¦ }`, `LATT.LINEAR.CUBE[coord]{ â
 | `LINEAR` | linear interpolation between lattice points |
 | `CUBIC` | cubic (smoothstep) interpolation |
 | `QUINTIC` *(default)* | quintic interpolation (smoothest) |
+| `MIN` | per-channel minimum over the nearest point and those around it, not interpolated (cellular noise) |
+| `MAX` | per-channel maximum over the same points |
+| `SUM` | sum over the same points; seamless when the body fades to 0 within 1.5 cells of the point |
 
 #### Precision
 

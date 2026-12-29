@@ -420,10 +420,10 @@ function fieldDef(source, name = "A") {
   const { UtoAST } = await import("../../src/compiler/UtoAST.js");
   const { latticeTag, getLatticeTags } = await import("../../src/lang/lexiconQueries.js");
 
-  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags", "LATT.LOCAL", "LATT.LOCAL.LINEAR.CUBE"]) {
+  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags", "LATT.LOCAL", "LATT.LOCAL.LINEAR.CUBE", "LATT.MIN", "LATT.CUBE.MAX.LOCAL", "LATT.SUM.RECT"]) {
     assert.deepEqual(latt(head), [], head);
   }
-  for (const head of ["LATT.RECT.CUBE", "LATT.RECT.RECT", "LATT.LINEAR.RECT.CUBIC", "LATT.&tags.RECT", "LATT.GLOBAL.LOCAL"]) {
+  for (const head of ["LATT.RECT.CUBE", "LATT.RECT.RECT", "LATT.LINEAR.RECT.CUBIC", "LATT.&tags.RECT", "LATT.GLOBAL.LOCAL", "LATT.MIN.MAX", "LATT.MIN.LINEAR"]) {
     assert.deepEqual(latt(head), ["CONFLICTING_LATTICE_TAGS"], head);
   }
   for (const head of ["LATT.FOO", "LATT.rect", "LATT.CUBE.FOO", "LATT.toString", "LATT.geometry"]) {

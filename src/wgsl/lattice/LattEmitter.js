@@ -42,6 +42,13 @@ export const LATT_SYMBOLS = Object.freeze(
    Object.fromEntries(builtinsForScope("lattice").map(({ dsl, backend }) => [dsl, backend]))
 );
 
+/** The blend tags that take every nearby point as it is, instead of interpolating. */
+const LATT_COMBINE = Object.freeze({
+   MIN: { start: "1e20", step: (val) => `min(acc, ${val})` },
+   MAX: { start: "-1e20", step: (val) => `max(acc, ${val})` },
+   SUM: { start: "0.0", step: (val) => `acc + ${val}` },
+});
+
 export class LattEmitter {
    constructor() {
       /** WGSL functions to place in the shader, in the order they were needed. */
@@ -77,41 +84,78 @@ fn ${fnName}_body(
 ${bodyDecls}  return ${bodyExpr};
 }`.trim();
 
-      const { type, prelude, point, offset, coord } = this._coordinate(node, leaf, geometry);
+      const blend = node.blend || "QUINTIC";
+      const combine = LATT_COMBINE[blend];
+      const { type, prelude, point, offset, coord } = this._coordinate(node, leaf, geometry, Boolean(combine));
 
-      const scaffold = geometry.emitScaffold({
-         fnName,
-         sig: `lattCoordIn: ${type}, ${list((p) => `${p.name}: ${p.type}`)}`,
-         prelude,
-         blendExpr: lattBlendExpr(node.blend || "QUINTIC"),
-         at: (dx, dy, dz = 0) => {
-            const step = `vec3<f32>(${dx}.0, ${dy}.0, ${dz}.0)`;
-            const random = geometry.planar
-               ? `_latt_rand_vec3(cell.xy + vec2<i32>(${dx}, ${dy}))`
-               : `_latt_rand_vec3_3d(cell + vec3<i32>(${dx}, ${dy}, ${dz}))`;
-            return `${fnName}_body(${point(step, [dx, dy, dz])}, ${offset(step)}, ${random}, ${names})`;
-         },
-      });
+      // The body at the lattice point `step` away from `cell`: the same step as f32 and i32 vectors.
+      const evaluate = (step, istep) => {
+         const random = geometry.planar
+            ? `_latt_rand_vec3(cell.xy + (${istep}).xy)`
+            : `_latt_rand_vec3_3d(cell + ${istep})`;
+         return `${fnName}_body(${point(step, istep)}, ${offset(step)}, ${random}, ${names})`;
+      };
+      const sig = `lattCoordIn: ${type}, ${list((p) => `${p.name}: ${p.type}`)}`;
+
+      const scaffold = combine
+         ? this._combineScaffold({ fnName, sig, prelude, evaluate, combine, planar: geometry.planar })
+         : geometry.emitScaffold({
+            fnName,
+            sig,
+            prelude,
+            blendExpr: lattBlendExpr(blend),
+            at: (dx, dy, dz = 0) => evaluate(`vec3<f32>(${dx}.0, ${dy}.0, ${dz}.0)`, `vec3<i32>(${dx}, ${dy}, ${dz})`),
+         });
 
       const name = this._intern(`${body}\n\n${scaffold}`, geometry.name);
       return `${name}(${coord}, ${list((p) => p.arg)})`;
    }
 
    /**
-    * How the coordinate reaches the scaffold, which works with `cell` (the
-    * lattice point below it, vec3<i32>) and `Pf` (how far past it, 0..1).
+    * MIN, MAX, SUM: the body at every lattice point next to the nearest one
+    * (3 per axis: 9 for a 2D lattice, 27 for a 3D one), without weights.
+    *
+    * A layer of 9 is written out and only z is a loop: a loop over all 27 runs
+    * at half the speed, and 27 written out compile slower for no gain.
+    */
+   _combineScaffold({ fnName, sig, prelude, evaluate, combine, planar }) {
+      const { start, step } = combine;
+      const layer = [];
+      for (const y of [-1, 0, 1]) {
+         for (const x of [-1, 0, 1]) {
+            const val = planar
+               ? evaluate(`vec3<f32>(${x}.0, ${y}.0, 0.0)`, `vec3<i32>(${x}, ${y}, 0)`)
+               : evaluate(`vec3<f32>(${x}.0, ${y}.0, f32(layer))`, `vec3<i32>(${x}, ${y}, layer)`);
+            layer.push(`  acc = ${step(val)};`);
+         }
+      }
+      const points = layer.join("\n");
+      return `
+fn ${fnName}(${sig}) -> vec3<f32> {
+${prelude}
+  var acc = vec3<f32>(${start});
+${planar ? points : `  for (var layer = -1; layer <= 1; layer++) {\n${points}\n  }`}
+  return acc;
+}`.trim();
+   }
+
+   /**
+    * How the coordinate reaches the scaffold, which works with `cell`
+    * (vec3<i32>), a lattice point, and `Pf`, the offset from it. That is the
+    * point below the coordinate and 0..1, or with `nearest` the closest point
+    * and -0.5..0.5.
     *
     * GLOBAL carries it as those two, see LattCoord.js. LOCAL is one f32 vector.
     */
-   _coordinate(node, leaf, geometry) {
+   _coordinate(node, leaf, geometry, nearest) {
       if (node.precision === "LOCAL") {
          return {
             type: "vec3<f32>",
             coord: vec3f(leaf(node.coord)),
             // Not named Q: that is the fixed-point scale in INT preambles.
             prelude: `  let lattCoord = ${geometry.planar ? "vec3<f32>(lattCoordIn.xy, 0.0)" : "lattCoordIn"};
-  let Pi = floor(lattCoord);
-  let Pf = fract(lattCoord);
+  let Pi = floor(lattCoord${nearest ? " + vec3<f32>(0.5)" : ""});
+  let Pf = ${nearest ? "lattCoord - Pi" : "fract(lattCoord)"};
   let cell = vec3<i32>(Pi);`,
             point: (step) => `Pi + ${step}`,
             offset: (step) => `lattCoord - (Pi + ${step})`,
@@ -121,13 +165,19 @@ ${bodyDecls}  return ${bodyExpr};
       const coord = emitExactCoord(node.coord, leaf);
       this._share(LATT_COORD_WGSL);
       exactSwizzles(coord).forEach((fn) => this._share(fn));
-      const flat = geometry.planar ? " * vec3<f32>(1.0, 1.0, 0.0)" : "";
+      const cell = geometry.planar ? "vec3<i32>(lattCoordIn.i.xy, 0)" : "lattCoordIn.i";
+      const past = `_fx_fract(lattCoordIn)${geometry.planar ? " * vec3<f32>(1.0, 1.0, 0.0)" : ""}`;
       return {
          type: "_Fx",
          coord,
-         prelude: `  let cell = ${geometry.planar ? "vec3<i32>(lattCoordIn.i.xy, 0)" : "lattCoordIn.i"};
-  let Pf = _fx_fract(lattCoordIn)${flat};`,
-         point: (_step, d) => `vec3<f32>(cell + vec3<i32>(${d.join(", ")}))`,
+         prelude: nearest
+            ? `  let past = ${past};
+  let up = past >= vec3<f32>(0.5);
+  let cell = ${cell} + vec3<i32>(up);
+  let Pf = past - vec3<f32>(up);`
+            : `  let cell = ${cell};
+  let Pf = ${past};`,
+         point: (_step, istep) => `vec3<f32>(cell + ${istep})`,
          offset: (step) => `Pf - ${step}`,
       };
    }

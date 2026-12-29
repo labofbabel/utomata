@@ -145,9 +145,42 @@ export default async function lattice({ check }) {
       }
    }
 
-   // The same nested LATT drawn by a surface and computed by a field.
-   {
-      const expr = `add(mlt(LATT[mlt(C, 3)]{ LATT[mlt(add(P, C), 0.7)]{ R } }, 0.4), 0.5)`;
+   // MIN, MAX, SUM: every point next to the nearest one, near and far.
+   for (const [geometry, cube] of [["RECT", false], ["CUBE", true]]) {
+      const reach = cube ? [-1, 0, 1] : [0];
+      for (const op of ["MIN", "MAX", "SUM"]) for (const [tag, far] of [["GLOBAL", 0], ["LOCAL", 0], ["GLOBAL", 1e8]]) {
+         const { fields, rejected } = await runSketch(
+            `#A { dim = (16, 16); val_dom = REAL; run = LATT.${op}.${tag}.${geometry}[mlt(add(C, (${far}, ${-far}, 0.3)), 5)]{ (dot(D, D), mlt(R.x, D.y), dot(R, D)) }; }`, { read: ["A"] });
+         const failed = rejected.A;
+         let off = failed ? Infinity : 0;
+         for (let y = 0; !failed && y < 16; y++) for (let x = 0; x < 16; x++) {
+            const p = [((x + 0.5) / 8 - 1 + far) * 5, ((y + 0.5) / 8 - 1 - far) * 5, 5 * Math.fround(0.3)];
+            const nearest = p.map((v) => Math.floor(v + 0.5));
+            const all = [];
+            for (const dz of reach) for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) {
+               const point = [nearest[0] + dx, nearest[1] + dy, nearest[2] + dz];
+               const D = [p[0] - point[0], p[1] - point[1], cube ? p[2] - point[2] : 0];
+               const R = [1, 2, 3].map((c) => random(point.map((v) => v | 0), cube, c));
+               const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+               all.push([dot(D, D), R[0] * D[1], dot(R, D)]);
+            }
+            const fold = { MIN: Math.min, MAX: Math.max, SUM: (...v) => v.reduce((a, b) => a + b, 0) }[op];
+            const got = fields.A.at(x, y);
+            for (const c of [0, 1, 2]) off = Math.max(off, Math.abs(got[c] - fold(...all.map((v) => v[c]))));
+         }
+         check(off < 2e-5, `${geometry}.${op}.${tag} ${far * 5} cells out`, failed ?? `differs by ${off}`);
+      }
+   }
+   await same("MIN inside a reducer uses V", {
+      nested: `${HERE}{ LATT.MIN[mlt(I, 4)]{ mlt(dot(D, D), V, V) } }`, flat: `mlt(LATT.MIN[mlt(C, 4)]{ dot(D, D) }, #B, #B)`,
+   });
+
+   // The same LATT drawn by a surface and computed by a field.
+   for (const [label, expr] of [
+      ["a nested LATT", `add(mlt(LATT[mlt(C, 3)]{ LATT[mlt(add(P, C), 0.7)]{ R } }, 0.4), 0.5)`],
+      ["MIN on RECT", `mlt(LATT.MIN[mlt(C, 3)]{ len(sub(D, mlt(R, (0.5, 0.5, 0)))) }, 0.7)`],
+      ["MIN on CUBE", `mlt(LATT.MIN.CUBE[mlt(C, 3)]{ len(sub(D, mlt(R, 0.5))) }, 0.7)`],
+   ]) {
       const { fields: f, rejected } = await runSketch(`~s { col = ${expr}; }
 ^v { ~s; light = (0); fill = (1); }
 #img { dim = (9, 9); val_dom = UNIT; run = ^v; }
@@ -156,6 +189,6 @@ export default async function lattice({ check }) {
       });
       const failed = Object.values(rejected).flat()[0];
       const off = failed ? 1 : Math.max(...cells(f.img).map((v, i) => Math.abs(v - cells(f.ref)[i])));
-      check(!failed && off < 1.5 / 255, "a nested LATT is the same in a formation and a field", failed ?? `differs by ${off}`);
+      check(!failed && off < 1.5 / 255, `${label} is the same in a formation and a field`, failed ?? `differs by ${off}`);
    }
 }
