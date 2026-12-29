@@ -255,6 +255,8 @@ blank();
 grammarGroup("Families", ["latticeKind"], false);
 grammarGroup("Geometries", ["latticeGeometry"], true);
 grammarGroup("Blend modes", ["latticeBlend"], true);
+push("`MIN`, `MAX` and `SUM` visit more points than a blend: 3 on `LINE`, 9 on `RECT`, 13 on `TRI`, 27 on `CUBE`. They return the combined value only. To use the nearest point itself, for its colour or position, visit the points again with `SUM` and count only the one whose distance equals the `MIN`.");
+blank();
 grammarGroup("Precision", ["latticePrecision"], true);
 bodyIdentifiers("lattice");
 

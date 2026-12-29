@@ -166,6 +166,8 @@ Tags change how it works: `LATT.CUBE[coord]{ â€¦ }`, `LATT.LINEAR.CUBE[coord]{ â
 | `MAX` | per-channel maximum over the same points |
 | `SUM` | sum over the same points; seamless when the body fades to 0 within 1.5 cells of the point |
 
+`MIN`, `MAX` and `SUM` visit more points than a blend: 3 on `LINE`, 9 on `RECT`, 13 on `TRI`, 27 on `CUBE`. They return the combined value only. To use the nearest point itself, for its colour or position, visit the points again with `SUM` and count only the one whose distance equals the `MIN`.
+
 #### Precision
 
 | Name | Description |
