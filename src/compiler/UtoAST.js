@@ -98,7 +98,7 @@ export class LatticeNode {
   constructor(kind, coord, body) {
     this.type = "lattice";
     this.kind = kind;       // "LATT"; the parser adds one property per tag
-                            // group (geometry, blend)
+                            // group (geometry, blend, precision)
     this.coord = coord;     // AST expression inside [...]
     this.body = body;       // AST expression inside {...}
 

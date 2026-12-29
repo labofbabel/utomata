@@ -1082,7 +1082,6 @@ var<uniform> utoParams : UtoParameters;
    _emitLattice(node, ctx) {
       // Without a uvw lane C.z is a literal 0, and must be in the body too.
       const hasUVW = Boolean(ctx?.uvwExpr);
-      const coord = this._emitVec3Expr(node.coord, ctx);
 
       const prevScope = this._latticeScope;
       this._latticeScope = LATT_SYMBOLS;
@@ -1098,7 +1097,7 @@ var<uniform> utoParams : UtoParameters;
       }
 
       const call = this.latt.emit(node, {
-         coord,
+         leaf: (ast) => this._emitTypedArg(ast, ctx),
          bodyExpr,
          params: [
             { name: "uvParam", type: "vec2<f32>", arg: ctx?.uvExpr || "in.uv" },

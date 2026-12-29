@@ -149,6 +149,11 @@ export class WGSLFieldExpressionEmitter {
       return this._isVec3Node(node) ? expr : `${this.profile.valueVec3Type()}(${expr})`;
    }
 
+   /** A value with its shape, for code that lifts or picks a component itself. */
+   emitValueArg(node) {
+      return this._emitTypedArg(node, EXPR_ROLE.VALUE);
+   }
+
    emitCoord(node) {
       return this._emitExpression(node, EXPR_ROLE.COORD);
    }

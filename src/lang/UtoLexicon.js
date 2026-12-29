@@ -479,6 +479,14 @@ export const UTO_GRAMMAR = deepFreeze({
             },
             aliases: { SMOOTH: "QUINTIC" },
          },
+         precision: {
+            category: "latticePrecision",
+            default: "GLOBAL",
+            words: {
+               GLOBAL: { note: "equally precise at any distance from the origin, up to two billion lattice cells" },
+               LOCAL:  { note: "a little faster; precise within a few thousand lattice cells of the origin" },
+            },
+         },
       },
    },
 });

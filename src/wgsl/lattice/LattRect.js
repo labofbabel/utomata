@@ -18,25 +18,20 @@
 //                   lexicon's UTO.grammar.lattice.tags.geometry. The lexicon
 //                   stays the single authority on what is *authorable*;
 //                   this registry is the authority on what is *lowerable*.
-//   emitScaffold  : ({ fnName, sig, prelude, blendExpr, bodyCall }) -> WGSL
-//                   string for `fn ${fnName}(${sig}) -> vec3<f32>`. `sig` is
-//                   the parameter list; forward it, do not inspect it.
-//   planar        : optional; set true for a 2D lattice. The emitter zeroes
-//                   the coordinate's z.
-//   needsRand3D   : optional; set true if the scaffold calls the
-//                   _latt_rand_*_3d helpers (vec3<i32> lattice points). The
-//                   emitter adds them only when needed.
+//   emitScaffold  : ({ fnName, sig, prelude, blendExpr, at }) -> WGSL string
+//                   for `fn ${fnName}(${sig}) -> vec3<f32>`. `sig` is the
+//                   parameter list; forward it, do not inspect it.
+//   planar        : optional; set true for a 2D lattice. The coordinate's z is
+//                   ignored and points are hashed in 2D.
+//   needsRand3D   : set true unless planar: points are hashed in 3D.
 //
 // What a descriptor receives from LattEmitter:
 //   fnName    — the function name to declare. Nothing else may be named.
-//   prelude   — declares `lattCoord` (vec3<f32>), the coordinate to evaluate.
-//   blendExpr — interpolation-factor expression written in terms of a local
-//               named `Pf` that the DESCRIPTOR declares (componentwise, so
-//               it works for vec2 or vec3 Pf alike).
-//   bodyCall(pointExpr, randExpr) — renders one corner evaluation: a call
-//               to the per-instance body function with (P, D, R) bound to
-//               (point, lattCoord - point, rand). The body itself, its
-//               symbols, and the shared rand helpers are the emitter's.
+//   prelude   — declares `cell` (vec3<i32>), the lattice point at or below the
+//               coordinate, and `Pf` (vec3<f32>), how far past it, 0..1.
+//   blendExpr — interpolation factor for each axis, from `Pf`.
+//   at(dx, dy, dz) — the body evaluated at the lattice point that many whole
+//               steps from `cell`, with P, D and R set for that point.
 //
 // What a descriptor must NOT do: touch the lexicon, the expression emitter,
 // bindings, or naming beyond `fnName`. It enumerates lattice points and
@@ -47,26 +42,16 @@ export const LATT_RECT = Object.freeze({
    name: "RECT",
    planar: true,   // a 2D lattice: the coordinate's z is ignored, so D.z = 0
 
-   emitScaffold({ fnName, sig, prelude, blendExpr, bodyCall }) {
-      const corner = (dx, dy) => {
-         const p = `vec3<f32>(Pi.x + ${dx}.0, Pi.y + ${dy}.0, 0.0)`;
-         const r = `_latt_rand_vec3(vec2<i32>(i32(Pi.x) + ${dx}, i32(Pi.y) + ${dy}))`;
-         return bodyCall(p, r);
-      };
-
+   emitScaffold({ fnName, sig, prelude, blendExpr, at }) {
       return `
 fn ${fnName}(${sig}) -> vec3<f32> {
 ${prelude}
-
-  let q = lattCoord.xy;
-  let Pi = floor(q);
-  let Pf = fract(q);
   let T = ${blendExpr};
 
-  let V00 = ${corner(0, 0)};
-  let V10 = ${corner(1, 0)};
-  let V01 = ${corner(0, 1)};
-  let V11 = ${corner(1, 1)};
+  let V00 = ${at(0, 0)};
+  let V10 = ${at(1, 0)};
+  let V01 = ${at(0, 1)};
+  let V11 = ${at(1, 1)};
 
   let VX0 = mix(V00, V10, T.x);
   let VX1 = mix(V01, V11, T.x);

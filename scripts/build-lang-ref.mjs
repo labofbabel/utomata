@@ -255,6 +255,7 @@ blank();
 grammarGroup("Families", ["latticeKind"], false);
 grammarGroup("Geometries", ["latticeGeometry"], true);
 grammarGroup("Blend modes", ["latticeBlend"], true);
+grammarGroup("Precision", ["latticePrecision"], true);
 bodyIdentifiers("lattice");
 
 // ===== Formations =====

@@ -849,13 +849,12 @@ ${combineLine}
          throw new Error(`[WGSLFieldReducerEmitter] LATT works in FLOAT mode only.`);
       }
 
-      const coord = this.expressions.emitValueVec3(node.coord);
       const { result: bodyExpr, captures } = this.expressions.inHelper(() =>
          this.expressions.pushSymbols(LATT_SYMBOLS, () => this.expressions.emitValueVec3(node.body)));
 
       const texDims = this._emitHelperTexDimsDecls([bodyExpr]);
       const call = this.latt.emit(node, {
-         coord,
+         leaf: (ast) => this.expressions.emitValueArg(ast),
          bodyExpr,
          bodyDecls: `${this.expressions.emitHelperCommonLocals()}\n${texDims ? texDims + "\n" : ""}`,
          params: [...this._cellParams(), ...captures],

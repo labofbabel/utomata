@@ -32,6 +32,12 @@ in `mode = I32` fields only)
 
 - A bare number works in every formation property: `scl = 0.5;` is `(0.5)`. It
   used to stop the formation from drawing.
+- LATT is precise at any distance from the origin, up to two billion lattice
+  cells, so noise can cover very large worlds. It used to turn into blocks from
+  about a million. Values near the origin change by a tiny amount (far less
+  than a colour step). `LATT.LOCAL` gives the old values and is a little faster.
+  The coordinate's own `add`, `sub`, `mlt` and `div` are exact; other functions
+  in it, and `P`, are still F32.
 - The words after `LATT` are tags: any order, each one optional. `LATT.LINEAR`
   and `LATT.LINEAR.CUBE` work, as does a macro that holds a few of them. Two
   tags of the same kind, such as `LATT.RECT.CUBE`, are an error. The compile

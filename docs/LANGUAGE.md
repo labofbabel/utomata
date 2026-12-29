@@ -161,6 +161,13 @@ Tags change how it works: `LATT.CUBE[coord]{ â€¦ }`, `LATT.LINEAR.CUBE[coord]{ â
 | `CUBIC` | cubic (smoothstep) interpolation |
 | `QUINTIC` *(default)* | quintic interpolation (smoothest) |
 
+#### Precision
+
+| Name | Description |
+| --- | --- |
+| `GLOBAL` *(default)* | equally precise at any distance from the origin, up to two billion lattice cells |
+| `LOCAL` | a little faster; precise within a few thousand lattice cells of the origin |
+
 #### Body identifiers
 
 | Name | Type | Description |

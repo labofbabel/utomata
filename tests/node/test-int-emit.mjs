@@ -450,10 +450,39 @@ for (const [label, program] of Object.entries(COORD_BOUNDARY_CASES)) {
    // 8 corner calls + 1 definition = 9 occurrences.
    assert.equal(count(/_latt_cube_1_body\(/g), 9, "CUBE: body defined once, called 8x");
    assert.ok(/return mix\(VY0, VY1, T\.z\);/.test(k.code), "CUBE: trilinear mix ends in T.z");
-   // RECT's 2D rand path untouched (pattern stability for existing sketches).
-   assert.ok(/_latt_rect_0_body\(vec3<f32>\(Pi\.x \+ 0\.0, Pi\.y \+ 0\.0, 0\.0\), lattCoord - /.test(k.code),
-      "RECT corners still 2D (z = 0) with the 2D rand variant");
+   assert.ok(/_latt_rect_0_body\(.*_latt_rand_vec3\(cell\.xy \+ /.test(k.code), "RECT points are hashed in 2D");
+   assert.ok(k.code.includes("vec3<i32>(lattCoordIn.i.xy, 0)"), "RECT ignores the coordinate's z");
+
+   // GLOBAL (the default) carries the coordinate as cell + fraction, LOCAL as one vec3.
+   const local = lattGeo("RECT", 8);
+   local.precision = "LOCAL";
+   const kLocal = emit({ set: { ast: scalar(0) }, run: { ast: local } }, { mode: "FLOAT" });
+   assert.equal(count(/struct _Fx/g), 1, "coordinate arithmetic emitted once");
+   assert.ok(!kLocal.code.includes("_fx"), "LOCAL emits none of it");
+   assert.ok(/fn _latt_rect_0\(lattCoordIn: vec3<f32>, /.test(kLocal.code), "LOCAL passes a vec3");
    console.log("ok  LATT.CUBE structure: 8 corners, trilinear, shared helpers");
+}
+
+// A coordinate's arithmetic is exact; anything else in it is emitted once, as f32.
+{
+   const { UtoAST } = await import("../../src/compiler/UtoAST.js");
+   const { emitExactCoord } = await import("../../src/wgsl/lattice/LattCoord.js");
+   let leaves = 0;
+   const coord = (source) => {
+      leaves = 0;
+      return emitExactCoord(UtoAST.parse(source), (n) => {
+         leaves++;
+         return { expr: n.name ?? String(n.value), isVec3: n.type !== "scalar" };
+      });
+   };
+   assert.equal(coord("C"), "_fx(C)");
+   assert.equal(coord("add(C, $o)"), "_fx_add(_fx(C), _fx($o))");
+   assert.equal(coord("mlt(add(C, $o), 8)"), "_fx_muln(_fx_add(_fx(C), _fx($o)), 8u)");
+   assert.equal(coord("sin(add(C, 1))"), "_fx(sin)");
+   assert.equal(coord("mlt(C, $o).yx"), "_fx_yxx(_fx_mulff(C, $o))");
+   coord("(".repeat(100) + "add(C, 1)" + ")".repeat(100));
+   assert.equal(leaves, 2, "nesting does not repeat work");
+   console.log("ok  LATT coordinates: exact arithmetic, f32 leaves");
 }
 
 // ---------------------------------------------------------------------------
@@ -853,7 +882,7 @@ const DEP_VOL = (depthVal = 8) => ({
       } },
    };
    const k = emit(lattCube3D, { mode: "FLOAT", depth: 8, coordDom: "SIGNED" });
-   assert.ok(/fn _latt_cube_\d+\(lattCoordIn: vec3<f32>, ix: u32, iy: u32, iz: u32, dims: vec3<u32>\)/.test(k.code),
+   assert.ok(/fn _latt_cube_\d+\(lattCoordIn: _Fx, ix: u32, iy: u32, iz: u32, dims: vec3<u32>\)/.test(k.code),
       "3D LATT helper has iz + vec3 dims");
    assert.ok(/_latt_cube_\d+\(.*, ix, iy, iz, dims\)/.test(k.code), "3D LATT call passes iz");
    assert.ok(k.code.includes("(f32(iz) + 0.5)"), "lattice cell carries a real z");

@@ -17,43 +17,28 @@
 // gives animated volumetric noise today, with z driven by time, a uniform,
 // another field's value, or anything else.
 //
-// Descriptor contract: see LattRect.js. Same body/rand ownership rules; the
-// only difference is corner enumeration (8 points via _latt_rand_vec3_3d)
-// and the trilinear mix tree. blendExpr is componentwise in `Pf`, so the
-// same expression that produced a vec2 fade in RECT produces a vec3 here.
+// Descriptor contract: see LattRect.js.
 // =============================================================================
 
 export const LATT_CUBE = Object.freeze({
    name: "CUBE",
 
-   // Host emits the _latt_rand_*_3d helpers only when a CUBE instance is
-   // present, keeping RECT-only kernels byte-identical to their pre-CUBE
-   // form.
    needsRand3D: true,
 
-   emitScaffold({ fnName, sig, prelude, blendExpr, bodyCall }) {
-      const corner = (dx, dy, dz) => {
-         const p = `vec3<f32>(Pi.x + ${dx}.0, Pi.y + ${dy}.0, Pi.z + ${dz}.0)`;
-         const r = `_latt_rand_vec3_3d(vec3<i32>(i32(Pi.x) + ${dx}, i32(Pi.y) + ${dy}, i32(Pi.z) + ${dz}))`;
-         return bodyCall(p, r);
-      };
-
+   emitScaffold({ fnName, sig, prelude, blendExpr, at }) {
       return `
 fn ${fnName}(${sig}) -> vec3<f32> {
 ${prelude}
-
-  let Pi = floor(lattCoord);
-  let Pf = fract(lattCoord);
   let T = ${blendExpr};
 
-  let V000 = ${corner(0, 0, 0)};
-  let V100 = ${corner(1, 0, 0)};
-  let V010 = ${corner(0, 1, 0)};
-  let V110 = ${corner(1, 1, 0)};
-  let V001 = ${corner(0, 0, 1)};
-  let V101 = ${corner(1, 0, 1)};
-  let V011 = ${corner(0, 1, 1)};
-  let V111 = ${corner(1, 1, 1)};
+  let V000 = ${at(0, 0, 0)};
+  let V100 = ${at(1, 0, 0)};
+  let V010 = ${at(0, 1, 0)};
+  let V110 = ${at(1, 1, 0)};
+  let V001 = ${at(0, 0, 1)};
+  let V101 = ${at(1, 0, 1)};
+  let V011 = ${at(0, 1, 1)};
+  let V111 = ${at(1, 1, 1)};
 
   let VX00 = mix(V000, V100, T.x);
   let VX10 = mix(V010, V110, T.x);

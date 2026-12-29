@@ -56,6 +56,34 @@ const SAME = [
      nested: `LATT.CUBE[0.3]{ mlt(R, D) }`, flat: `LATT.CUBE[(0.3, 0.3, 0.3)]{ mlt(R, D) }` },
 ];
 
+// dot(R, D) noise with the quintic blend, as LATT computes it (seed 0).
+const hash = (x) => {
+   x = (x ^ 61) ^ (x >>> 16);
+   x = (x + (x << 3)) | 0;
+   x ^= x >>> 4;
+   x = Math.imul(x, 668265263);
+   return (x ^ (x >>> 15)) >>> 0;
+};
+const random = ([x, y, z], cube, channel) =>
+   hash(Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ (cube ? Math.imul(z, 2654435761) : 0) ^ Math.imul(channel, 2246822519)) / 4294967295 * 2 - 1;
+const noise = (p, cube) => {
+   const axes = cube ? [0, 1, 2] : [0, 1];
+   const cell = p.map(Math.floor);
+   let sum = 0;
+   for (let corner = 0; corner < 1 << axes.length; corner++) {
+      const step = [corner & 1, (corner >> 1) & 1, corner >> 2];
+      const point = cell.map((c, a) => (c + step[a]) | 0);
+      let weight = 1, value = 0;
+      for (const a of axes) {
+         const f = p[a] - cell[a], t = f * f * f * (f * (f * 6 - 15) + 10);
+         weight *= step[a] ? t : 1 - t;
+         value += random(point, cube, a + 1) * (f - step[a]);
+      }
+      sum += weight * value;
+   }
+   return sum;
+};
+
 const cells = (f) => {
    const out = [];
    for (let z = 0; z < f.depth; z++) for (let y = 0; y < f.height; y++) for (let x = 0; x < f.width; x++) out.push(...f.at(x, y, z));
@@ -86,6 +114,36 @@ export default async function lattice({ check }) {
       nested: `${HERE}{ add(${HERE}{ 0.25 }, #B.SUM.RAD[I, (0.3)]{ mlt(V, 0.1) }) }`,
       flat: `add(0.25, #B.SUM.RAD[C, (0.3)]{ mlt(V, 0.1) })`,
    });
+
+   // GLOBAL and LOCAL agree near the origin, whatever the coordinate is written with.
+   for (const coord of [
+      "C", "0.7", "mlt(C, 8)", "mlt(8.3, C)", "mlt(C, -8)", "-mlt(C, 5)", "-C", "add(C, 1, C)", "mlt(C, 3, C)", "add(C)",
+      "sub(mlt(C, 5), (0.3, 7, 2))", "div(add(C, 1), 0.13)", "div(C, -0.2)", "div(3, add(C, 2))",
+      "mlt(add(C, 1), add(C.yxz, -2))", "mlt(add(C, 1), 4).yx", "mlt(add(C, 1), 4).z", "(mlt(C.x, 4), C.y)",
+      "(add(mlt(C.x, 6), step), mlt(C.y, 6), mlt(step, 0.01))", "((mlt(C.y, 3)))", "mlt(sin(mlt(C, 3)), 4)",
+      "add(mlt(C, 4), LATT[mlt(C, 3)]{ R })", "mlt(#B, 0.7)", "mlt(C, 70000, 0.0001)",
+   ]) {
+      for (const geometry of ["RECT", "CUBE"]) {
+         const latt = (tag) => `LATT.${tag}.${geometry}[${coord}]{ add(mlt(R, D), mlt(P, 0.01), LATT.LOCAL[(C.x, 0.3)]{ R }) }`;
+         await same(`${geometry}[${coord}]: GLOBAL as LOCAL`, { nested: latt("GLOBAL"), flat: latt("LOCAL"), tolerance: 2e-5 });
+      }
+   }
+
+   // Far away, against the same noise computed here in double precision.
+   for (const [geometry, cube] of [["RECT", false], ["CUBE", true]]) {
+      for (const [far, scale] of [[0, 8], [1e6, 8], [1e8, 8], [-1e8, 8], [1e8, 2.5]]) {
+         const { fields, rejected } = await runSketch(
+            `#A { dim = (16, 16); val_dom = REAL; run = LATT.${geometry}[mlt(add(C, (${far}, ${-far}, 0.25)), ${scale})]{ dot(R, D) }; }`, { read: ["A"] });
+         const failed = rejected.A;
+         let off = failed ? Infinity : 0;
+         for (let y = 0; !failed && y < 16; y++) for (let x = 0; x < 16; x++) {
+            const c = (i) => (i + 0.5) / 8 - 1;
+            const want = noise([(c(x) + far) * scale, (c(y) - far) * scale, 0.25 * scale], cube);
+            off = Math.max(off, Math.abs(fields.A.at(x, y)[0] - want));
+         }
+         check(off < 1e-6, `${geometry} noise ${far * scale} cells out is exact`, failed ?? `differs by ${off}`);
+      }
+   }
 
    // The same nested LATT drawn by a surface and computed by a field.
    {

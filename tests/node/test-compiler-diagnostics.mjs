@@ -420,10 +420,10 @@ function fieldDef(source, name = "A") {
   const { UtoAST } = await import("../../src/compiler/UtoAST.js");
   const { latticeTag, getLatticeTags } = await import("../../src/lang/lexiconQueries.js");
 
-  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags"]) {
+  for (const head of ["LATT", "LATT.CUBE", "LATT.LINEAR", "LATT.CUBE.LINEAR", "LATT.LINEAR.CUBE", "LATT.&tags", "LATT.LOCAL", "LATT.LOCAL.LINEAR.CUBE"]) {
     assert.deepEqual(latt(head), [], head);
   }
-  for (const head of ["LATT.RECT.CUBE", "LATT.RECT.RECT", "LATT.LINEAR.RECT.CUBIC", "LATT.&tags.RECT"]) {
+  for (const head of ["LATT.RECT.CUBE", "LATT.RECT.RECT", "LATT.LINEAR.RECT.CUBIC", "LATT.&tags.RECT", "LATT.GLOBAL.LOCAL"]) {
     assert.deepEqual(latt(head), ["CONFLICTING_LATTICE_TAGS"], head);
   }
   for (const head of ["LATT.FOO", "LATT.rect", "LATT.CUBE.FOO", "LATT.toString", "LATT.geometry"]) {
@@ -432,13 +432,13 @@ function fieldDef(source, name = "A") {
   for (const head of ["LATT.", "LATT.RECT."]) assert.deepEqual(latt(head), ["EXPECTED_LATTICE_TAG"], head);
 
   const tagsOf = (head) => {
-    const { geometry, blend } = UtoAST.parse(`${head}[C]{ R }`);
-    return `${geometry} ${blend}`;
+    const { geometry, blend, precision } = UtoAST.parse(`${head}[C]{ R }`);
+    return `${geometry} ${blend} ${precision}`;
   };
-  assert.equal(tagsOf("LATT"), "RECT QUINTIC");
-  assert.equal(tagsOf("LATT.LINEAR"), "RECT LINEAR");
-  assert.equal(tagsOf("LATT.CUBE"), "CUBE QUINTIC");
-  assert.equal(tagsOf("LATT.LINEAR.CUBE"), "CUBE LINEAR");
+  assert.equal(tagsOf("LATT"), "RECT QUINTIC GLOBAL");
+  assert.equal(tagsOf("LATT.LINEAR"), "RECT LINEAR GLOBAL");
+  assert.equal(tagsOf("LATT.CUBE"), "CUBE QUINTIC GLOBAL");
+  assert.equal(tagsOf("LATT.LOCAL.LINEAR.CUBE"), "CUBE LINEAR LOCAL");
 
   // No word may belong to two groups: its place would have to say which.
   assert.equal(new Set(getLatticeTags()).size, getLatticeTags().length);
