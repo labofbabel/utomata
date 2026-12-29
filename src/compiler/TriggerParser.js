@@ -96,7 +96,8 @@ class TriggerParser {
       const triggers = [];
       const errors = [];
       const warnings = [];
-      const c = new Cursor(source);
+      // Comments become spaces, so they can stand anywhere and never run.
+      const c = new Cursor(String(source ?? '').replace(/\/\/[^\r\n]*/g, (m) => ' '.repeat(m.length)));
 
       c.skipWhitespace();
 
@@ -367,6 +368,11 @@ class TriggerParser {
       c.skipWhitespace();
 
       while (!c.eof() && !c.peekIs('}')) {
+         if (c.consume(';')) {   // an empty statement
+            c.skipWhitespace();
+            continue;
+         }
+
          const verb = c.readIdent();
 
          if (!verb) {

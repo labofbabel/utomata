@@ -2279,50 +2279,32 @@ export class UtoCompiler {
          for (const [name, tr] of Object.entries(textModel.triggers)) {
             const result = triggerParser.parse(tr.src || "");
 
-            const triggerErrors = result.errors || [];
-            const triggerWarnings = result.warnings || [];
-
-            let hasTriggerError = false;
-
-            for (const e of triggerErrors) {
-               hasTriggerError = true;
-               const isObject = e && typeof e === "object";
-
+            const report = (e, level) => {
+               const o = e && typeof e === "object" ? e : { message: String(e) };
                errors.push(new UtoSourceError({
-                  kind: isObject && e.kind ? e.kind : "syntax",
-                  stage: isObject && e.stage ? e.stage : "trigger",
+                  kind: o.kind || (level === "warning" ? "warning" : "syntax"),
+                  stage: o.stage || "trigger",
                   entityKind: "trigger",
                   name,
-                  propName: isObject ? e.propName : null,
-                  code: isObject ? e.code : undefined,
-                  message: isObject ? e.message : String(e),
-                  severity: isObject && e.severity ? e.severity : "error",
-                  extra: isObject ? e.extra : undefined,
-
-                  // Fallback to whole trigger block until TriggerParser emits precise ranges.
+                  propName: o.propName ?? null,
+                  code: o.code,
+                  message: o.message,
+                  severity: o.severity || level,
+                  extra: o.extra,
+                  // The whole trigger, until TriggerParser gives precise ranges.
                   from: tr.start,
                   to: tr.end
                }));
+            };
+
+            // The parser's own list means the trigger is unusable. A trigger's
+            // list is about its actions: those are skipped, the rest still run.
+            for (const part of [result, ...(result.triggers || [])]) {
+               for (const e of part.errors || []) report(e, "error");
+               for (const w of part.warnings || []) report(w, "warning");
             }
 
-            for (const w of triggerWarnings) {
-               const isObject = w && typeof w === "object";
-               errors.push(new UtoSourceError({
-                  kind: isObject && w.kind ? w.kind : "warning",
-                  stage: isObject && w.stage ? w.stage : "trigger",
-                  entityKind: "trigger",
-                  name,
-                  propName: isObject ? w.propName : null,
-                  code: isObject ? w.code : undefined,
-                  message: isObject ? w.message : String(w),
-                  severity: isObject && w.severity ? w.severity : "warning",
-                  extra: isObject ? w.extra : undefined,
-                  from: tr.start,
-                  to: tr.end
-               }));
-            }
-
-            if (hasTriggerError) {
+            if (result.errors?.length) {
                // Broken trigger block does not enter last-good compiled program.
                continue;
             }

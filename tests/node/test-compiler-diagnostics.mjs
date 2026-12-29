@@ -224,6 +224,40 @@ assert.ok(compiles(`~A { shape = CUBE; i_geo = (1,0,-0.4); i_res = (0,2,0); }`),
   assert.match(err.message, /'light_dir'/);
 }
 
+// Problems inside a trigger's body are reported by compile(). The action is
+// skipped; the trigger and its other actions stay.
+for (const [body, message, actions] of [
+  ["log(#A);", /^log\(\.\.\.\) in a trigger is now emit\(\.\.\.\)/, 0],
+  ["log(#A[0,0], k); run(#A);", /is now emit/, 1],
+  ["run(#A); bogus(#A);", /Unknown action verb "bogus"/, 1],
+  ["run(#A, #Z);", /Unknown field "#Z"/, 1],
+  ["emit(#A[0,0].q, k); run(#A);", /component must be/, 1],
+  ["emit(#A k); run(#A);", /Expected an output-channel comma/, 1],
+]) {
+  const { errors, compiledProgram } = compile(`#A { run = 1; } @t(step == 3) { ${body} }`);
+  const found = errors.find((e) => message.test(e.message));
+  assert.ok(found, `${body} is reported, got ${JSON.stringify(errors.map((e) => e.message))}`);
+  assert.equal(found.severity, "error");
+  assert.equal(found.entityKind, "trigger");
+  assert.equal(found.name, "t");
+  assert.equal(compiledProgram.triggers.t.actions.length, actions, `${body}: the valid actions stay`);
+}
+assert.deepEqual(errorCodes(`#A { run = log(C); } @t(step == 3) { emit(#A, k); run(#A); }`), [], "a valid trigger, and log as the logarithm");
+{
+  const { errors } = compile(`#A { run = 1; } @t(step == 3) { run(#A) }`);
+  assert.deepEqual(errors.map((e) => e.severity), ["warning"], "a missing ; is a warning");
+}
+
+// Comments and empty statements in a trigger are neither run nor reported.
+for (const body of [
+  "// stop(#A); set(#A);\n run(#A);", "run(#A); // after\n", "run(#A, // first\n #A);\r\n",
+  "// log(#A);\r\n run(#A);", "run(#A);;", "; run(#A);",
+]) {
+  const { errors, compiledProgram } = compile(`#A { run = 1; } @t(step == 3) { ${body} }`);
+  assert.deepEqual(errors, [], JSON.stringify(body));
+  assert.deepEqual(compiledProgram.triggers.t.actions.map((a) => a.verb), ["run"], JSON.stringify(body));
+}
+
 // Invalid enum/static values warn and fall back without blocking compilation.
 {
   const result = compile(`#A { mode = F13; run = ^missingView; }

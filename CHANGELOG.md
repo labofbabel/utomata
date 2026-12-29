@@ -3,6 +3,16 @@
 What changed in each version of Utomata: the language, the JavaScript API, and
 anything that can change how an existing sketch looks. Newest first.
 
+## Unreleased
+
+**Fixes**
+
+- `compile()` reports mistakes inside a trigger's body: an unknown action or
+  field, a wrong `emit`, a trigger that still says `log(#A)`. The action was
+  skipped without a word. The trigger's other actions still run.
+- Comments work inside a trigger. An action after a `;` in a comment, as in
+  `// stop(#A); set(#A);`, used to run.
+
 ## 0.3.0-beta.0 (2026-12-29)
 
 **Can change how a sketch looks** (the last four items in any mode, the others
