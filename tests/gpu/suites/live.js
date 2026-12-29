@@ -93,6 +93,28 @@ ${VIEW}`;
       check(same(await read("B")) && same(await read("I")), "rapid changes: readers end on the last format");
    }
 
+   // ---- an edit during a compile keeps its set ------------------------------------
+   {
+      const src = ({ mode = "F32", dim = "(8, 8)", set = 0.25, run = "run = #;" }) =>
+         `#A { dim = ${dim}; mode = ${mode}; set = ${set}; ${run} }`;
+      const cases = {
+         "mode twice": [{ mode: "I32" }, { mode: "F16" }],
+         "dim twice": [{ dim: "(9, 9)" }, { dim: "(9, 9, 2)", set: 0.75 }],
+         "set twice, without run": [{ run: "", set: 0.5 }, { run: "", set: 0.75 }],
+         "a mistake in between": [{ mode: "I32" }, { mode: "F16", set: "nope(1" }, { mode: "F16" }],
+      };
+      for (const [name, edits] of Object.entries(cases)) {
+         const { u, edit, read } = await engine(src({ run: edits[0].run }));
+         for (const e of edits.slice(0, -1)) {
+            u.compile(src(e));
+            for (let i = 0; i < 3; i++) await null;   // the build has started, and is not done
+         }
+         await edit(src(edits.at(-1)), 3);
+         const got = (await read("A"))[0], want = edits.at(-1).set ?? 0.25;
+         check(got === want, `edited while compiling, ${name}: set runs`, `${got}, expected ${want}`);
+      }
+   }
+
    // ---- order of declaration, deletion, and coming back ----------------------------
    {
       const A = `#Z { dim = (8, 8, 4); mode = I32; set = 0.5; run = #; }`;

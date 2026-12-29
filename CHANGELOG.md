@@ -76,6 +76,8 @@ in `mode = I32` fields only)
 - A field or formation that reads another one always ends up compiled for it as
   it is now, when that field is declared later, deleted, or changed mid-compile.
 - An edit to a formation that is still compiling is no longer lost.
+- A field edited while an earlier edit is still compiling always runs its `set`.
+  It could stay at zero after a change of `mode`, or keep the old `set`.
 - A formation keeps drawing its last good version while an edit compiles. It used
   to disappear for a few frames.
 - `setOverlay()` and `overlay: false` hide the grid and axes whatever the grid

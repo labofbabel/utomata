@@ -1168,17 +1168,8 @@ export class UtomataOrchestrator {
       const change = existing.update(cfg);
 
       if (change?.compileNeeded) {
-        const compilePromise = existing.compile();
-
-        if (change?.setAfterCompile) {
-          compilePromise
-            ?.then?.((ok) => {
-              if (ok && existing._isAlive) existing.set();
-            })
-            ?.catch?.((err) => {
-              console.error(`[Utomata.setField] Field compile failed: ${name}`, err);
-            });
-        }
+        if (change.setAfterCompile) existing._kernel.requestSet();
+        existing.compile();
       }
 
       if (this._fieldChangeInvalidatesSamplerKernels(change)) {

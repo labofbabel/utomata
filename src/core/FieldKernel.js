@@ -56,6 +56,7 @@ export class FieldKernel {
     this._lastAcceptedKernelKey = null;
     this._lastRejectedKernelKey = null;
     this._kernelInvalidationReason = null;
+    this._setRequested = false;     // see requestSet()
   }
 
   // ---------------------------------------------------------------------------
@@ -121,6 +122,7 @@ export class FieldKernel {
 
         if (ok) {
           this._markKernelCandidateAccepted(kernelKey, diagnostics);
+          this._runRequestedSet();
           return true;
         }
 
@@ -132,6 +134,7 @@ export class FieldKernel {
         }
 
         this._markKernelCandidateRejected(kernelKey, diagnostics);
+        this._runRequestedSet();
         return Boolean(this.pipeline);
       })
       .catch((err) => {
@@ -169,6 +172,18 @@ export class FieldKernel {
       });
 
     return this._compilePromise;
+  }
+
+  /**
+   * Run SET once the current program has compiled. The request outlives builds
+   * that a newer edit supersedes, and builds that leave no usable pipeline.
+   */
+  requestSet() { this._setRequested = true; }
+
+  _runRequestedSet() {
+    if (!this._setRequested || !this.pipeline) return;
+    this._setRequested = false;
+    if (this.field._isAlive) this.field.set();
   }
 
   // ---------------------------------------------------------------------------
