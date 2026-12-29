@@ -19,7 +19,7 @@ export { Utomata } from "./core/Utomata.js";
  * runtime does not survive bundling — a constant plus a drift guard is the
  * cheapest thing that is always correct.
  */
-export const UTOMATA_VERSION = "0.2.0-beta.0";
+export const UTOMATA_VERSION = "0.3.0-beta.0";
 
 
 // Canonical, read-only description of the DSL surface (for syntax highlighting,

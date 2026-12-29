@@ -3,7 +3,7 @@
 What changed in each version of Utomata: the language, the JavaScript API, and
 anything that can change how an existing sketch looks. Newest first.
 
-## Unreleased
+## 0.3.0-beta.0 (2026-12-29)
 
 **Can change how a sketch looks** (the last four items in any mode, the others
 in `mode = I32` fields only)
