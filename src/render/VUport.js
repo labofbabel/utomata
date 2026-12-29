@@ -18,7 +18,8 @@ import { DebugOverlay } from "./DebugOverlay.js";
 import { FormationLabelQuad } from "./FormationLabelQuad.js";
 
 import { ViewportProgram } from "./ViewportProgram.js";
-import { VIEWPORT_VALUES, plainValue } from "./viewportValues.js";
+import { LIGHTS, VIEWPORT_VALUES, plainValue } from "./viewportValues.js";
+import { CAMERA_VEC4S, LIGHTS_AT } from "../wgsl/cameraWGSL.js";
 
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";
@@ -119,9 +120,10 @@ export class VUport {
 
       shading: {
         background: [...VP.background],
-        lightDir: normalize3(VP.lightDir),
         ambientColor: [...VP.ambientColor],
-        diffuseColor: [...VP.diffuseColor],
+        ...Object.fromEntries(LIGHTS.flatMap(({ direction, color }) => [
+          [direction, normalize3(VP[direction])], [color, [...VP[color]]],
+        ])),
         doubleSided: VP.doubleSided,
       },
     };
@@ -433,7 +435,7 @@ export class VUport {
     if (!buf) {
       buf = this.device.createBuffer({
         label: `VUport ${this.name} camera`,
-        size: 40 * 4,
+        size: CAMERA_VEC4S * 16,
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
       this._cameraAll.push(buf);
@@ -565,16 +567,13 @@ export class VUport {
     if (patch.shading) {
       Object.assign(out.shading, patch.shading);
 
-      if (Array.isArray(patch.shading.lightDir)) {
-        out.shading.lightDir = normalize3(patch.shading.lightDir);
+      for (const { direction, color } of LIGHTS) {
+        if (Array.isArray(patch.shading[direction])) out.shading[direction] = normalize3(patch.shading[direction]);
+        if (Array.isArray(patch.shading[color])) out.shading[color] = [...patch.shading[color]];
       }
 
       if (Array.isArray(patch.shading.background)) {
         out.shading.background = [...patch.shading.background];
-      }
-
-      if (Array.isArray(patch.shading.diffuseColor)) {
-        out.shading.diffuseColor = [...patch.shading.diffuseColor];
       }
 
       if (Array.isArray(patch.shading.ambientColor)) {
@@ -686,15 +685,13 @@ export class VUport {
   _normalizeShading() {
     const sh = this.spec.shading;
 
-    if (Array.isArray(sh.lightDir)) {
-      sh.lightDir = normalize3(sh.lightDir);
-    } else {
-      sh.lightDir = normalize3(VP.lightDir);
+    for (const { direction, color } of LIGHTS) {
+      sh[direction] = normalize3(Array.isArray(sh[direction]) ? sh[direction] : VP[direction]);
+      if (!Array.isArray(sh[color])) sh[color] = [...VP[color]];
     }
 
     if (!Array.isArray(sh.background)) sh.background = [...VP.background];
     if (!Array.isArray(sh.ambientColor)) sh.ambientColor = [...VP.ambientColor];
-    if (!Array.isArray(sh.diffuseColor)) sh.diffuseColor = [...VP.diffuseColor];
 
     sh.doubleSided = sh.doubleSided !== false;
   }
@@ -741,45 +738,21 @@ export class VUport {
     return tex;
   }
 
-  /**
-   * Pack the camera + shading uniform into a Float32Array matching the WGSL
-   * `Camera` struct (40 floats). `sh.lightDir` is already normalised by the
-   * spec normalisation pass, so no re-normalisation is needed here.
-   *
-   * Slots 36..39 were tail padding (the struct is 144 bytes in a 160-byte
-   * allocation); near/far now occupy 36..37 so the formation shaders can
-   * linearize depth into the alpha channel. Still 40 floats.
-   */
+  /** The camera and shading as the Camera struct of cameraWGSL.js. Directions are already unit length. */
   _packCameraUniform(sh, viewProj, viewDir, isPerspective, eye) {
-    const tmp = new Float32Array(40);
-
-    // 0..15: viewProj
-    tmp.set(viewProj, 0);
-
-    // 16..18: constant view direction (toward viewer, used under ortho)
-    // 19: perspective flag (1 = perspective, 0 = orthographic)
-    tmp.set([viewDir[0], viewDir[1], viewDir[2], isPerspective ? 1 : 0], 16);
-
-    // 20..23: light direction
-    tmp.set([sh.lightDir[0], sh.lightDir[1], sh.lightDir[2], 0], 20);
-
-    // 24..27: scalar params (24 = doubleSided; 25..27 = eye xyz)
-    tmp[24] = sh.doubleSided ? 1 : 0;
-    tmp[25] = eye[0];
-    tmp[26] = eye[1];
-    tmp[27] = eye[2];
-
-    // 28..31: ambient color (DSL: fill)
-    tmp.set([...sh.ambientColor, 0], 28);
-
-    // 32..35: diffuse color (DSL: light)
-    tmp.set([...sh.diffuseColor, 0], 32);
-
-    // 36..37: near / far, straight off the `proj` prop. Only the perspective
-    // branch of uto_depth01 reads them; ortho already rasterizes linear depth.
+    const tmp = new Float32Array(CAMERA_VEC4S * 4);
     const projection = this.spec?.camera?.projection || VP.projection;
-    tmp[36] = Number(projection[0]) || 0;
-    tmp[37] = Number(projection[1]) || 0;
+
+    tmp.set(viewProj, 0);
+    // viewDir points toward the viewer, for orthographic; perspective flag.
+    tmp.set([viewDir[0], viewDir[1], viewDir[2], isPerspective ? 1 : 0], 16);
+    tmp.set([sh.doubleSided ? 1 : 0, eye[0], eye[1], eye[2]], 20);
+    tmp.set(sh.ambientColor, 24);
+    tmp.set([Number(projection[0]) || 0, Number(projection[1]) || 0], 28);
+    LIGHTS.forEach(({ direction, color }, i) => {
+      tmp.set(sh[direction], (LIGHTS_AT + 2 * i) * 4);
+      tmp.set(sh[color], (LIGHTS_AT + 2 * i + 1) * 4);
+    });
 
     return tmp;
   }

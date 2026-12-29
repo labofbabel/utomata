@@ -284,6 +284,15 @@ blank();
 propertySections("viewport", "Viewport", "`^viewport { … }`",
    "One value for the whole viewport, evaluated each time it is drawn, e.g. `look = mlt(#A[0, 0], 0.02)`. There is no cell to compute for, so `C` is not available, a lookup names its cell in `[ ]`, and a reducer its region. A viewport cannot read another viewport.\n\nMoving the camera by hand takes over from `position`, `look` and `up` until the view is reset.");
 
+push("### Lights");
+blank();
+push("A viewport has up to four directional lights, which add up. List them with `mat`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.");
+blank();
+push("```uto\n^main {\n  light = mat((1, 0.9, 0.7), (0.1, 0.2, 0.5));\n  light_direction = mat((1, -1, -0.5), (-1, 0, -1));\n}\n```");
+blank();
+push("Each row is an expression. `mat` can only be the whole value of these two properties.");
+blank();
+
 // ===== Triggers =====
 push("## Triggers");
 blank();

@@ -321,9 +321,22 @@ Moving the camera by hand takes over from `position`, `look` and `up` until the 
 | `up` | `(0, 1, 0)` | camera up vector |
 | `projection` | `(0.1, 100, 0.5)` | (near, far, fov); fov 0 = orthographic *(short: `proj`)* |
 | `background` | `(0.05, 0.05, 0.15)` | background colour *(short: `bg`)* |
-| `light` | `(0, 0, 0)` | key/diffuse light colour |
+| `light` | `(0, 0, 0)` | key/diffuse light colour; several lights: mat(a, b, …) |
 | `fill` | `(1, 1, 1)` | ambient/fill light colour |
-| `light_direction` | `(1, -1, -0.5)` | directional light direction *(short: `light_dir`)* |
+| `light_direction` | `(1, -1, -0.5)` | directional light direction; one for each light: mat(a, b, …) *(short: `light_dir`)* |
+
+### Lights
+
+A viewport has up to four directional lights, which add up. List them with `mat`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.
+
+```uto
+^main {
+  light = mat((1, 0.9, 0.7), (0.1, 0.2, 0.5));
+  light_direction = mat((1, -1, -0.5), (-1, 0, -1));
+}
+```
+
+Each row is an expression. `mat` can only be the whole value of these two properties.
 
 ## Triggers
 

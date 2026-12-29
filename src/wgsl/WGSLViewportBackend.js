@@ -15,13 +15,13 @@
 
 import { WGSLFieldBackend } from "./WGSLFieldBackend.js";
 import { WGSLFieldExpressionEmitter } from "./WGSLFieldExpressionEmitter.js";
-import { VIEWPORT_VALUES } from "../render/viewportValues.js";
+import { CAMERA_VEC4S, LIGHTS_AT } from "./cameraWGSL.js";
+import { VIEWPORT_VALUES, LIGHTS } from "../render/viewportValues.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 
 const N = VIEWPORT_VALUES.length;
 
-/** vec4s in the output: the shader's Camera struct, then the N values. */
-export const CAMERA_VEC4S = 10;
+/** vec4s in the output: the Camera struct, then the N values. */
 export const OUTPUT_VEC4S = CAMERA_VEC4S + N;
 
 /** vec4s in the input: two of settings, N values (w = 1: use the expression), then `#A.step`s. */
@@ -119,7 +119,7 @@ ${computed}
   let eye = v[${at("position")}];
   let look = v[${at("target")}];
   v[${at("up")}] = unit3(v[${at("up")}]);
-  v[${at("lightDir")}] = unit3(v[${at("lightDir")}]);
+${LIGHTS.map((l) => `  v[${at(l.direction)}] = unit3(v[${at(l.direction)}]);`).join("\n")}
 
   // Comparisons are written so that NaN takes the default.
   let p = v[${at("projection")}];
@@ -163,11 +163,11 @@ ${computed}
   let viewProj = proj * view;
   for (var i = 0u; i < 4u; i++) { camera[i] = viewProj[i]; }
   camera[4] = vec4<f32>(unit3(eye - look), select(0.0, 1.0, perspective));
-  camera[5] = vec4<f32>(v[${at("lightDir")}], 0.0);
-  camera[6] = vec4<f32>(sim.doubleSided, eye);
-  camera[7] = vec4<f32>(v[${at("ambientColor")}], 0.0);
-  camera[8] = vec4<f32>(v[${at("diffuseColor")}], 0.0);
-  camera[9] = vec4<f32>(near, far, 0.0, 0.0);
+  camera[5] = vec4<f32>(sim.doubleSided, eye);
+  camera[6] = vec4<f32>(v[${at("ambientColor")}], 0.0);
+  camera[7] = vec4<f32>(near, far, 0.0, 0.0);
+${LIGHTS.map((l, i) => `  camera[${LIGHTS_AT + 2 * i}] = vec4<f32>(v[${at(l.direction)}], 0.0);
+  camera[${LIGHTS_AT + 2 * i + 1}] = vec4<f32>(v[${at(l.color)}], 0.0);`).join("\n")}
   for (var i = 0u; i < ${N}u; i++) { camera[${CAMERA_VEC4S}u + i] = vec4<f32>(v[i], 1.0); }
 }
 `;

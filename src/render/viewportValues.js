@@ -9,6 +9,13 @@
 // viewportValues.js: the properties of a viewport, and the values of those
 // that need no GPU. Everything else is computed by ViewportProgram.js.
 
+/** Lights of a viewport. The first is `lightDir` and `diffuseColor`; the rest add a number. */
+export const MAX_LIGHTS = 4;
+export const LIGHTS = Object.freeze(Array.from({ length: MAX_LIGHTS }, (_, i) => {
+   const n = i ? i + 1 : "";
+   return Object.freeze({ direction: `lightDir${n}`, color: `diffuseColor${n}` });
+}));
+
 /** Property → where its value lives in a viewport's spec. The order is the shader's. */
 export const VIEWPORT_VALUES = Object.freeze([
    ["position", "camera", "eye"],
@@ -16,10 +23,28 @@ export const VIEWPORT_VALUES = Object.freeze([
    ["up", "camera", "up"],
    ["projection", "camera", "projection"],
    ["background", "shading", "background"],
-   ["lightDir", "shading", "lightDir"],
    ["ambientColor", "shading", "ambientColor"],
-   ["diffuseColor", "shading", "diffuseColor"],
+   ...LIGHTS.flatMap(({ direction, color }) => [[direction, "shading", direction], [color, "shading", color]]),
 ]);
+
+/** The rows of `mat(a, b, …)`; any other value is one row, and so is none. */
+export function lightRows(ast) {
+   return ast?.type === "call" && ast.name === "mat" ? ast.args : [ast ?? null];
+}
+
+/** The ASTs of `light` and `light_direction`, one property for each light. */
+export function expandLights(asts) {
+   const colors = lightRows(asts.diffuseColor);
+   const directions = lightRows(asts.lightDir);
+   const count = Math.max(colors.length, directions.length);
+   const row = (rows, i) => rows.length === 1 ? rows[0] : rows[i];
+   const out = { ...asts };
+   LIGHTS.forEach(({ direction, color }, i) => {
+      out[color] = i < count ? row(colors, i) : null;
+      out[direction] = i < count ? row(directions, i) : null;
+   });
+   return out;
+}
 
 /** True for numbers, uniforms, and vectors and negations of those. */
 export function isPlainValue(node) {

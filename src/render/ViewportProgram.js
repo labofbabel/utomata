@@ -12,7 +12,8 @@
 // the picture shows them as they are at that moment, with no delay. The values
 // also come back to the CPU a little later, for camera controls and readouts.
 
-import { WGSLViewportBackend, CAMERA_VEC4S, OUTPUT_VEC4S, INPUT_VEC4S } from "../wgsl/WGSLViewportBackend.js";
+import { CAMERA_VEC4S } from "../wgsl/cameraWGSL.js";
+import { WGSLViewportBackend, OUTPUT_VEC4S, INPUT_VEC4S } from "../wgsl/WGSLViewportBackend.js";
 import { VIEWPORT_VALUES } from "./viewportValues.js";
 import { constantView, resolveSources, viewOfKind } from "../core/depTextures.js";
 

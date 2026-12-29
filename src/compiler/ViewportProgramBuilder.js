@@ -13,7 +13,7 @@
 // each render (`expressions`).
 
 import { analyzeASTs } from "./FieldProgramBuilder.js";
-import { VIEWPORT_VALUES, isPlainValue, plainValue, readsUniform } from "../render/viewportValues.js";
+import { VIEWPORT_VALUES, expandLights, isPlainValue, plainValue, readsUniform } from "../render/viewportValues.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 
 export function buildViewportProgram({ utomata, viewportName, def }) {
@@ -27,9 +27,11 @@ export function buildViewportProgram({ utomata, viewportName, def }) {
     __sources: { uniforms: {}, expressions: null },
   };
 
+  const asts = expandLights(Object.fromEntries(
+    Object.entries(def?.props ?? {}).map(([prop, p]) => [prop, p?.ast ?? null])));
   const expressions = {};
   for (const [prop, group, key] of VIEWPORT_VALUES) {
-    const ast = def?.props?.[prop]?.ast ?? null;
+    const ast = asts[prop] ?? null;
     // An expression has no value yet: the viewport keeps the one it shows.
     if (ast && !isPlainValue(ast)) { expressions[prop] = ast; continue; }
     if (ast && readsUniform(ast)) spec.__sources.uniforms[prop] = ast;

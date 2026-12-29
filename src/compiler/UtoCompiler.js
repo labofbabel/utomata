@@ -54,6 +54,7 @@ import { sizeDims, sizeIs3D } from '../core/fieldDims.js';
 // lexicon / lexiconQueries so the compiler carries none of it.
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from '../lang/UtoDefaults.js'
 import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME, acceptsArgCount, argCountText } from '../lang/UtoLexicon.js'
+import { lightRows } from '../render/viewportValues.js'
 import {
    builtinsForScope,
    normalizeEnum,
@@ -70,6 +71,7 @@ import {
 
 // DSL / WGSL built-in functions that the backend actually implements.
 // Single source of truth: all valid DSL functions = keys of WGSL_FUNCTIONS
+const LIGHT_PROPS = ["diffuseColor", "lightDir"];
 const UTO_KNOWN_FUNCTIONS = new Set(Object.keys(WGSL_FUNCTIONS));
 
 
@@ -1761,7 +1763,21 @@ export class UtoCompiler {
          // -------------------------------------------------
          if (node.type === "call" && node.name) {
             const fn = node.name;
-            if (!UTO_KNOWN_FUNCTIONS.has(fn)) {
+            const isLights = fn === "mat" && node === ast && !node.swizzle
+               && ctx.entityKind === "viewport" && LIGHT_PROPS.includes(ctx.blockKind);
+            if (fn === "mat" && !isLights) {
+               out.push(UtoSourceError.semantic({
+                  stage: "function-check",
+                  entityKind: ctx.entityKind,
+                  name: ctx.entityName,
+                  propName: displayProp,
+                  code: "MISPLACED_MAT",
+                  message: `mat() lists lights: it can only be the whole value of light or light_direction in a viewport, in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+                  from: ctx.blockStart + (node.range?.from ?? 0),
+                  to: ctx.blockStart + (node.range?.to ?? fn.length),
+                  extra: { function: fn },
+               }));
+            } else if (fn !== "mat" && !UTO_KNOWN_FUNCTIONS.has(fn)) {
                const range = node.range || node.loc || {};
                const localStart = range.from ?? range.start ?? null;
                const localEnd = range.to ?? range.end ?? null;
@@ -2311,6 +2327,22 @@ export class UtoCompiler {
                   start: p.start,
                   end: p.end,
                };
+            }
+
+            const rows = LIGHT_PROPS.map((p) => lightRows(compiledProps[p]?.ast).length);
+            if (!viewportHasError && Math.min(...rows) > 1 && rows[0] !== rows[1]) {
+               const p = compiledProps.lightDir;
+               viewportHasError = true;
+               errors.push(UtoSourceError.semantic({
+                  stage: "resolve",
+                  entityKind: "viewport",
+                  name,
+                  propName: this._authoredPropName("viewport", name, "lightDir"),
+                  code: "LIGHT_COUNT",
+                  message: `viewport ${name}: ${rows[0]} lights and ${rows[1]} directions. Give as many of each, or one for all.`,
+                  from: p.start,
+                  to: p.end,
+               }));
             }
 
             if (viewportHasError) {

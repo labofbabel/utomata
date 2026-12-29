@@ -32,6 +32,14 @@ value; it used to lag a few steps, and anything but numbers, uniforms and single
 cells gave the default without a word. What needs a cell of its own, such as `C`
 or `#A` without coordinates, is an error.
 
+**Up to four lights**
+
+`mat` lists the lights of a viewport, one row for each:
+`light = mat((1, 0.9, 0.7), (0.1, 0.2, 0.5));` and
+`light_direction = mat((1, -1, -0.5), (-1, 0, -1));`. A single value in either
+one is used for all. The lights add up, and each row takes any expression.
+Sketches with one light look the same.
+
 **Fixes**
 
 - `destroy()` while a step was being submitted could leave an unhandled

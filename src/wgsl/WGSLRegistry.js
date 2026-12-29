@@ -56,6 +56,7 @@ function _assertOperatorVocabularyConsistent() {
    // intentionally have no FLOAT/INT lowering. Exclude them from the parity
    // check (they are never emitted as a call).
    for (const name of getInputBuiltinNames()) lex.delete(name);
+   lex.delete("mat");   // a list of lights, taken apart by ViewportProgramBuilder
 
    const tables = [
       ["FLOAT", WGSL_FUNCTIONS_FLOAT],

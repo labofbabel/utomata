@@ -24,6 +24,7 @@
 // Imports from WGSLRegistry_f32.js directly: formations are float-only
 // and never need the int registry's helpers.
 
+import { CAMERA_WGSL, LIGHTING_WGSL } from "./cameraWGSL.js";
 import {
    WGSL_FUNCTIONS_FLOAT,
    WGSL_PREAMBLE_FLOAT,
@@ -1349,34 +1350,7 @@ var<uniform> utoParams : UtoParameters;
       return /* wgsl */`
 ${WGSL_PREAMBLE_FLOAT}
 
-struct Camera {
-  viewProj       : mat4x4<f32>,
-
-  viewDir        : vec3<f32>,
-  perspective    : f32,
-
-  lightDir       : vec3<f32>,
-  _pad1          : f32,
-
-  doubleSided    : f32,
-  eyeX           : f32,
-  eyeY           : f32,
-  eyeZ           : f32,
-
-  ambientColor   : vec3<f32>,
-  _pad3          : f32,
-
-  diffuseColor   : vec3<f32>,
-  _pad4          : f32,
-
-  // Camera near/far, from the viewport's proj prop. Needed ONLY to
-  // linearize depth under perspective (see uto_depth01). These land in the
-  // buffer's existing tail padding — the struct was 144 bytes in a 160-byte
-  // allocation — so nothing resizes.
-  near           : f32,
-  far            : f32,
-  _pad5          : vec2<f32>,
-};
+${CAMERA_WGSL}
 
 struct PlaneParams {
   pos : vec3<f32>,
@@ -1387,8 +1361,7 @@ struct PlaneParams {
   _p2 : f32,
 };
 
-@group(0) @binding(0)
-var<uniform> camera : Camera;
+${LIGHTING_WGSL}
 
 // Normalized linear depth in [0,1] across the camera's near..far, written to
 // the alpha channel of every formation fragment.
@@ -1545,14 +1518,7 @@ ${smooth ? `  var N = normalize(in.normal);` : `  let dpx = dpdx(in.worldPos);
     N = -N;
   }
 
-  let L = normalize(-camera.lightDir);
-  let ndotl = max(dot(N, L), 0.0);
-
-  // Non-physical, multiplicative model: intensity lives in the colour
-  // magnitudes (fill = ambientColor, light = diffuseColor).
-  let lightingRGB = camera.ambientColor + camera.diffuseColor * ndotl;
-
-  return vec4<f32>(baseColor.rgb * lightingRGB, uto_depth01(in.position));
+  return vec4<f32>(baseColor.rgb * uto_lighting(N), uto_depth01(in.position));
 }
 `;
    }
@@ -1693,34 +1659,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
       return /* wgsl */`
 ${WGSL_PREAMBLE_FLOAT}
 
-struct Camera {
-  viewProj       : mat4x4<f32>,
-
-  viewDir        : vec3<f32>,
-  perspective    : f32,
-
-  lightDir       : vec3<f32>,
-  _pad1          : f32,
-
-  doubleSided    : f32,
-  eyeX           : f32,
-  eyeY           : f32,
-  eyeZ           : f32,
-
-  ambientColor   : vec3<f32>,
-  _pad3          : f32,
-
-  diffuseColor   : vec3<f32>,
-  _pad4          : f32,
-
-  // Camera near/far, from the viewport's proj prop. Needed ONLY to
-  // linearize depth under perspective (see uto_depth01). These land in the
-  // buffer's existing tail padding — the struct was 144 bytes in a 160-byte
-  // allocation — so nothing resizes.
-  near           : f32,
-  far            : f32,
-  _pad5          : vec2<f32>,
-};
+${CAMERA_WGSL}
 
 struct InstanceParams {
   pos : vec3<f32>,
@@ -1731,8 +1670,7 @@ struct InstanceParams {
   _p2 : f32,
 };
 
-@group(0) @binding(0)
-var<uniform> camera : Camera;
+${LIGHTING_WGSL}
 
 // Normalized linear depth in [0,1] across the camera's near..far, written to
 // the alpha channel of every formation fragment.
@@ -1921,14 +1859,7 @@ fn fs(
     N = -N;
   }
 
-  let L = normalize(-camera.lightDir);
-  let ndotl = max(dot(N, L), 0.0);
-
-  // Non-physical, multiplicative model: intensity lives in the colour
-  // magnitudes (fill = ambientColor, light = diffuseColor).
-  let litColor = in.color * (camera.ambientColor + camera.diffuseColor * ndotl);
-
-  return vec4<f32>(litColor, uto_depth01(in.position));
+  return vec4<f32>(in.color * uto_lighting(N), uto_depth01(in.position));
 }
 `;
    }

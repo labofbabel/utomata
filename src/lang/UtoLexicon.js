@@ -336,6 +336,10 @@ export const UTO_OPERATORS = deepFreeze({
    // "input" — getInputBuiltinNames keys on it.
    INPUT: { arity: [1], aliases: [], category: "input", note: "sample a named input stream (image/webcam/OSC) set via the API" },
 
+   // Viewports. A list, not a value: only the whole of `light` or
+   // `light_direction` (UtoCompiler), and never lowered (ViewportProgramBuilder).
+   mat: { arity: [1, 2, 3, 4], aliases: [], category: "viewport", note: "one row per light, up to 4; only as the whole value of light or light_direction" },
+
    // ---- hidden (internal / automatic — not user-facing in the reference) -----
    stp: { arity: [2], aliases: [], category: "domain", hidden: true, note: "step: 0 below edge, 1 at/above" },
    sin01: { arity: [1], aliases: [], category: "trig", hidden: true, note: "sine over a 0..1 turn" },
@@ -572,9 +576,9 @@ export const UTO_SCHEMA = deepFreeze({
       up:           { kind: "expr", dsl: ["up"], note: "camera up vector", tags: ["camera"] },
       projection:   { kind: "expr", dsl: ["projection", "proj"], note: "(near, far, fov); fov 0 = orthographic", tags: ["camera"] },
       background:   { kind: "expr", dsl: ["background", "bg"], note: "background colour", tags: ["shading"] },
-      diffuseColor: { kind: "expr", dsl: ["light"], note: "key/diffuse light colour", tags: ["shading"] },
+      diffuseColor: { kind: "expr", dsl: ["light"], note: "key/diffuse light colour; several lights: mat(a, b, …)", tags: ["shading"] },
       ambientColor: { kind: "expr", dsl: ["fill"], note: "ambient/fill light colour", tags: ["shading"] },
-      lightDir:     { kind: "expr", dsl: ["light_direction", "light_dir"], note: "directional light direction", tags: ["shading"] },
+      lightDir:     { kind: "expr", dsl: ["light_direction", "light_dir"], note: "directional light direction; one for each light: mat(a, b, …)", tags: ["shading"] },
    },
 });
 
@@ -728,6 +732,7 @@ export function argCountText(name) {
    if (!spec) return "any number of arguments";
    if (spec.variadic) return `at least ${spec.variadic.min} argument${spec.variadic.min === 1 ? "" : "s"}`;
    const last = spec.arity[spec.arity.length - 1];
+   if (spec.arity.length > 3) return `${spec.arity[0]} to ${last} arguments`;
    return `${spec.arity.join(" or ")} argument${last === 1 ? "" : "s"}`;
 }
 
