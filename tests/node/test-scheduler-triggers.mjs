@@ -215,7 +215,7 @@ const cmp = (value, source = null) => ({
   assert.match(seen[0], /teleport/, "the warning names the offending verb");
 }
 
-// --- 12) log() output key is OPTIONAL (keyless diagnostic log) ---------------
+// --- 12) emit() output key is OPTIONAL (keyless diagnostic read) ---------------
 {
   // Action-level errors land on the trigger node (#parseTrigger only promotes
   // them to the top-level result when the PREDICATE fails), so collect both.
@@ -232,32 +232,36 @@ const cmp = (value, source = null) => ({
   };
 
   // Keyless, with coords -> channel null.
-  let r = parse("log(#A[0,0]);");
-  assert.deepEqual(r.allErrors, [], "log(#A[0,0]) parses without errors");
+  let r = parse("emit(#A[0,0]);");
+  assert.deepEqual(r.allErrors, [], "emit(#A[0,0]) parses without errors");
   assert.deepEqual(
     r.triggers[0].actions[0],
-    { verb: "log", field: "#A", coords: { x: 0, y: 0 }, channel: null },
-    "keyless log yields channel null"
+    { verb: "emit", field: "#A", coords: { x: 0, y: 0 }, channel: null },
+    "keyless emit yields channel null"
   );
 
   // Keyless, no coords -> channel null, coords null (summary form).
-  r = parse("log(#A);");
-  assert.deepEqual(r.allErrors, [], "log(#A) parses without errors");
-  assert.equal(r.triggers[0].actions[0].channel, null, "bare log(#A) is keyless");
-  assert.equal(r.triggers[0].actions[0].coords, null, "bare log(#A) has no coords");
+  r = parse("emit(#A);");
+  assert.deepEqual(r.allErrors, [], "emit(#A) parses without errors");
+  assert.equal(r.triggers[0].actions[0].channel, null, "bare emit(#A) is keyless");
+  assert.equal(r.triggers[0].actions[0].coords, null, "bare emit(#A) has no coords");
 
   // Keyed form still works unchanged.
-  r = parse("log(#A[0.5,0.5], frames);");
-  assert.deepEqual(r.allErrors, [], "keyed log still parses");
-  assert.equal(r.triggers[0].actions[0].channel, "frames", "keyed log keeps its channel");
+  r = parse("emit(#A[0.5,0.5], frames);");
+  assert.deepEqual(r.allErrors, [], "keyed emit still parses");
+  assert.equal(r.triggers[0].actions[0].channel, "frames", "keyed emit keeps its channel");
   assert.deepEqual(r.triggers[0].actions[0].coords, { x: 0.5, y: 0.5 }, "coords preserved");
 
   // A dangling comma is still an error (not silently keyless).
-  r = parse("log(#A, );");
-  assert.ok(r.allErrors.length > 0, "log(#A, ) with a dangling comma still errors");
+  r = parse("log(#A[0,0], frames); emit(#A);");
+  assert.deepEqual(r.allErrors, ["log(...) in a trigger is now emit(...) — action skipped"], "the old name says what to write");
+  assert.equal(r.triggers[0]?.actions.length ?? 1, 1, "and only that action is skipped");
+
+  r = parse("emit(#A, );");
+  assert.ok(r.allErrors.length > 0, "emit(#A, ) with a dangling comma still errors");
 }
 
-// --- 13) The drain routes keyless vs keyed logs to different sinks ------------
+// --- 13) The drain routes keyless vs keyed emits to different sinks ------------
 {
   const calls = [];
   const u = {
@@ -265,23 +269,23 @@ const cmp = (value, source = null) => ({
     getTrigger: () => null,
     getField: () => null,
     _emitSystemEvent() {},
-    emitLog: async (key, field, opts) => { calls.push({ sink: "emitLog", key, field, opts }); },
-    emitLogText: async (field, coords) => { calls.push({ sink: "emitLogText", field, coords }); },
+    emit: async (key, field, opts) => { calls.push({ sink: "emit", key, field, opts }); },
+    emitText: async (field, coords) => { calls.push({ sink: "emitText", field, coords }); },
   };
   const s = new Scheduler(u);
 
-  s._pendingLogActions = [
-    { verb: "log", field: "#A", coords: { x: 0, y: 0 }, channel: null },
-    { verb: "log", field: "#A", coords: null, channel: "frames" },
+  s._pendingDrainActions = [
+    { verb: "emit", field: "#A", coords: { x: 0, y: 0 }, channel: null },
+    { verb: "emit", field: "#A", coords: null, channel: "frames" },
   ];
-  await s._drainLogActions();
+  await s._drainActions();
 
-  assert.equal(calls.length, 2, "both logs drained");
-  assert.equal(calls[0].sink, "emitLogText", "keyless log goes to emitLogText");
-  assert.deepEqual(calls[0].coords, { x: 0, y: 0 }, "keyless log forwards its coords");
-  assert.equal(calls[1].sink, "emitLog", "keyed log goes to emitLog");
-  assert.equal(calls[1].key, "frames", "keyed log forwards its channel");
-  assert.equal(calls[1].opts.fullField, true, "keyed log without coords reads the full field");
+  assert.equal(calls.length, 2, "both emits drained");
+  assert.equal(calls[0].sink, "emitText", "keyless emit goes to emitText");
+  assert.deepEqual(calls[0].coords, { x: 0, y: 0 }, "keyless emit forwards its coords");
+  assert.equal(calls[1].sink, "emit", "keyed emit goes to emit");
+  assert.equal(calls[1].key, "frames", "keyed emit forwards its channel");
+  assert.equal(calls[1].opts.fullField, true, "keyed emit without coords reads the full field");
 }
 
 console.log("Scheduler trigger + global-clock invariants passed");

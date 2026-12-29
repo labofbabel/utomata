@@ -28,6 +28,42 @@ in `mode = I32` fields only)
   z used to reach `D`, so `dot(R, D)` could grow without limit. `LATT.CUBE` is
   the 3D one.
 
+**Renamed: `log` is now `emit`, `read` and `output`**
+
+`log(a)` in an expression is still the logarithm. The rest has no old spelling:
+
+| Was | Is |
+| --- | --- |
+| `log(#A, key)` in a trigger | `emit(#A, key)` |
+| `u.log()` | `u.read()` |
+| `u.emitLog()`, `emitLogText()`, `emitLogBatch()` | `u.emit()`, `emitText()`, `emitBatch()` |
+| `u.setLogBinding()`, `getLogBinding()`, `listLogBindings()`, `deleteLogBinding()` | `u.setOutput()`, `getOutput()`, `listOutputs()`, `deleteOutput()` |
+| `u.setLoggingEnabled()`, `getLoggingEnabled()` | `u.setOutputEnabled()`, `getOutputEnabled()` |
+| `u.logger` | `u.reader` |
+| events `log.text`, `log.emit`, `log.flush`, `log.end` | `output.text`, `output.emit`, `output.flush`, `output.end` |
+| compile error `LOG_COORDS` | `EMIT_COORDS` |
+
+A trigger that still says `log(#A)` gets an error that names `emit`.
+
+**Full property names**
+
+Properties have their full name, which the docs now use. The short one works as
+before, so no sketch changes.
+
+| Where | Full name (short) |
+| --- | --- |
+| field | `value_domain` (`val_dom`), `coord_domain` (`coord_dom`) |
+| formation | `color` (`col`), `position` (`pos`), `rotation` (`rot`), `scale` (`scl`), `displace` (`disp`), `rotation_unit` (`rot_unit`), `coord_domain` (`coord_dom`) |
+| formation, per instance | `i_position` (`i_pos`), `i_rotation` (`i_rot`), `i_scale` (`i_scl`), `i_pivot` (`i_piv`), `i_geometry` (`i_geo`), `i_resolution` (`i_res`) |
+| viewport | `position` (`pos`), `projection` (`proj`), `background` (`bg`), `light_direction` (`light_dir`) |
+
+- Both names in one block count as the same property set twice: the last one is
+  used, with a warning.
+- `patchProgram()` finds a property by either name and keeps the one the source
+  uses. JSON that has both in one block is refused.
+- Messages about a property use the name in the source.
+- Two sketches that differ only in these names have different hashes.
+
 **Language**
 
 - A bare number works in every formation property: `scl = 0.5;` is `(0.5)`. It
@@ -82,7 +118,7 @@ in `mode = I32` fields only)
   to disappear for a few frames.
 - `setOverlay()` and `overlay: false` hide the grid and axes whatever the grid
   type, and showing them again restores the type that was set.
-- Logging a field or viewport as a PNG works in Deno. It used to throw.
+- Reading a field or viewport as a PNG works in Deno. It used to throw.
 - A missing field or viewport is reported once per compile, not every frame.
 
 **JavaScript API**

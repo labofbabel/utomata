@@ -57,9 +57,9 @@ field numeric type: F32 (default), I32 (deterministic fixed-point), F16 / U8 (na
 | `F16` | half-precision storage — half memory; float arithmetic |
 | `U8` | unorm8 storage — quarter memory; UNIT domain only; 0 and 1 exact (binary CA) |
 
-#### `val_dom`
+#### `value_domain`
 
-interpretation domain of stored values
+interpretation domain of stored values *(short: `val_dom`)*
 
 | Value | Description |
 | --- | --- |
@@ -67,9 +67,9 @@ interpretation domain of stored values
 | `SIGNED` *(default)* | values normalized to −1..1 |
 | `REAL` | unbounded real values |
 
-#### `coord_dom`
+#### `coord_domain`
 
-interpretation domain of coordinates
+interpretation domain of coordinates *(short: `coord_dom`)*
 
 | Value | Description |
 | --- | --- |
@@ -194,8 +194,8 @@ Fixed values, set once in the `~formation { … }` block. Not re-evaluated as th
 | Property | Default | Description |
 | --- | --- | --- |
 | `dim` | `(1, 1, 1)` | formation-domain dimensions |
-| `i_geo` | `(1, 0, -0.4615385)` | custom instance geometry form [profile, bias, silhouette]; overrides shape |
-| `i_res` | `(0, 2, 0)` | custom instance geometry resolution [rings, segments, twist]; overrides shape |
+| `i_geometry` | `(1, 0, -0.4615385)` | custom instance geometry form [profile, bias, silhouette]; overrides shape *(short: `i_geo`)* |
+| `i_resolution` | `(0, 2, 0)` | custom instance geometry resolution [rings, segments, twist]; overrides shape *(short: `i_res`)* |
 
 ### Formation expressions
 
@@ -203,15 +203,15 @@ Evaluated for every element, on every step.
 
 | Property | Default | Description |
 | --- | --- | --- |
-| `col` | `(1.0, 1.0, 1.0)` | per-element colour expression |
-| `disp` | `C` | surface displacement expression |
-| `pos` | `(0.0, 0.0, 0.0)` | whole-formation position offset |
-| `rot` | `(0.0, 0.0, 0.0)` | whole-formation rotation |
-| `scl` | `(1.0, 1.0, 1.0)` | whole-formation scale |
-| `i_pos` | `C` | per-instance position expression |
-| `i_rot` | `(0.0, 0.0, 0.0)` | per-instance rotation expression |
-| `i_scl` | `(1.0, 1.0, 1.0)` | per-instance scale expression |
-| `i_piv` | `(0.0, 0.0, 0.0)` | per-instance pivot point (rotation/scale centre, in primitive-local space) |
+| `color` | `(1.0, 1.0, 1.0)` | per-element colour expression *(short: `col`)* |
+| `displace` | `C` | surface displacement expression *(short: `disp`)* |
+| `position` | `(0.0, 0.0, 0.0)` | whole-formation position offset *(short: `pos`)* |
+| `rotation` | `(0.0, 0.0, 0.0)` | whole-formation rotation *(short: `rot`)* |
+| `scale` | `(1.0, 1.0, 1.0)` | whole-formation scale *(short: `scl`)* |
+| `i_position` | `C` | per-instance position expression *(short: `i_pos`)* |
+| `i_rotation` | `(0.0, 0.0, 0.0)` | per-instance rotation expression *(short: `i_rot`)* |
+| `i_scale` | `(1.0, 1.0, 1.0)` | per-instance scale expression *(short: `i_scl`)* |
+| `i_pivot` | `(0.0, 0.0, 0.0)` | per-instance pivot point (rotation/scale centre, in primitive-local space) *(short: `i_piv`)* |
 
 ### Formation modes
 
@@ -238,9 +238,9 @@ instance primitive shape (lazy default QUAD downstream)
 | `ICO` | icosphere (subdivided sphere) |
 | `SPHERE` | sphere |
 
-#### `rot_unit`
+#### `rotation_unit`
 
-how rotation values are interpreted
+how rotation values are interpreted *(short: `rot_unit`)*
 
 | Value | Description |
 | --- | --- |
@@ -248,9 +248,9 @@ how rotation values are interpreted
 | `SIGNED` | normalized signed turn; -1.0..1.0 maps to -PI..PI radians |
 | `UNIT` | normalized turn; 0.0..1.0 maps to 0..TAU radians |
 
-#### `coord_dom`
+#### `coord_domain`
 
-how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1)
+how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1) *(short: `coord_dom`)*
 
 | Value | Description |
 | --- | --- |
@@ -306,7 +306,7 @@ Identifiers available inside a formation's expressions.
 
 ## Viewports
 
-Declared inside a `^viewport { … }` block. `proj` is `(near, far, fov)`; a fov of `0` selects orthographic projection, nonzero selects perspective.
+Declared inside a `^viewport { … }` block. `projection` is `(near, far, fov)`; a fov of `0` selects orthographic projection, nonzero selects perspective.
 
 ### Viewport values
 
@@ -314,14 +314,14 @@ Fixed values, set once in the `^viewport { … }` block. Not re-evaluated as the
 
 | Property | Default | Description |
 | --- | --- | --- |
-| `pos` | `(0, 0, 2.4142)` | camera position |
+| `position` | `(0, 0, 2.4142)` | camera position *(short: `pos`)* |
 | `look` | `(0, 0, 0)` | camera look-at point |
 | `up` | `(0, 1, 0)` | camera up vector |
-| `proj` | `(0.1, 100, 0.5)` | (near, far, fov); fov 0 = orthographic |
-| `bg` | `(0.05, 0.05, 0.15)` | background colour |
+| `projection` | `(0.1, 100, 0.5)` | (near, far, fov); fov 0 = orthographic *(short: `proj`)* |
+| `background` | `(0.05, 0.05, 0.15)` | background colour *(short: `bg`)* |
 | `light` | `(0, 0, 0)` | key/diffuse light colour |
 | `fill` | `(1, 1, 1)` | ambient/fill light colour |
-| `light_dir` | `(1, -1, -0.5)` | directional light direction |
+| `light_direction` | `(1, -1, -0.5)` | directional light direction *(short: `light_dir`)* |
 
 ## Triggers
 
@@ -345,7 +345,7 @@ Actions a trigger may dispatch when its condition is met.
 | `run(#field)` | immediate | resume a stopped field (clears its pause; does not itself advance it) |
 | `stop(#field)` | immediate | stop a field from advancing |
 | `step(#field)` | immediate | advance a field exactly one step on the next tick, even while stopped or off its rate beat; does not resume it |
-| `log(…)` | drain | emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z] (one coordinate per axis of the field); with the key omitted (log(#A[0,0])) emits a plain text log.text event instead |
+| `emit(…)` | drain | emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z] (one coordinate per axis of the field); with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead |
 | `flush(…)` | drain | commit pending output rows and await writes; continue the run |
 | `end(…)` | drain | await output finalization and finish the batch; later actions do not run |
 | `next(…)` | drain | advance the next host-defined input configuration; next(name) advances only that binding |
@@ -419,7 +419,7 @@ All operators take and return three-channel values; mathematically scalar result
 | `dom_del(a, b, c)` | shortest signed displacement from A to B across periodic spans |
 | `fof(a, b)` | linear falloff: 1 at distance 0, 0 at radius and beyond |
 | `idx(a)` | coordinate → cell index: which cell of this field (or formation) a coordinate falls in, per axis, in whole steps from 0; idx(C) is the current cell |
-| `crd(a)` | cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_dom; the inverse of idx |
+| `crd(a)` | cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_domain; the inverse of idx |
 | `pick(a, b, …)` | pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer |
 | `clp(a, b, c)` | clamp into a range (lo,hi — or 0..hi) |
 | `mix(a, b, c)` | linear interpolate a→b by t |

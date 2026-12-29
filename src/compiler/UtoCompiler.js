@@ -77,18 +77,14 @@ const LOOSE_ARITY = new Set(["rand", "srand", "INPUT"]);
 
 const DEFAULT_FIELD_EXPR = "vec(0)";
 
-function diagnosticPropName(entityKind, propName) {
-   if (propName == null) return propName;
-   return propAcceptedNames(entityKind, propName)?.[0] ?? propName;
-}
 
 
 /**
- * The error for a log() action whose coordinates don't match its field's
+ * The error for a emit() action whose coordinates don't match its field's
  * axes, or null. A single row also accepts [x, y], as it always has.
  */
-function logCoordsError(action, fields) {
-   if (action?.verb !== "log" || !action.coords) return null;
+function emitCoordsError(action, fields) {
+   if (action?.verb !== "emit" || !action.coords) return null;
    const name = String(action.field).replace(/^#/, "");
    const size = fields?.[name]?.size?.value;
    if (!size) return null;
@@ -99,7 +95,7 @@ function logCoordsError(action, fields) {
 
    const shape = { 1: "[x]", 2: "[x, y]", 3: "[x, y, z]" }[dims];
    const kind = { 1: "a single row", 2: "2D", 3: "3D" }[dims];
-   return `log(#${name}[...]): #${name} is ${kind}, so its coordinates are ${shape}`;
+   return `emit(#${name}[...]): #${name} is ${kind}, so its coordinates are ${shape}`;
 }
 
 export class UtoCompiler {
@@ -130,6 +126,7 @@ export class UtoCompiler {
    compileUtoProgram(sourceText, utomata) {
       const rawSource = sourceText || "";
       const sourceIndex = UtoSourceIndex.fromSource(rawSource);
+      this._sourceIndex = sourceIndex;
 
       // --- Phase 0: macro expansion (pure text) --------------------------------
       // Macro definitions are collected from the source index so incomplete
@@ -1079,13 +1076,12 @@ export class UtoCompiler {
 
          j = this._skipWhitespaceAndComments(src, len, j);
          if (src[j] !== "=") {
-            const displayProp = diagnosticPropName("viewport", canonicalProp);
             errors.push(UtoSourceError.syntax({
                stage: "parse",
                entityKind,
                name: blockName,
-               propName: displayProp,
-               message: `Expected '=' after '${displayProp}' in viewport ${blockName}`,
+               propName,
+               message: `Expected '=' after '${propName}' in viewport ${blockName}`,
                from: j,
                to: j + 1,
             }));
@@ -1109,13 +1105,12 @@ export class UtoCompiler {
          const stmtEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
 
          if (!hasSemicolon) {
-            const displayProp = diagnosticPropName("viewport", canonicalProp);
             errors.push(UtoSourceError.syntax({
                stage: "parse",
                entityKind,
                name: blockName,
-               propName: displayProp,
-               message: `Missing ';' after '${displayProp}' in viewport ${blockName}`,
+               propName,
+               message: `Missing ';' after '${propName}' in viewport ${blockName}`,
                from: exprStart,
                to: exprEnd,
             }));
@@ -1241,7 +1236,7 @@ export class UtoCompiler {
          j = propId.end;
 
          // Strict lexicon gate: only declared DSL spellings are authorable.
-         // Internal names (color/position/scale → col/pos/scl) and unknown props
+         // Internal names (iPos, coordDom) and unknown props
          // resolve to null and are rejected here.
          const canonicalProp = resolvePropName(entityKind, propName);
          if (canonicalProp == null) {
@@ -1266,13 +1261,12 @@ export class UtoCompiler {
 
          j = this._skipWhitespaceAndComments(src, len, j);
          if (src[j] !== "=") {
-            const displayProp = diagnosticPropName(entityKind, canonicalProp);
             errors.push(UtoSourceError.syntax({
                stage: "parse",
                entityKind,
                name: blockName,
-               propName: displayProp,
-               message: `Expected '=' after '${displayProp}' in ${entityKind} ${blockName}`,
+               propName,
+               message: `Expected '=' after '${propName}' in ${entityKind} ${blockName}`,
                from: j,
                to: j + 1,
             }));
@@ -1296,13 +1290,12 @@ export class UtoCompiler {
          const stmtEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
 
          if (!hasSemicolon) {
-            const displayProp = diagnosticPropName(entityKind, canonicalProp);
             errors.push(UtoSourceError.syntax({
                stage: "parse",
                entityKind,
                name: blockName,
-               propName: displayProp,
-               message: `Missing ';' after '${displayProp}' in ${entityKind} ${blockName}`,
+               propName,
+               message: `Missing ';' after '${propName}' in ${entityKind} ${blockName}`,
                from: exprStart,
                to: exprEnd,
             }));
@@ -1331,7 +1324,7 @@ export class UtoCompiler {
 
             // The canonical name (dim) wins over an alias (size) if both appear.
             if (!incomingIsCanonical && storedIsCanonical) {
-               const displayCanonical = diagnosticPropName(entityKind, canonicalProp);
+               const displayCanonical = propAcceptedNames(entityKind, canonicalProp)[0];
                errors.push(UtoSourceError.warning({
                   stage: "parse",
                   entityKind,
@@ -1343,7 +1336,7 @@ export class UtoCompiler {
                }));
             } else {
                if (incomingIsCanonical && storedSource && !storedIsCanonical) {
-                  const displayCanonical = diagnosticPropName(entityKind, canonicalProp);
+                  const displayCanonical = propAcceptedNames(entityKind, canonicalProp)[0];
                   errors.push(UtoSourceError.warning({
                      stage: "parse",
                      entityKind,
@@ -1480,6 +1473,13 @@ export class UtoCompiler {
       return errs;
    }
 
+   /** A property as the source spells it, for messages. */
+   _authoredPropName(entityKind, blockName, propName) {
+      if (propName == null) return propName;
+      return this._sourceIndex?.getProperty(entityKind, blockName, propName)?.sourceName
+         ?? propAcceptedNames(entityKind, propName)[0];
+   }
+
    /**
     * A name defined twice, or a property set twice in one block: the last one
     * is used. Legal, but almost always a mistake, so say it. The system's own
@@ -1535,7 +1535,7 @@ export class UtoCompiler {
          if (!rec?.src) return;
          if (normalizeEnum(enumKind, rec.src)) return;
 
-         const displayProp = diagnosticPropName(entityKind, propName);
+         const displayProp = this._authoredPropName(entityKind, entityName, propName);
          const accepted = enumAcceptedNames(enumKind);
          const acceptedText = accepted.length ? ` Expected: ${accepted.join(", ")}.` : "";
          const displayFallback = enumDisplayName(enumKind, fallback);
@@ -1561,7 +1561,7 @@ export class UtoCompiler {
       const warnMissingRefs = ({ entityKind, entityName, propName, rec }) => {
          if (!rec?.ast) return;
 
-         const displayProp = diagnosticPropName(entityKind, propName);
+         const displayProp = this._authoredPropName(entityKind, entityName, propName);
          const seenFields = new Set();
          const seenViewports = new Set();
 
@@ -1624,7 +1624,7 @@ export class UtoCompiler {
          const n = parseInt(rec.src, 10);
          if (Number.isFinite(n) && n >= min) return;
 
-         const displayProp = diagnosticPropName(entityKind, propName);
+         const displayProp = this._authoredPropName(entityKind, entityName, propName);
          warnings.push(UtoSourceError.warning({
             stage: "authoring",
             entityKind,
@@ -1692,7 +1692,7 @@ export class UtoCompiler {
    _checkUnknownFunctionsInAST(ast, ctx) {
       const out = [];
       if (!ast) return out;
-      const displayProp = diagnosticPropName(ctx.entityKind, ctx.blockKind);
+      const displayProp = this._authoredPropName(ctx.entityKind, ctx.entityName, ctx.blockKind);
 
       UtoAST.walk(ast, (node) => {
          // -------------------------------------------------
@@ -1842,7 +1842,7 @@ export class UtoCompiler {
          baseStart
       }) => {
          if (!ast || !Array.isArray(ast.errors) || !ast.errors.length) return;
-         const displayProp = diagnosticPropName(entityKind, propName);
+         const displayProp = this._authoredPropName(entityKind, blockName, propName);
 
          for (const e of ast.errors) {
             const r = e.range || {};
@@ -1878,7 +1878,7 @@ export class UtoCompiler {
          if (!expr || typeof expr !== "string") return false;
 
          let hasError = false;
-         const displayProp = diagnosticPropName(entityKind, propName);
+         const displayProp = this._authoredPropName(entityKind, blockName, propName);
 
          for (const m of expr.matchAll(/&([A-Za-z_][A-Za-z0-9_]*)?/g)) {
             const macro = m[1];
@@ -2359,17 +2359,17 @@ export class UtoCompiler {
                continue;
             }
 
-            // log(#F[...]) coordinates: one per axis of #F. A volume needs
+            // emit(#F[...]) coordinates: one per axis of #F. A volume needs
             // [x, y, z]; a flat field [x, y]; a single row [x] (or [x, y]).
             const coordError = (node.actions || [])
-               .map((a) => logCoordsError(a, compiledBlocks.fields))
+               .map((a) => emitCoordsError(a, compiledBlocks.fields))
                .find(Boolean);
             if (coordError) {
                errors.push(UtoSourceError.semantic({
                   stage: "trigger",
                   entityKind: "trigger",
                   name,
-                  code: "LOG_COORDS",
+                  code: "EMIT_COORDS",
                   message: coordError,
                   from: tr.start,
                   to: tr.end

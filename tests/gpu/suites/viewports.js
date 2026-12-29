@@ -57,8 +57,8 @@ async function guides(u, device, name) {
 }
 
 async function read(u, name) {
-   u.setLogBinding("read", { format: "RAW", onData: () => {} });
-   const got = await u.emitLog("read", `#${name}`, {});
+   u.setOutput("read", { format: "RAW", onData: () => {} });
+   const got = await u.emit("read", `#${name}`, {});
    return Array.from((Array.isArray(got) ? got[0] : got).values);
 }
 

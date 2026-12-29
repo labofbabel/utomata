@@ -250,7 +250,7 @@ export class DataStream {
    }
 
    // -------------------------------------------------------------------------
-   // Accessors (mirror the field/logger surface)
+   // Accessors (mirror the field/reader surface)
    // -------------------------------------------------------------------------
 
    /** Texture view for binding into a kernel/shader dependency slot. */

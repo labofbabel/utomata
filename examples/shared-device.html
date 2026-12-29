@@ -27,10 +27,10 @@ const log = (m, c = "") => { const d = document.createElement("div"); d.classNam
 const SOURCES = [`
 &n = add(#(-1,-1), #(0,-1), #(1,-1), #(-1,0), #(1,0), #(-1,1), #(0,1), #(1,1));
 #A { dim = (128,128,1); set = lrg(rand(1), 0.82); run = add(eql(&n, 3), mlt(eql(&n, 2), #)); }
-~screen { dim = (128,128,1); col = #A; }`, `
+~screen { dim = (128,128,1); color = #A; }`, `
 &n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
 #A { dim = (256,256,1); set = (C.x, C.y, 0.0); run = frc(add(mix(#, &n4, 0.5), (0.004, 0.0025, 0.006))); }
-~screen { dim = (256,256,1); col = #A; }`];
+~screen { dim = (256,256,1); color = #A; }`];
 
 const device = await Utomata.requestDevice();   // the limits and features utomata wants
 const instances = [];

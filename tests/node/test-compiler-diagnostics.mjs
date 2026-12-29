@@ -7,6 +7,7 @@
  */
 
 import assert from "node:assert/strict";
+import { propAcceptedNames, resolvePropName } from "../../src/lang/lexiconQueries.js";
 import { UtoCompiler } from "../../src/compiler/UtoCompiler.js";
 import { UtoSourceError } from "../../src/compiler/UtoSourceError.js";
 
@@ -123,13 +124,51 @@ function compiles(source) {
   return (compile(source).errors || []).length === 0;
 }
 
-// Internal names rejected (col/pos/scl are the DSL spellings of color/position/scale).
+// Internal names rejected.
 {
-  const errs = compile(`~A { color = #A; position = (1,1,0); scale = 2; }`).errors || [];
+  const errs = compile(`~A { iPos = C; rotationUnit = TAU; primitive = CUBE; }`).errors || [];
   assert.equal(errs.length, 3, "all three internal names rejected");
   assert.ok(errs.every((e) => e.code === "UNKNOWN_PROPERTY"), "rejected as UNKNOWN_PROPERTY");
   assert.equal(errs[0].entityKind, "formation");
   assert.equal(errs[0].name, "A");
+}
+
+// Full and short names give the same program, and messages use the source's.
+{
+  const program = (source) => {
+    const { compiledProgram, errors } = compile(source);
+    assert.deepEqual(errors, [], source);
+    return JSON.stringify(compiledProgram, (k, v) => (/^(source|start|end|from|to|range|loc)/.test(k) ? undefined : v));
+  };
+  const values = {
+    "#": { value_domain: "SIGNED", coord_domain: "UNIT" },
+    "~": {
+      color: "C", position: "(1,1,0)", rotation: "0.1", scale: "2", displace: "C", rotation_unit: "UNIT", coord_domain: "UNIT",
+      i_position: "C", i_rotation: "0.1", i_scale: "2", i_pivot: "C", i_geometry: "(1,0,-0.4)", i_resolution: "(0,2,0)",
+    },
+    "^": { position: "(0,0,1)", projection: "(0.1,10,0)", background: "(1,0,0)", light_direction: "(1,0,0)" },
+  };
+  const entity = { "#": "field", "~": "formation", "^": "viewport" };
+  for (const [sigil, props] of Object.entries(values)) {
+    for (const [name, value] of Object.entries(props)) {
+      const short = propAcceptedNames(entity[sigil], resolvePropName(entity[sigil], name))[1];
+      assert.equal(program(`${sigil}A { ${name} = ${value}; }`), program(`${sigil}A { ${short} = ${value}; }`), name);
+      const twice = compile(`${sigil}A { ${name} = ${value}; ${short} = ${value}; }`).errors;
+      assert.deepEqual(twice.map((e) => e.code), ["DUPLICATE_PROPERTY"], `${name} and ${short} together`);
+      for (const written of [name, short]) {
+        const [err] = compile(`${sigil}A { ${written} ${value}; }`).errors;
+        assert.equal(err.propName, written);
+        assert.match(err.message, new RegExp(`'${written}'`));
+      }
+    }
+  }
+  for (const written of ["pos", "position"]) {
+    for (const bad of ["nope(1)", "nope", "&nope", "#nope"]) {
+      const [err] = compile(`~A { ${written} = ${bad}; }`).errors;
+      assert.equal(err.propName, written, bad);
+      assert.equal(err.propertyId, "formation:A_0:prop:position_0");
+    }
+  }
 }
 
 // DSL spellings compile.

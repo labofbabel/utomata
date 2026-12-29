@@ -49,6 +49,6 @@ $rate = (0.5, 0.0, 0.0);
 
   trigger: `
 #A { dim = (16, 16, 1); set = (0); run = add(#, (0.01)); }
-@save(#A.step % 10 == 0){ log(#A, frames); }
+@save(#A.step % 10 == 0){ emit(#A, frames); }
 `,
 };

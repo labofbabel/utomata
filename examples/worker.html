@@ -29,14 +29,14 @@ import { Utomata } from "${import.meta.resolve("utomata")}";
 const TEMPLATE = \`
 &func = LATT.RECT.QUINTIC[mlt(C, 8)]{ <expr> };
 #A { dim = (128,128,1); run = &func; }
-#stats  { dim = (1,1,1); val_dom = REAL; run = #A.AVG[(-1,-1,0),(1,1,0)]{ V.x }; }
-#limits { dim = (1,1,1); val_dom = REAL; run = (#A.MIN[(-1,-1,0),(1,1,0)]{V.x}, #A.MAX[(-1,-1,0),(1,1,0)]{V.x}, 0); }
+#stats  { dim = (1,1,1); value_domain = REAL; run = #A.AVG[(-1,-1,0),(1,1,0)]{ V.x }; }
+#limits { dim = (1,1,1); value_domain = REAL; run = (#A.MIN[(-1,-1,0),(1,1,0)]{V.x}, #A.MAX[(-1,-1,0),(1,1,0)]{V.x}, 0); }
 #frame  { dim = (128,128,1); run = add(mlt(#A, 0.5), 0.5); }
 @observe(#A.step == 3) {
-  log(#stats[0,0].x, mean);
-  log(#limits[0,0].x, min);
-  log(#limits[0,0].y, max);
-  log(#frame, frame);
+  emit(#stats[0,0].x, mean);
+  emit(#limits[0,0].x, min);
+  emit(#limits[0,0].y, max);
+  emit(#frame, frame);
   next();
   set(#A);
 }\`;
@@ -49,9 +49,9 @@ self.onmessage = async ({ data: { exprs } }) => {
   await u.init();
   let i = 0, row = {}, t0 = performance.now();
   for (const key of ["mean", "min", "max"]) {
-    u.setLogBinding(key, { format: "TXT", onData: (p) => { row[key] = p.samples?.[0]?.value; } });
+    u.setOutput(key, { format: "TXT", onData: (p) => { row[key] = p.samples?.[0]?.value; } });
   }
-  u.setLogBinding("frame", { format: "PNG", onData: (p) => { row.frame = p.blob; } });   // encoded without a DOM
+  u.setOutput("frame", { format: "PNG", onData: (p) => { row.frame = p.blob; } });   // encoded without a DOM
 
   u.setInputNextHandler(async () => {
     self.postMessage({ type: "row", expr: exprs[i], ...row, ms: Math.round(performance.now() - t0) });

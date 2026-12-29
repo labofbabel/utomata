@@ -40,7 +40,7 @@ $rate = (0.5, 0, 0);
 }
 ~v { col = #A; }
 ^cam { eye = (0, 0, 2); }
-@stop(step == 3) { stop(#A); log(#A); }
+@stop(step == 3) { stop(#A); emit(#A); }
 `;
 const JSON_V1 = {
   v: 1,
@@ -50,7 +50,7 @@ const JSON_V1 = {
     "#A": { dim: "(64,64,1)", run: "add(#A,&k)" },
     "~v": { col: "#A" },
     "^cam": { eye: "(0,0,2)" },
-    "@stop": { when: "step==3", do: "stop(#A);log(#A);" },
+    "@stop": { when: "step==3", do: "stop(#A);emit(#A);" },
   },
 };
 assert.deepEqual(toJSON(SOURCE), JSON_V1);
@@ -117,7 +117,7 @@ const edits = [
   [{ "&m": "1", "&n": "2" }, [["// a macro\n", "// a macro\n&m = 1;\n&n = 2;\n"]]],
   [{ "#B": { dim: "(4,4)" } }, [["&k);\n}\n", "&k);\n}\n\n#B {\n  dim = (4, 4);\n}\n"]]],
   [{ "@stop": { when: "step == 9" } }, [["step == 3", "step == 9"]]],
-  [{ "@stop": { do: "stop(#A);log(#A)" } }, [["  stop(#A);\n", "  stop(#A);\n  log(#A);\n"]]],
+  [{ "@stop": { do: "stop(#A);emit(#A)" } }, [["  stop(#A);\n", "  stop(#A);\n  emit(#A);\n"]]],
   [{ "~none": null, "#A": { none: null } }, []],
 ];
 for (const [changes, replacements] of edits) {
@@ -137,6 +137,20 @@ assert.equal(patch("// notes", { "@go": { when: "step == 1", do: "run(#A)" } }),
   "// notes\n\n@go(step == 1) {\n   run(#A);\n}\n");
 assert.equal(patch("&a = 1;\n&a = 2;\n#B { run = 1; }", { "&a": null }), "#B { run = 1; }", "every definition of a name goes");
 assert.equal(patch("&a = 1;\n&a = 2;", { "&a": "3" }), "&a = 1;\n&a = 3;", "the definition in use is the one edited");
+
+// --- full and short property names are one property ----------------------------
+{
+  const src = "~v { pos = C; }";
+  assert.equal(patch(src, { "~v": { position: "D" } }), "~v { pos = D; }", "a change finds it by the full name");
+  assert.equal(patch(src, { "~v": { position: null, color: "C" } }).includes("pos"), false, "and so does a removal");
+  assert.equal(patch("~v { position = C; }", { "~v": { pos: "D" } }), "~v { position = D; }", "and by the short one");
+  const both = "~v { pos = C; col = C; position = D; }";
+  assert.deepEqual(toJSON(both).program["~v"], { position: "D", col: "C" }, "both in one block: the last");
+  assert.equal(patch(both, { "~v": { pos: "R" } }), "~v { pos = C; col = C; position = R; }", "the one in use is edited");
+  assert.deepEqual(toJSON(patch(both, { "~v": { pos: null } })).program["~v"], { col: "C" }, "both are removed");
+  assert.throws(() => patch(src, { "~v": { pos: null, position: "D" } }), /"pos" and "position" are the same property/);
+  assert.deepEqual(toJSON("~v { iPos = 1; i_pos = 2; }").program["~v"], { iPos: "1", i_pos: "2" }, "an unknown name is its own");
+}
 
 assert.throws(() => patch(TEXT, { program: {} }), /"program" is not a name/);
 assert.throws(() => patch(TEXT, { "#A": { run: "add(1" } }), /missing a "\)"/);
@@ -163,7 +177,7 @@ for (const source of [SOURCE, TEXT, ...Object.values(SKETCHES)]) {
       const key = pick([...Object.keys(before), "&new", "#new"]);
       if (pick([0, 1, 2, 3]) === 0) changes[key] = null;
       else if ("&$".includes(key[0])) changes[key] = pick(["1", "mlt(C,3)"]);
-      else if (key[0] === "@") changes[key] = { do: pick(["stop(#A);", "stop(#A);log(#A);"]) };
+      else if (key[0] === "@") changes[key] = { do: pick(["stop(#A);", "stop(#A);emit(#A);"]) };
       else changes[key] = { [pick([...Object.keys(before[key] ?? {}), "extra"])]: pick(["(1,2)", "LATT[C]{R}"]) };
     }
     assert.deepEqual(toJSON(patch(source, changes)).program, merge(before, changes), JSON.stringify(changes));

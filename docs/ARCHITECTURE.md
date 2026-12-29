@@ -18,7 +18,7 @@ The map. What's where, who talks to whom, what's the public surface.
                           │  owns: registries,      │
                           │  GPU device,            │
                           │  Scheduler, VUtomata,   │
-                          │  Logger, Profiler,      │
+                          │  Reader, Profiler,      │
                           │  event channels         │
                           └────────────┬────────────┘
                 ┌──────────────────────┼──────────────────────┐
@@ -59,10 +59,10 @@ behind it. The contract:
 - **`UtomataOrchestrator`** — `src/core/UtomataOrchestrator.js`. The
   actual engine. Holds registries (fields, formations, viewports,
   triggers, uniforms), the GPU device + queue + context, the scheduler,
-  the active renderer, the logger, the profiler, and the three event
+  the active renderer, the reader, the profiler, and the three event
   channel listener maps. **Not for external use**; the facade does not
   expose it as a property.
-- **Internal classes** (Field, Scheduler, VUtomata, UtoLogger,
+- **Internal classes** (Field, Scheduler, VUtomata, UtoReader,
   UtoProfiler, etc.) receive an `UtomataOrchestrator` instance through
   their constructors and call it `utomata` by convention.
 

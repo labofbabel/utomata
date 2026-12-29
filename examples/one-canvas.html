@@ -30,7 +30,7 @@ const SOURCE = `
   set = lrg(rand(1), 0.82);
   run = add(eql(&n, 3), mlt(eql(&n, 2), #));
 }
-~screen { dim = (128,128,1); col = #A; }`;
+~screen { dim = (128,128,1); color = #A; }`;
 
 try {
   const u = new Utomata({ canvas: document.getElementById("view"), overlay: false }); // its own device, made in init()

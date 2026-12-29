@@ -27,6 +27,7 @@
 // ============================================================================
 
 import { UtoSourceIndex } from "../compiler/UtoSourceIndex.js";
+import { propAcceptedNames, resolvePropName } from "../lang/lexiconQueries.js";
 import { TAB_MARKER_RE, canonicalizeProgram, formatProgram } from "./UtoBlobCodec.js";
 
 export const PROGRAM_JSON_VERSION = 1;
@@ -35,13 +36,22 @@ const KEY_RE = /^[$&#~^@][A-Za-z_][A-Za-z0-9_]*$/;
 const PROP_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const isValueKey = (key) => key[0] === "&" || key[0] === "$";
+const ENTITY = { "#": "field", "~": "formation", "^": "viewport" };
+
+/** One name for all spellings of a property: `pos` and `position` are the same. */
+const propId = (key, name) => {
+   const internal = resolvePropName(ENTITY[key[0]], name);
+   return internal === null ? name : propAcceptedNames(ENTITY[key[0]], internal)[0];
+};
+
 const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 
 // --- source → JSON -----------------------------------------------------------
 
 /**
  * A program's source as JSON. Comments and layout are not kept. A name defined
- * twice appears once, with the definition the engine uses (the last).
+ * twice appears once, with the definition the engine uses (the last). Property
+ * names are spelled as in the source.
  * @param {string} source
  * @returns {{ v: 1, program: Record<string, string | Record<string, string>> }}
  * @throws if a definition is unfinished, or there is text that is not part of one
@@ -51,7 +61,9 @@ export function toJSON(source) {
    for (const def of readProgram(source).defs) {
       program[def.key] = def.value
          ? canonicalizeProgram(def.value.text)
-         : Object.fromEntries(def.parts.map((p) => [p.name, canonicalizeProgram(p.text)]));
+         : Object.fromEntries(new Map(def.parts.map((p) => [
+            propId(def.key, p.name), [p.name, canonicalizeProgram(p.text)],
+         ])).values());
    }
    return { v: PROGRAM_JSON_VERSION, program };
 }
@@ -186,7 +198,11 @@ function checkShape(program, isChange) {
          continue;
       }
       if (!isObject(def)) fail(`${key} must be an object, for example ${key[0] === "@" ? '{ "when": "step==3", "do": "stop(#A)" }' : '{ "dim": "(64,64)" }'}`);
+      const seen = new Map();
       for (const [name, value] of Object.entries(def)) {
+         const id = propId(key, name);
+         if (seen.has(id)) fail(`${key}: "${seen.get(id)}" and "${name}" are the same property`);
+         seen.set(id, name);
          if (!PROP_RE.test(name)) fail(`${key}: "${name}" is not a property name`);
          if (key[0] === "@" && name !== "when" && name !== "do") fail(`${key} has only "when" and "do", not "${name}"`);
          if (isChange && value === null) {
@@ -237,10 +253,13 @@ export function patch(source, changes) {
          want[key] = tighten(change);
          out = setValue(out, key, null, change);
       } else {
-         for (const [name, value] of Object.entries(change)) {
+         for (const [given, value] of Object.entries(change)) {
+            const id = propId(key, given);
+            const same = (n) => propId(key, n) === id;
+            const name = Object.keys(want[key]).find(same) ?? given;   // the source keeps its spelling
             if (value === null) {
                delete want[key][name];
-               out = removeAll(out, (defs) => lastDef(defs, key).parts.filter((p) => p.name === name).map((p) => [p.start, p.end]));
+               out = removeAll(out, (defs) => lastDef(defs, key).parts.filter((p) => same(p.name)).map((p) => [p.start, p.end]));
             } else {
                const known = Object.hasOwn(want[key], name);
                want[key][name] = tighten(value, name);

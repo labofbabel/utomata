@@ -42,7 +42,7 @@ export function fakeTexture({ width, height = 1, depth = 1, format = "rgba32floa
    return { width, height, depth, format, bpp, bytes };
 }
 
-/** A field as the logger sees it. */
+/** A field as the reader sees it. */
 export function fakeField(name, texture, extra = {}) {
    const size = [texture.width, texture.height, texture.depth];
    return {

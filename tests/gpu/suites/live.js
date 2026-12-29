@@ -27,8 +27,8 @@ async function engine(source) {
    };
    const read = async (name) => {
       const key = `__read_${name}`;
-      u.setLogBinding(key, { format: "RAW", onData: () => {} });
-      const got = await u.emitLog(key, `#${name}`, {});
+      u.setOutput(key, { format: "RAW", onData: () => {} });
+      const got = await u.emit(key, `#${name}`, {});
       return Array.from((Array.isArray(got) ? got[0] : got).values);
    };
    await edit(source, 2, { set: true });

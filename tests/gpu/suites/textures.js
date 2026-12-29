@@ -112,6 +112,7 @@ export default async function textures({ check }) {
    for (const [prop, a, b] of [
       ["scl", "0.5", "(0.5, 0.5, 0.5)"], ["scl", "-1", "(-1, -1, -1)"], ["scl", "&n", "(0.5, 0.5, 0.5)"],
       ["pos", "0.2", "(0.2, 0.2, 0.2)"], ["rot", "0.1", "(0.1, 0.1, 0.1)"], ["col", "0.5", "(0.5, 0.5, 0.5)"],
+      ["scale", "0.5", "(0.5, 0.5, 0.5)"], ["position", "0.2", "(0.2, 0.2, 0.2)"],
    ]) {
       const src = (v) => `&n = 0.5;\n~v { dim = (4, 4); ${prop === "col" ? "" : "col = add(mlt(C, 0.5), 0.5);"} ${prop} = ${v}; }\n${VIEW}`;
       // The centre pixel is no longer the viewport's background (red 0.05).

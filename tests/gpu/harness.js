@@ -89,8 +89,8 @@ export async function runSketch(source, { ticks = 3, read = [], until = null } =
 
 async function readWhole(u, name) {
    const key = `__read_${name}`;
-   u.setLogBinding(key, { format: "RAW", onData: () => {} });
-   const got = await u.emitLog(key, `#${name}`, {});
+   u.setOutput(key, { format: "RAW", onData: () => {} });
+   const got = await u.emit(key, `#${name}`, {});
    const planes = Array.isArray(got) ? got : [got];
    const { width, height } = planes[0];
    return {

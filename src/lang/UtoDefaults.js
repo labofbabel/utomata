@@ -89,7 +89,7 @@ const FORMATION_EXPR_DEFAULTS = {
    rotation: "(0.0, 0.0, 0.0)",
    scale:    "(1.0, 1.0, 1.0)",
    color:    "(1.0, 1.0, 1.0)",
-   // Absolute placement: `disp` IS the vertex position, 1:1 in domain coords
+   // Absolute placement: `displace` IS the vertex position, 1:1 in domain coords
    // on all three axes (SIGNED box [-1,1], UNIT box [0,1]) — identical to
    // `iPos`. Default `C` is the flat plane spanning the domain.
    displace: "C",
@@ -149,7 +149,7 @@ const formation = {
 // Lighting is a non-physical, multiplicative model with NO separate intensity
 // scalars: intensity lives in the colour magnitudes. `ambientColor` (DSL `fill`)
 // and `diffuseColor` (DSL `light`) are the entire shading control alongside
-// `lightDir` (DSL `light_dir`). The 0.5 magnitudes below bake in the historical
+// `lightDir` (DSL `light_direction`). The 0.5 magnitudes below bake in the historical
 // ambient/diffuse strengths so the default look is unchanged.
 //
 // `lightDir` is stored RAW (un-normalised); consumers normalise at use.

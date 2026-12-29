@@ -68,7 +68,7 @@ export function intContainmentReasons({ requestedMode, stateDom, hasLattices }) 
       reasons.push("LATT needs F32");
    }
    if (stateDom === "REAL") {
-      reasons.push("val_dom = REAL has no bounds, which I32 needs");
+      reasons.push("value_domain = REAL has no bounds, which I32 needs");
    }
    return reasons;
 }
@@ -85,7 +85,7 @@ export function storeContainmentReason({ requestedStore, mode, stateDom }) {
       return "I32 mode requires F32 storage (fixed-point texels)";
    }
    if (requestedStore === "U8" && stateDom !== "UNIT") {
-      return `store = U8 needs val_dom = UNIT (it is ${stateDom})`;
+      return `store = U8 needs value_domain = UNIT (it is ${stateDom})`;
    }
    return null;
 }

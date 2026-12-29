@@ -125,7 +125,7 @@ document.getElementById("syncBtn").onclick = async () => {
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
       const seen = (await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1))[0];
-      const holds = rawValues(await u.log("#S", "RAW", { download: false, print: false }))[0];
+      const holds = rawValues(await u.read("#S", "RAW", { download: false, print: false }))[0];
       if (seen !== holds) mismatches++;
       lastThree = seen; lastUto = holds;
     }
@@ -166,7 +166,7 @@ document.getElementById("benchBtn").onclick = async () => {
       const trips = [];
       for (let i = 0; i < 5; i++) {
         const t0 = performance.now();
-        await u.log("#A", "RAW", { download: false, print: false });
+        await u.read("#A", "RAW", { download: false, print: false });
         trips.push(performance.now() - t0);
       }
       const bytes = size * size * 16;

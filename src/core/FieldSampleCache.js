@@ -10,10 +10,10 @@
 // ---------------------------------------------------------------------------
 // Single-cell field-value retrieval for triggers and viewports.
 //
-// This is deliberately SEPARATE from the offline batch logger (UtoLogger /
-// scheduler log() drain), for two reasons:
-//   1. The batch logger is SYNCHRONOUS (it blocks the offline loop on a GPU
-//      sync so log order is exact) and can read many cells / whole fields.
+// This is deliberately SEPARATE from the offline batch reader (UtoReader /
+// scheduler emit() drain), for two reasons:
+//   1. The batch reader is SYNCHRONOUS (it blocks the offline loop on a GPU
+//      sync so output order is exact) and can read many cells / whole fields.
 //   2. This path is ASYNC and last-available: clients register a single cell
 //      and read whatever value most recently landed. Nothing ever waits — not
 //      in realtime, not offline. A read before the first landing returns null.
@@ -23,12 +23,12 @@
 // read in flight per cell). When a read resolves, the cached value updates.
 // Triggers and viewports call get() to register + read the latest value.
 //
-// Coordinates are domain coordinates (SIGNED/UNIT), matching `log(#A[x,y])` and
+// Coordinates are domain coordinates (SIGNED/UNIT), matching `emit(#A[x,y])` and
 // the `#A[x,y]` kernel lookup — they are literal numbers (CPU-side), not WGSL
 // expressions, since the read happens on the CPU.
 // ---------------------------------------------------------------------------
 
-import { UtoLogger } from "./UtoLogger.js";
+import { UtoReader } from "./UtoReader.js";
 
 export class FieldSampleCache {
    constructor(utomata) {
@@ -37,18 +37,18 @@ export class FieldSampleCache {
       this._inflight = new Set();   // keys with a readback in flight (coalesce)
       this._registered = new Set(); // keys to refresh each tick
       this._epoch = 0;              // bumped on invalidate/reset; stale reads dropped
-      this._logger = null;
+      this._reader = null;
    }
 
    _key(field, x, y) {
       return `${field}|${x}|${y}`;
    }
 
-   _ensureLogger() {
-      if (!this._logger) {
-         this._logger = this.utomata.logger || (this.utomata.logger = new UtoLogger(this.utomata));
+   _ensureReader() {
+      if (!this._reader) {
+         this._reader = this.utomata.reader || (this.utomata.reader = new UtoReader(this.utomata));
       }
-      return this._logger;
+      return this._reader;
    }
 
    /**
@@ -86,8 +86,8 @@ export class FieldSampleCache {
 
    async _readCell(key, field, x, y, epoch) {
       try {
-         const logger = this._ensureLogger();
-         const sample = await logger.readFieldTexel(field, { x, y });
+         const reader = this._ensureReader();
+         const sample = await reader.readFieldTexel(field, { x, y });
          // Drop the result if the cache was invalidated/reset while this read
          // was in flight — otherwise a pre-reset value could land post-reset
          // and re-fire a trigger (the reset "double-click" bug).

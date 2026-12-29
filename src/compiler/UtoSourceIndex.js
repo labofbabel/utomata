@@ -109,8 +109,9 @@ export class UtoSourceIndex {
 
   _propertiesMatching(block, propNameOrKey) {
     if (!block || !propNameOrKey) return [];
+    const propName = canonicalPropName(block.entityKind, propNameOrKey);   // any spelling finds it
     return (block.properties || []).filter((prop) =>
-      prop.propName === propNameOrKey ||
+      prop.propName === propName ||
       prop.sourceName === propNameOrKey ||
       prop.key === propNameOrKey
     );

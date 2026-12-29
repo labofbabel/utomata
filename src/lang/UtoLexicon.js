@@ -222,7 +222,7 @@ export const UTO_ENUMS = deepFreeze({
       },
    },
 
-   // Rotation interpretation for rot / i_rot.
+   // Rotation interpretation for rotation / i_rotation.
    rotationUnit: {
       default: "TWO_PI",
       values: {
@@ -318,7 +318,7 @@ export const UTO_OPERATORS = deepFreeze({
    dom_del: { arity: [3], aliases: [], category: "domain", note: "shortest signed displacement from A to B across periodic spans" },
    fof: { arity: [2], aliases: [], category: "domain", note: "linear falloff: 1 at distance 0, 0 at radius and beyond" },
    idx: { arity: [1], aliases: [], category: "domain", note: "coordinate → cell index: which cell of this field (or formation) a coordinate falls in, per axis, in whole steps from 0; idx(C) is the current cell" },
-   crd: { arity: [1], aliases: [], category: "domain", note: "cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_dom; the inverse of idx" },
+   crd: { arity: [1], aliases: [], category: "domain", note: "cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_domain; the inverse of idx" },
    pick: { arity: [2], variadic: { min: 2 }, aliases: [], category: "domain", note: "pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer" },
    clp: { arity: [2, 3], aliases: [], category: "domain", note: "clamp into a range (lo,hi — or 0..hi)" },
    mix: { arity: [3], aliases: [], category: "domain", note: "linear interpolate a→b by t" },
@@ -504,8 +504,6 @@ export const UTO_GRAMMAR = deepFreeze({
 //
 //   kind     : "expr" | "vec" | "int" | "enum" | "string"
 //   enum     : (when kind==="enum") the UTO_ENUMS key
-//   aliases  : accepted alternate authored spellings (EMPTY where none today;
-//              `dim`/`every` already have real aliases)
 //   default  : effective default, mirroring UTO_DEFAULTS where applicable
 //   wired    : false marks a property defined in the language's shape but NOT
 //              currently consumed by any reader (documented, not active)
@@ -513,7 +511,8 @@ export const UTO_GRAMMAR = deepFreeze({
 // Property NAMES here are the internal keys; `dsl` holds what the author writes.
 // -----------------------------------------------------------------------------
 // Keyed by the INTERNAL property name (the field-config / runtime key). `dsl`
-// lists the accepted authored spelling(s). Renaming/aliasing a property = edit
+// lists what an author may write: the full name, which the docs and tools use,
+// then the short one if there is one. Renaming a property = edit
 // its `dsl` array; the internal key (and every reader/builder that uses it)
 // never moves. `enum` (for kind:"enum") names the UTO_ENUMS table for values.
 export const UTO_SCHEMA = deepFreeze({
@@ -530,8 +529,8 @@ export const UTO_SCHEMA = deepFreeze({
       // (arith, store) pair at the compiler boundary (resolveFieldMode).
       mode:     { kind: "enum", enum: "mode",     dsl: ["mode"], note: "field numeric type: F32 (default), I32 (deterministic fixed-point), F16 / U8 (narrower storage)" },
 
-      stateDom: { kind: "enum", enum: "stateDom", dsl: ["val_dom"], note: "interpretation domain of stored values" },
-      coordDom: { kind: "enum", enum: "coordDom", dsl: ["coord_dom"], note: "interpretation domain of coordinates" },
+      stateDom: { kind: "enum", enum: "stateDom", dsl: ["value_domain", "val_dom"], note: "interpretation domain of stored values" },
+      coordDom: { kind: "enum", enum: "coordDom", dsl: ["coord_domain", "coord_dom"], note: "interpretation domain of coordinates" },
       sample:   { kind: "enum", enum: "sample",   dsl: ["sample"], note: "coordinate frame used for cross-field lookups" },
       scale:    { kind: "int",  dsl: ["scale"], note: "fixed-point scale (int mode); harmless for float" },
 
@@ -548,19 +547,19 @@ export const UTO_SCHEMA = deepFreeze({
       type:         { kind: "enum", dsl: ["type"], enum: "formationType", note: "formation topology (surface vs instances)" },
       primitive:    { kind: "enum", dsl: ["shape"], enum: "shape", default: null, note: "instance primitive shape (lazy default QUAD downstream)" },
       dim:          { kind: "vec",  dsl: ["dim"], note: "formation-domain dimensions" },
-      color:        { kind: "expr", dsl: ["col"], note: "per-element colour expression" },
-      displace:     { kind: "expr", dsl: ["disp"], note: "surface displacement expression", tags: ["surface"] },
-      position:     { kind: "expr", dsl: ["pos"], note: "whole-formation position offset", tags: ["transform"] },
-      rotation:     { kind: "expr", dsl: ["rot"], note: "whole-formation rotation", tags: ["transform"] },
-      scale:        { kind: "expr", dsl: ["scl"], note: "whole-formation scale", tags: ["transform"] },
-      iPos:         { kind: "expr", dsl: ["i_pos"], note: "per-instance position expression", tags: ["instance"] },
-      iRot:         { kind: "expr", dsl: ["i_rot"], note: "per-instance rotation expression", tags: ["instance"] },
-      iScl:         { kind: "expr", dsl: ["i_scl"], note: "per-instance scale expression", tags: ["instance"] },
-      iPiv:         { kind: "expr", dsl: ["i_piv"], note: "per-instance pivot point (rotation/scale centre, in primitive-local space)", tags: ["instance"] },
-      iGeo:         { kind: "vec", dsl: ["i_geo"], note: "custom instance geometry form [profile, bias, silhouette]; overrides shape", tags: ["instance"] },
-      iRes:         { kind: "vec", dsl: ["i_res"], note: "custom instance geometry resolution [rings, segments, twist]; overrides shape", tags: ["instance"] },
-      rotationUnit: { kind: "enum", dsl: ["rot_unit"], enum: "rotationUnit", note: "how rotation values are interpreted" },
-      coordDom:     { kind: "enum", dsl: ["coord_dom"], enum: "coordDom", note: "how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1)" },
+      color:        { kind: "expr", dsl: ["color", "col"], note: "per-element colour expression" },
+      displace:     { kind: "expr", dsl: ["displace", "disp"], note: "surface displacement expression", tags: ["surface"] },
+      position:     { kind: "expr", dsl: ["position", "pos"], note: "whole-formation position offset", tags: ["transform"] },
+      rotation:     { kind: "expr", dsl: ["rotation", "rot"], note: "whole-formation rotation", tags: ["transform"] },
+      scale:        { kind: "expr", dsl: ["scale", "scl"], note: "whole-formation scale", tags: ["transform"] },
+      iPos:         { kind: "expr", dsl: ["i_position", "i_pos"], note: "per-instance position expression", tags: ["instance"] },
+      iRot:         { kind: "expr", dsl: ["i_rotation", "i_rot"], note: "per-instance rotation expression", tags: ["instance"] },
+      iScl:         { kind: "expr", dsl: ["i_scale", "i_scl"], note: "per-instance scale expression", tags: ["instance"] },
+      iPiv:         { kind: "expr", dsl: ["i_pivot", "i_piv"], note: "per-instance pivot point (rotation/scale centre, in primitive-local space)", tags: ["instance"] },
+      iGeo:         { kind: "vec", dsl: ["i_geometry", "i_geo"], note: "custom instance geometry form [profile, bias, silhouette]; overrides shape", tags: ["instance"] },
+      iRes:         { kind: "vec", dsl: ["i_resolution", "i_res"], note: "custom instance geometry resolution [rings, segments, twist]; overrides shape", tags: ["instance"] },
+      rotationUnit: { kind: "enum", dsl: ["rotation_unit", "rot_unit"], enum: "rotationUnit", note: "how rotation values are interpreted" },
+      coordDom:     { kind: "enum", dsl: ["coord_domain", "coord_dom"], enum: "coordDom", note: "how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1)" },
       shade:        { kind: "enum", dsl: ["shade"], enum: "shade", note: "surface normal shading: FACE (faceted) or SMOOTH (interpolated)", tags: ["surface"] },
       sampleFilter: { kind: "enum", dsl: ["filter"], enum: "sampleFilter", note: "field-sampling filter for rendering: NEAREST or INTERP (bilinear)" },
       sample:       { kind: "enum", dsl: ["sample"], enum: "sample", note: "coordinate frame used for cross-field lookups" },
@@ -568,14 +567,14 @@ export const UTO_SCHEMA = deepFreeze({
    },
 
    viewport: {
-      position:     { kind: "vec", dsl: ["pos"], note: "camera position", tags: ["camera"] },
+      position:     { kind: "vec", dsl: ["position", "pos"], note: "camera position", tags: ["camera"] },
       target:       { kind: "vec", dsl: ["look"], note: "camera look-at point", tags: ["camera"] },
       up:           { kind: "vec", dsl: ["up"], note: "camera up vector", tags: ["camera"] },
-      projection:   { kind: "vec", dsl: ["proj"], note: "(near, far, fov); fov 0 = orthographic", tags: ["camera"] },
-      background:   { kind: "vec", dsl: ["bg"], note: "background colour", tags: ["shading"] },
+      projection:   { kind: "vec", dsl: ["projection", "proj"], note: "(near, far, fov); fov 0 = orthographic", tags: ["camera"] },
+      background:   { kind: "vec", dsl: ["background", "bg"], note: "background colour", tags: ["shading"] },
       diffuseColor: { kind: "vec", dsl: ["light"], note: "key/diffuse light colour", tags: ["shading"] },
       ambientColor: { kind: "vec", dsl: ["fill"], note: "ambient/fill light colour", tags: ["shading"] },
-      lightDir:     { kind: "vec", dsl: ["light_dir"], note: "directional light direction", tags: ["shading"] },
+      lightDir:     { kind: "vec", dsl: ["light_direction", "light_dir"], note: "directional light direction", tags: ["shading"] },
    },
 });
 
@@ -621,7 +620,7 @@ export const UTO_TRIGGERS = deepFreeze({
       run:   { phase: "immediate", target: "field", note: "resume a stopped field (clears its pause; does not itself advance it)" },
       stop:  { phase: "immediate", target: "field", note: "stop a field from advancing" },
       step:  { phase: "immediate", target: "field", note: "advance a field exactly one step on the next tick, even while stopped or off its rate beat; does not resume it" },
-      log:   { phase: "drain", note: "emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z] (one coordinate per axis of the field); with the key omitted (log(#A[0,0])) emits a plain text log.text event instead" },
+      emit:  { phase: "drain", note: "emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z] (one coordinate per axis of the field); with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead" },
       flush: { phase: "drain", note: "commit pending output rows and await writes; continue the run" },
       end:   { phase: "drain", note: "await output finalization and finish the batch; later actions do not run" },
       next:  { phase: "drain", note: "advance the next host-defined input configuration; next(name) advances only that binding" },

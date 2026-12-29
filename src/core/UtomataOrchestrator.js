@@ -12,12 +12,12 @@
 //
 // Owns the GPU device + queue + context, the registries (fields, formations,
 // viewports, triggers, uniforms), the Scheduler, the active renderer (VUtomata),
-// the UtoLogger, the UtoProfiler, and the full event emission machinery.
+// the UtoReader, the UtoProfiler, and the full event emission machinery.
 //
 // Built and held by the Utomata facade (`src/core/Utomata.js`). External app
 // code MUST NOT import or instantiate this class directly — the facade is the
 // public surface and the only stable API. Internal lib classes (Field,
-// FieldKernel, FieldRuntime, Formation, Scheduler, VUtomata, UtoLogger,
+// FieldKernel, FieldRuntime, Formation, Scheduler, VUtomata, UtoReader,
 // UtoProfiler) receive an orchestrator instance through their constructors
 // and call it "utomata" by convention (the name predates the facade split).
 //
@@ -43,7 +43,7 @@ import { DataStream, STREAM_KIND } from './DataStream.js';
 import { VUtomata } from '../render/VUtomata.js';
 import { VUport } from '../render/VUport.js';
 
-import { UtoLogger } from "./UtoLogger.js";
+import { UtoReader } from "./UtoReader.js";
 // [PROFILER]
 import { UtoProfiler, djb2Hex } from "./UtoProfiler.js";
 import { UtoBlobCodec } from "./UtoBlobCodec.js";
@@ -163,9 +163,9 @@ export class UtomataOrchestrator {
     this._uniformPacking = new Float32Array(UTO_PARAMETER_CAPACITY * 4);
     this._uniformDirtySlots = new Set();
     this._uniformBuffer = null;
-    this.outputChannels = new Map(); // keyed log bindings (see setLogBinding)
-    this._loggingEnabled = true; // when false, log()/emitLog warn once + no-op
-    this._loggingWarned = false; // one-shot guard so disabled logs don't spam
+    this.outputChannels = new Map(); // keyed outputs (see setOutput)
+    this._outputEnabled = true; // when false, emit()/emit warn once + no-op
+    this._outputWarned = false; // one-shot guard so disabled output don't spam
     this._inputEnabled = true; // when false, stream create/feed warn once + no-op
     this._inputWarned = false; // one-shot guard for disabled input streams
     this._seed = 0; // project RNG seed (u32); 0 = identity salt
@@ -192,11 +192,11 @@ export class UtomataOrchestrator {
     });
 
 
-    this.logger = null;
+    this.reader = null;
 
     // Single-cell field-value cache for triggers/viewports. Async, last-
     // available; refreshed once per tick by the scheduler. Separate from the
-    // (synchronous, multi-cell) batch logger — see FieldSampleCache.
+    // (synchronous, multi-cell) batch reader — see FieldSampleCache.
     this.fieldSampleCache = new FieldSampleCache(this);
 
     // [PROFILER] Always present, off by default. Enable with utomata.profiler.enable().
@@ -276,7 +276,7 @@ export class UtomataOrchestrator {
     this._watchDeviceLoss(device);
 
     this.ensureViewport(DEFAULT_VIEWPORT_NAME, { role: this.canvas ? "canvas" : "offscreen" });
-    this.logger = new UtoLogger(this);
+    this.reader = new UtoReader(this);
     this._installDefaultRenderer();
 
     if (!this._options.controls) this.renderer?.setControlsEnabled?.(false);
@@ -1112,14 +1112,14 @@ export class UtomataOrchestrator {
     // Encode simulation work FIRST.
     this.scheduler.step(encoder);
 
-    // Future logger/export hook:
-    // If a trigger queued logs during scheduler.step(), encode readback copies
+    // Future reader/export hook:
+    // If a trigger queued reads during scheduler.step(), encode readback copies
     // before the encoder is finished/submitted.
     if (
-      this.logger &&
-      typeof this.logger.encodePending === "function"
+      this.reader &&
+      typeof this.reader.encodePending === "function"
     ) {
-      await this.logger.encodePending(encoder, {
+      await this.reader.encodePending(encoder, {
         tick: this.scheduler.getTick?.() ?? this.scheduler.tick,
         mode: "manual",
       });
@@ -1136,13 +1136,13 @@ export class UtomataOrchestrator {
     }
 
     // Manual step does not necessarily need to block on GPU completion,
-    // but if you want logs/readbacks to resolve immediately, wait and flush.
+    // but if you want readbacks to resolve immediately, wait and flush.
     if (
-      this.logger &&
-      typeof this.logger.flush === "function"
+      this.reader &&
+      typeof this.reader.flush === "function"
     ) {
       await this.queue.onSubmittedWorkDone();
-      await this.logger.flush({
+      await this.reader.flush({
         tick: this.scheduler.getTick?.() ?? this.scheduler.tick,
         mode: "manual",
       });
@@ -1377,7 +1377,7 @@ export class UtomataOrchestrator {
   // =========================================================
   //
   // CRUD mirrors the field/formation/viewport surface (set/get/update/list/
-  // delete) plus a data-feed (setStreamData) that mirrors the logger's output
+  // delete) plus a data-feed (setStreamData) that mirrors the reader's output
   // channels. Streams are runtime resources that persist across compiles; the
   // compiler (later phase) resolves `<name>` to a registered stream.
 
@@ -2090,11 +2090,11 @@ export class UtomataOrchestrator {
 
 
   // =========================================================
-  // Output channels (log bindings)
+  // Output channels (bindings)
   // =========================================================
   //
-  // A log binding is a named output channel that the DSL refers to via
-  // log(#field, key). The lib owns readback + encoding + timing; the client
+  // An output is a named output channel that the DSL refers to via
+  // emit(#field, key). The lib owns readback + encoding + timing; the client
   // (app / CLI / page) owns what to do with the bytes, supplied as `onData`.
   // Stored in a Map keyed by name, mirroring fields / uniforms conventions.
   //
@@ -2104,9 +2104,9 @@ export class UtomataOrchestrator {
   //   ...rest  passed through to the encoder (mapping/min/max/normalized,
   //            targetKey for jsonl, sample defaults, etc.)
 
-  setLogBinding(key, options = {}) {
+  setOutput(key, options = {}) {
     if (typeof key !== "string" || !key) {
-      throw new Error(`[Utomata] log binding key must be a non-empty string, got ${typeof key}`);
+      throw new Error(`[Utomata] output key must be a non-empty string, got ${typeof key}`);
     }
 
     const { format = "PNG", onData, ...rest } = options || {};
@@ -2125,11 +2125,11 @@ export class UtomataOrchestrator {
     return this; // chaining
   }
 
-  getLogBinding(key) {
+  getOutput(key) {
     return this.outputChannels.get(key) ?? null;
   }
 
-  listLogBindings() {
+  listOutputs() {
     const out = [];
     for (const [key, ch] of this.outputChannels.entries()) {
       out.push({ key, format: ch.format, hasSink: !!ch.onData, version: ch.version });
@@ -2137,16 +2137,16 @@ export class UtomataOrchestrator {
     return out;
   }
 
-  deleteLogBinding(key) {
+  deleteOutput(key) {
     return this.outputChannels.delete(key);
   }
 
   /**
-   * Execute a log binding now: read back + encode `source` per the channel's
+   * Execute an output now: read back + encode `source` per the channel's
    * format, hand the payload to the channel's onData sink, and emit a
-   * lightweight `log.emit` system event. Called by the DSL log() firing (later)
+   * lightweight `output.emit` system event. Called by the DSL emit() firing (later)
    * and by clients/tests today. `runtimeOpts` overrides channel options (e.g.
-   * sample coords from log(#A[x,y], key)).
+   * sample coords from emit(#A[x,y], key)).
    *
    * @returns {Promise<object|null>} the encoded payload, or null on failure.
    */
@@ -2221,21 +2221,21 @@ export class UtomataOrchestrator {
   }
 
   /**
-   * Enable or disable the output logger (DSL log(), emitLog, log readback).
+   * Enable or disable output (DSL emit(), u.emit(), u.read()).
    * When disabled, those become a one-time console warning + no-op. For
    * pages with nowhere to put readback or file output.
    * @param {boolean} enabled
    * @returns {boolean} the new state
    */
-  setLoggingEnabled(enabled) {
-    this._loggingEnabled = !!enabled;
-    if (this._loggingEnabled) this._loggingWarned = false;
-    return this._loggingEnabled;
+  setOutputEnabled(enabled) {
+    this._outputEnabled = !!enabled;
+    if (this._outputEnabled) this._outputWarned = false;
+    return this._outputEnabled;
   }
 
-  /** Whether the output logger is enabled (default true). */
-  getLoggingEnabled() {
-    return this._loggingEnabled;
+  /** Whether output is enabled (default true). */
+  getOutputEnabled() {
+    return this._outputEnabled;
   }
 
   /** One-shot console warning when a disabled subsystem is used. */
@@ -2246,86 +2246,86 @@ export class UtomataOrchestrator {
   }
 
   /**
-   * Keyless diagnostic log: read `source` as text and emit it as a `log.text`
-   * system event. Backs DSL `log(#A[0,0])` (no output key) — the only log form
+   * Keyless diagnostic read: read `source` as text and emit it as an `output.text`
+   * system event. Backs DSL `emit(#A[0,0])` (no output key) — the only form
    * usable in an embedded player, since capsules carry no channel bindings.
    *
    * Emits ONLY the event; nothing is written to the console here. Hosts that
-   * want visible output subscribe to "log.text". Returns the payload, or null if logging is disabled
+   * want visible output subscribe to "output.text". Returns the payload, or null if output is disabled
    * or the read failed.
    *
    * With coords → a single cell's value. Without → a summary line only (dims,
-   * step, mode), never a whole-field dump: a keyless log is a diagnostic print,
+   * step, mode), never a whole-field dump: a keyless emit is a diagnostic print,
    * and full-field data belongs on a real output channel.
    *
    * @param {string} source  field ref, e.g. "#A"
    * @param {{x:number,y?:number,z?:number}|null} [coords]
    * @returns {Promise<object|null>}
    */
-  async emitLogText(source, coords = null, component = null) {
-    const [event] = await this.emitLogBatch([{ key: null, source, coords, component }]);
+  async emitText(source, coords = null, component = null) {
+    const [event] = await this.emitBatch([{ key: null, source, coords, component }]);
     return event;
   }
 
-  async emitLog(key, source, runtimeOpts = {}) {
-    if (!this._loggingEnabled) {
-      this._warnDisabled("Logging / output", "_loggingWarned");
+  async emit(key, source, runtimeOpts = {}) {
+    if (!this._outputEnabled) {
+      this._warnDisabled("Output", "_outputWarned");
       return null;
     }
 
     const job = this._logJob({ key, source, options: runtimeOpts });
     if (!job) return null;
 
-    this.logger ??= new UtoLogger(this);
-    const [result] = await this.logger.produceMany([job.request]);
-    return this._deliverLog(job, result);
+    this.reader ??= new UtoReader(this);
+    const [result] = await this.reader.produceMany([job.request]);
+    return this._deliverOutput(job, result);
   }
 
   /**
-   * Several logs in ONE GPU round trip: every read is recorded into one
+   * Several reads in ONE GPU round trip: every read is recorded into one
    * encoder, submitted once, and the buffers are mapped together. Delivery
    * then runs in the given order, exactly as one-at-a-time calls would:
-   * each keyed entry's onData is awaited, then its `log.emit` event, before
-   * the next entry's. Used by the scheduler for the consecutive log()s of a
+   * each keyed entry's onData is awaited, then its `output.emit` event, before
+   * the next entry's. Used by the scheduler for the consecutive emit()s of a
    * trigger.
    *
    * What batching changes: every read happens before the first onData. So
-   * an onData that changes a binding (or a field) cannot affect a later log
+   * an onData that changes a binding (or a field) cannot affect a later read
    * of the same batch — it reads the state as it was when the batch began,
    * which is also the state the trigger fired on.
    *
    * Entry: { key, source, coords?, component?, options? }. key null → a
-   * keyless `log.text` read. Returns one result per entry: the enriched
+   * keyless `output.text` read. Returns one result per entry: the enriched
    * payload (or an array of them, one per plane, for a whole volume), the
-   * log.text event, or null (logging disabled, unknown binding or field).
+   * output.text event, or null (output disabled, unknown binding or field).
    *
    * @param {Array<object>} entries
    * @returns {Promise<Array<object|object[]|null>>}
    */
-  async emitLogBatch(entries) {
-    if (!this._loggingEnabled) {
-      this._warnDisabled("Logging / output", "_loggingWarned");
+  async emitBatch(entries) {
+    if (!this._outputEnabled) {
+      this._warnDisabled("Output", "_outputWarned");
       return entries.map(() => null);
     }
 
-    this.logger ??= new UtoLogger(this);
+    this.reader ??= new UtoReader(this);
 
     const jobs = entries.map((entry) => this._logJob(entry));
     const live = jobs.filter(Boolean);
-    const results = await this.logger.produceMany(live.map((job) => job.request));
+    const results = await this.reader.produceMany(live.map((job) => job.request));
     live.forEach((job, i) => { job.result = results[i]; });
 
     const out = [];
     for (const job of jobs) {
-      out.push(job ? await this._deliverLog(job, job.result) : null);
+      out.push(job ? await this._deliverOutput(job, job.result) : null);
     }
     return out;
   }
 
-  /** Resolve one log entry into a read request (null: unknown binding). */
+  /** Resolve one entry into a read request (null: unknown binding). */
   _logJob({ key = null, source, coords = null, component = null, options = null }) {
-    // A keyless log without coordinates is a summary line, not a whole read.
-    const fromCoords = key == null && !coords ? {} : logCoordsOptions(coords);
+    // A keyless emit without coordinates is a summary line, not a whole read.
+    const fromCoords = key == null && !coords ? {} : emitCoordsOptions(coords);
     const opts = { ...(options ?? fromCoords) };
     if (component) opts.component = component;
 
@@ -2335,7 +2335,7 @@ export class UtomataOrchestrator {
 
     const ch = this.outputChannels.get(key);
     if (!ch) {
-      console.warn(`[Utomata] emitLog: unknown log binding "${key}"`);
+      console.warn(`[Utomata] emit: unknown output "${key}"`);
       return null;
     }
 
@@ -2347,11 +2347,11 @@ export class UtomataOrchestrator {
     };
   }
 
-  /** Hand a read result to its sink: onData + log.emit, or a log.text event. */
-  async _deliverLog(job, result) {
+  /** Hand a read result to its sink: onData + output.emit, or a output.text event. */
+  async _deliverOutput(job, result) {
     if (!result) return null;
 
-    // globalStep = the scheduler's tick at log time (monotonic across field
+    // globalStep = the scheduler's tick at read time (monotonic across field
     // resets), so clients can name outputs by global step instead of the
     // field's own step (which resets). Matches the trigger global-step value.
     const globalStep = this.scheduler?.tick ?? null;
@@ -2363,7 +2363,7 @@ export class UtomataOrchestrator {
       const at = coords ? [coords.x, coords.y, coords.z].filter((v) => v !== undefined).join(",") : "";
       const dims = [payload.width, payload.height, payload.depth > 1 ? payload.depth : null].filter((v) => v != null).join("x");
 
-      // Preformatted so every host renders a keyless log identically.
+      // Preformatted so every host renders a keyless emit identically.
       const text = coords
         ? `#${payload.field}[${at}]${component ? `.${component}` : ""} step ${payload.step} → ${formatCellValue(values)}`
         : `#${payload.field} ${dims} ${payload.mode} step ${payload.step}`;
@@ -2377,7 +2377,7 @@ export class UtomataOrchestrator {
         globalStep,
       };
 
-      this._emitSystemEvent?.("log.text", event, { source: "Utomata.emitLogText" });
+      this._emitSystemEvent?.("output.text", event, { source: "Utomata.emitText" });
       return event;
     }
 
@@ -2399,7 +2399,7 @@ export class UtomataOrchestrator {
       // Lightweight signal for observers (no heavy data on the event).
       const signal = { key: ch.key, format: ch.format, field: enriched.field, step: enriched.step };
       if (enriched.z != null) signal.z = enriched.z;
-      this._emitSystemEvent?.("log.emit", signal, { source: "Utomata.emitLog" });
+      this._emitSystemEvent?.("output.emit", signal, { source: "Utomata.emit" });
 
       delivered.push(enriched);
     }
@@ -2474,23 +2474,23 @@ export class UtomataOrchestrator {
   // =========================================================
 
 
-  async log(source, encoding = "TXT", options = {}) {
-    if (!this._loggingEnabled) {
-      this._warnDisabled("Logging / output", "_loggingWarned");
+  async read(source, encoding = "TXT", options = {}) {
+    if (!this._outputEnabled) {
+      this._warnDisabled("Output", "_outputWarned");
       return null;
     }
 
-    if (!this.logger) {
-      this.logger = new UtoLogger(this);
+    if (!this.reader) {
+      this.reader = new UtoReader(this);
     }
 
-    return await this.logger.log(source, encoding, options);
+    return await this.reader.read(source, encoding, options);
   }
 
   /**
    * One-shot export thumbnail: render the CURRENT canvas viewport into the
    * internal #thumbnail field (256x256x1, injected with the system defaults,
-   * never scheduler-stepped) and return the logger's PNG payload
+   * never scheduler-stepped) and return the reader's PNG payload
    * ({ blob, ... }) without downloading. Pure orchestration of existing
    * machinery:
    *
@@ -2502,18 +2502,18 @@ export class UtomataOrchestrator {
    *      live field. The only capture-specific twist: getViewportForLookup
    *      is instance-shadowed for the duration so the kernel's `^default`
    *      resolves to the requested viewport.
-   *   3. Read back through the normal logger PNG path (download:false).
+   *   3. Read back through the normal reader PNG path (download:false).
    *
    *   (Two dead ends, do not revisit: swapping kernel.viewportSampleNames —
    *   defeated by the bind-group cache; and raw _encodeKernelOnce — no
-   *   publish, and a step-0 dispatch executes the SET frame, so the logger
+   *   publish, and a step-0 dispatch executes the SET frame, so the reader
    *   images an unpublished/black state.)
    *
    * @param {string|null} viewportName  viewport to capture; defaults to the
    *                                    renderer's current canvas viewport.
-   * @param {object} options            extra UtoLogger PNG options.
-   * @returns {Promise<{ blob: Blob }|null>} logger payload, or null if the
-   *          thumbnail field is unavailable (e.g. logging disabled).
+   * @param {object} options            extra UtoReader PNG options.
+   * @returns {Promise<{ blob: Blob }|null>} reader payload, or null if the
+   *          thumbnail field is unavailable (e.g. output disabled).
    */
   async captureThumbnail(viewportName = null, options = {}) {
     const field = this.getField?.(THUMBNAIL_FIELD_NAME);
@@ -2540,7 +2540,7 @@ export class UtomataOrchestrator {
     // step accounting) followed by FieldRuntime.commitStep (ping-pong swap +
     // present publish + step uniform). Nothing hand-rolled: earlier versions
     // re-implemented the dispatch and produced black images twice over —
-    // no publish (logger reads the published side), and a step-0 dispatch
+    // no publish (reader reads the published side), and a step-0 dispatch
     // (WGSL executes the SET frame when sim.step == 0, not the run program).
     const runtime = field._runtime;
 
@@ -2589,7 +2589,7 @@ export class UtomataOrchestrator {
       delete this.getViewportForLookup;
     }
 
-    return await this.log(`#${THUMBNAIL_FIELD_NAME}`, "PNG", {
+    return await this.read(`#${THUMBNAIL_FIELD_NAME}`, "PNG", {
       download: false,
       print: false,
       ...options,
@@ -2978,13 +2978,6 @@ export class UtomataOrchestrator {
   }
 
 
-  requestLog(request, context = {}) {
-    return this.logger?.request?.(request, context);
-  }
-
-  flushLogs() {
-    return this.logger?.flush?.() ?? Promise.resolve();
-  }
 }
 
 
@@ -3016,16 +3009,16 @@ export async function requestUtomataDevice({ adapter = null, powerPreference } =
   return a.requestDevice(utomataDeviceDescriptor(a));
 }
 
-// --- Keyless log formatting -------------------------------------------------
-// Render a sampled cell ([r,g,b,a]) for a `log.text` line. Trailing alpha is
+// --- Keyless emit formatting -------------------------------------------------
+// Render a sampled cell ([r,g,b,a]) for a `output.text` line. Trailing alpha is
 // dropped when it is the opaque default, so the common RGB case reads clean.
 // Values are fixed to 4 decimals: enough to see a simulation move, short
-// enough that a per-tick log stays scannable.
+// enough that a per-tick read stays scannable.
 /**
- * Read options for DSL log() coordinates: a cell at [x], [x, y] or [x, y, z]
+ * Read options for DSL emit() coordinates: a cell at [x], [x, y] or [x, y, z]
  * (normalized, like every coordinate in the language), or the whole field.
  */
-function logCoordsOptions(coords) {
+function emitCoordsOptions(coords) {
   if (!coords) return { fullField: true };
   const opts = { x: coords.x, normalized: true };
   if (coords.y !== undefined) opts.y = coords.y;

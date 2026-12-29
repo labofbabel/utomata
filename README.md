@@ -55,7 +55,7 @@ u.compile(`
   run = max(eql(&V8, 3), eql(&V9, 3));
 }
 
-~vis{ col = #GOL;}
+~vis{ color = #GOL;}
 
 `, { set: true });
 

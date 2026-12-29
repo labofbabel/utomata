@@ -88,7 +88,7 @@ is what live coding wants. Compile problems are reported, never thrown: see
 error keeps its last good version running.
 
 For offline work, `runBatch({ ticks })` advances the simulation as fast as
-possible with no rendering, and resolves when done. DSL `log()`, `flush()`,
+possible with no rendering, and resolves when done. DSL `emit()`, `flush()`,
 `end()` and `next()` run only in batch runs.
 
 ## The clock
@@ -166,7 +166,7 @@ the same for `Formation`, `Viewport` (plus `ensureViewport`) and `Trigger`
 `getSchedulerReport()`, `getRendererReport()` and `getRuntimeInfo()` return
 plain objects for status displays.
 
-**Switches for exported scenes**: `setLoggingEnabled`, `setInputEnabled` and
+**Switches for exported scenes**: `setOutputEnabled`, `setInputEnabled` and
 `setBatchEnabled` (each with a `get…`) turn off output, inputs and batch runs
 where a scene has nothing to deliver them to. Off means a one-time warning and
 a no-op.
@@ -228,50 +228,50 @@ canvas-less instance or after `enableRendering(false)`.
 
 | Form | Reads | Goes to |
 |---|---|---|
-| `log(#A, key)` | the whole field | binding `key`'s `onData` |
-| `log(#A[x, y], key)` | one cell | binding `key`'s `onData` |
-| `log(#A[x, y])` (no key) | one cell | a `log.text` event |
-| `u.emitLog(key, "#A", opts)` | as `opts` say | binding `key`'s `onData` |
-| `u.emitLogText("#A", { x, y })` | one cell (no coords: a summary) | a `log.text` event; works in realtime too |
+| `emit(#A, key)` | the whole field | output `key`'s `onData` |
+| `emit(#A[x, y], key)` | one cell | output `key`'s `onData` |
+| `emit(#A[x, y])` (no key) | one cell | an `output.text` event |
+| `u.emit(key, "#A", opts)` | as `opts` say | output `key`'s `onData` |
+| `u.emitText("#A", { x, y })` | one cell (no coords: a summary) | an `output.text` event; works in realtime too |
 
-DSL `log()` runs only in batch runs (`runBatch`), after the tick's GPU work
-settles. In realtime it is ignored, with a one-time warning. Keyless `log()`
-needs no binding, so it is the form that works anywhere.
+DSL `emit()` runs only in batch runs (`runBatch`), after the tick's GPU work
+settles. In realtime it is ignored, with a one-time warning. Keyless `emit()`
+needs no output, so it is the form that works anywhere.
 
-A binding is registered by the host:
+An output is registered by the host:
 
 ```js
-u.setLogBinding("frames", { format: "PNG", onData: async (payload) => { … } });
+u.setOutput("frames", { format: "PNG", onData: async (payload) => { … } });
 ```
 
 `format` is `PNG`, `RAW`, `TXT` or `JSONL` (a TXT payload; the host writes the
-line). Any other option on the binding (`mapping`, `min`, `max`, `z`,
-`coordSpace`, `filename`, …) is passed to every read through it; `emitLog`'s
-`opts` override them per call. `getLogBinding`, `listLogBindings` and
-`deleteLogBinding` manage the registry.
+line). Any other option on it (`mapping`, `min`, `max`, `z`,
+`coordSpace`, `filename`, …) is passed to every read through it; `u.emit`'s
+`opts` override them per call. `getOutput`, `listOutputs` and
+`deleteOutput` manage the registry.
 
 ### Coordinates
 
-On every axis, **x, y and z are positions in the field's `coord_dom`** (UNIT:
+On every axis, **x, y and z are positions in the field's `coord_domain`** (UNIT:
 0..1, SIGNED: -1..1), wrapped or clamped by its `bound`, exactly like
 coordinates in the language. With `coordSpace: "texel"` (host option) they are
 texel indices instead, clamped to the field.
 
-| Field | `log()` coordinates |
+| Field | `emit()` coordinates |
 |---|---|
 | 3D (depth > 1) | `[x, y, z]` |
 | 2D | `[x, y]` |
 | a single row (height 1) | `[x]` or `[x, y]` |
 
 A host passing `z` for a field that is not 3D gets an error, never a silent
-read of plane 0. A component, `log(#A[x, y].x, key)`, needs a TXT or JSONL
-binding.
+read of plane 0. A component, `emit(#A[x, y].x, key)`, needs a TXT or JSONL
+output.
 
 ### Payloads
 
 Every payload carries `field, width, height, depth, mode, scale, domain,
 step`; `z` on one plane of a 3D field; and `key, format, source, globalStep`
-when it comes through `emitLog`.
+when it comes through an output.
 
 | Format | Adds |
 |---|---|
@@ -289,7 +289,7 @@ A whole read of a 3D field delivers **planes**, each as its own payload with
 `z` set:
 
 - **no `z`**: every plane, in one GPU copy. `onData` is called once per plane,
-  in z order; `emitLog` returns the array. Default filenames carry the plane:
+  in z order; `u.emit` returns the array. Default filenames carry the plane:
   `A_000120_z003.png`.
 - **`z` given**: the one plane through that coordinate. `{ z: 0.5 }` is the
   middle plane (UNIT); `{ z: 3, coordSpace: "texel" }` is plane 3.
@@ -300,19 +300,19 @@ A cell read of a 3D field (`[x, y, z]`) is one payload whose sample carries
 ### Batching
 
 A read is one buffer, its copies, one submit and one `mapAsync`.
-**Consecutive `log()`s in a trigger share one round trip**: every read in the
+**Consecutive `emit()`s in a trigger share one round trip**: every read in the
 run happens first, then the payloads reach `onData` in source order, each
-awaited before the next. So an `onData` cannot affect a later `log()` in the
+awaited before the next. So an `onData` cannot affect a later `emit()` in the
 same run: all of them read the state the trigger fired on. Hosts batch their
-own reads with `u.emitLogBatch([{ key, source, coords?, component?, options? }, …])`.
+own reads with `u.emitBatch([{ key, source, coords?, component?, options? }, …])`.
 
 ### Failures
 
 - A copy that fails GPU validation throws (`readback failed: …`) instead of
   returning zeros. Readback buffers are freed either way.
 - An `onData` that throws rejects the run.
-- `u.log(source, encoding, opts)` and `u.logger` give direct access to the
-  reader, outside bindings.
+- `u.read(source, encoding, opts)` and `u.reader` give direct access to the
+  reader, without an output.
 
 ## Sketch capsules
 
@@ -356,6 +356,8 @@ patchProgram(source, {
 
 - Keys are names with their sigil; values are expressions as text. Comments and
   layout are not part of the JSON.
+- Property names are spelled as in the source. `patchProgram` finds a property
+  by either spelling (`position` or `pos`) and leaves the source's as it is.
 - `patchProgram` returns the source with only those parts changed. The rest
   stays as written, comments included; a comment on the last line of something
   removed goes with it. New definitions go after the last of their kind.
@@ -373,7 +375,7 @@ Three channels, matched by **exact event name**:
 
 | Method | Channel |
 |---|---|
-| `onSystemEvent(name, cb)` | compile, structure, diagnostics, logging, scheduler, profiler |
+| `onSystemEvent(name, cb)` | compile, structure, diagnostics, output, scheduler, profiler |
 | `onRendererEvent(name, cb)` | viewport and camera state |
 | `onFrameEvent(name, cb)` | per-frame timing; `onFpsUpdate(cb)` is `onFrameEvent("frame.fps", cb)` |
 
@@ -404,9 +406,9 @@ to the host.
 | `gpu.deviceLost` | `{ reason, message, owned }` | the clock has stopped; the engine never recreates a device |
 | `gpu.limitExceeded` | `{ kind, severity, label, message, requested, limit }` | a texture or buffer is larger than this GPU allows; expect it to fail |
 | `blob.staleExport` / `blob.noProgram` | `{ message }` | exporting a capsule while the program has errors (the last valid one is exported) or before any valid program |
-| `log.emit` | `{ key, format, field, step, z? }` | after a binding's `onData` resolves; the bytes go to `onData`, not here |
-| `log.text` | `{ text, field, coords, value, step, globalStep }` | keyless `log()`; `text` is preformatted |
-| `log.flush` / `log.end` | `{ tick }` | DSL `flush()` / `end()`; the scheduler awaits listeners. Batch only |
+| `output.emit` | `{ key, format, field, step, z? }` | after an output's `onData` resolves; the bytes go to `onData`, not here |
+| `output.text` | `{ text, field, coords, value, step, globalStep }` | keyless `emit()`; `text` is preformatted |
+| `output.flush` / `output.end` | `{ tick }` | DSL `flush()` / `end()`; the scheduler awaits listeners. Batch only |
 | `input.next` | `{ key, tick }` | DSL `next()` when no `setInputNextHandler` is set. Batch only |
 | `scheduler.halted` / `.resumed` | `{ reason, tick }` | |
 | `scheduler.set` | scheduler report | the global reset; the only event that zeroes the clock |

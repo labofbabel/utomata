@@ -40,7 +40,7 @@ $offset = (0.0, 0.0, 0.0);
 &n1 = LATT.RECT.QUINTIC[&p]{ <expr> };
 &n2 = LATT.RECT.QUINTIC[mlt(&p, 2.0)]{ <expr> };
 &n3 = LATT.RECT.QUINTIC[mlt(&p, 4.0)]{ <expr> };
-#H { dim = (256,256,1); val_dom = REAL; run = add(&n1, mlt(&n2, 0.5), mlt(&n3, 0.25)); }`;
+#H { dim = (256,256,1); value_domain = REAL; run = add(&n1, mlt(&n2, 0.5), mlt(&n3, 0.25)); }`;
 const sourceFor = (expr) => TEMPLATE.replaceAll("<expr>", expr);
 
 const PRESETS = ["dot(R,D)", "sub(0.4, abs(dot(R,D)))", "mlt(dot(R,D), 1.6)", "div(flr(mlt(dot(R,D), 6)), 6)", "sin(mlt(dot(R,D), 5))", "mlt(dot(R,D), dot(R,R))"];

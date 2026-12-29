@@ -65,7 +65,7 @@ ok(formatProgram(SRC) ===
 
 // --- trigger predicates: keep comparison operators intact ---
 {
-   const trigger = "@save(#A.step % 10 == 0){ log(#A, frames); }";
+   const trigger = "@save(#A.step % 10 == 0){ emit(#A, frames); }";
    const pretty = formatProgram(trigger);
    ok(pretty.includes("#A.step%10==0"), "trigger equality operator stays intact");
    ok(!pretty.includes("= ="), "trigger equality is not split by assignment spacing");

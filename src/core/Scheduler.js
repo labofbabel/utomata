@@ -47,12 +47,12 @@ export class Scheduler {
     this.triggerEnabled = new Map();
     this.triggerActive = new Map();
 
-    // DSL log()/flush()/end() actions, enqueued during trigger eval and drained
+    // DSL emit()/flush()/end() actions, enqueued during trigger eval and drained
     // after the tick's GPU work completes (so readbacks see settled state).
     // Batch/offline only for now (drained in runOffline).
-    this._pendingLogActions = [];
+    this._pendingDrainActions = [];
     this._offline = false;
-    this._warnedRealtimeLog = false;
+    this._warnedRealtimeDrain = false;
 
     // Verbs that parsed as valid but have no dispatch arm here. Warned once
     // each, so a declared-but-unwired action verb can never fail silently
@@ -599,23 +599,23 @@ export class Scheduler {
 
     // BATCH / offline: defer EVERY action to the post-sync drain so they run in
     // SOURCE ORDER on settled GPU state. This is essential when a trigger mixes
-    // a readback with a state change — e.g. `log(#A, frame); set(#A);` — the log
-    // must capture the evolved step BEFORE set() resets it. (See _drainLogActions.)
+    // a readback with a state change — e.g. `emit(#A, frame); set(#A);` — the read
+    // must capture the evolved step BEFORE set() resets it. (See _drainActions.)
     if (this._offline) {
-      this._pendingLogActions.push(action);
+      this._pendingDrainActions.push(action);
       return;
     }
 
-    // REALTIME: there is no post-submit drain here, so log/flush/end/next/halt
+    // REALTIME: there is no post-submit drain here, so emit/flush/end/next/halt
     // can't run correctly — drop them with a one-time notice. set/run/stop
     // execute immediately (the live-coding behaviour), into the tick encoder.
     const verb = action.verb;
-    if (verb === "log" || verb === "flush" || verb === "end" || verb === "next" || verb === "halt") {
-      if (!this._warnedRealtimeLog) {
+    if (verb === "emit" || verb === "flush" || verb === "end" || verb === "next" || verb === "halt") {
+      if (!this._warnedRealtimeDrain) {
         console.warn(
-          "[Scheduler] DSL log()/flush()/end()/next()/halt() run only in batch/offline mode (runBatch); ignored in realtime."
+          "[Scheduler] DSL emit()/flush()/end()/next()/halt() run only in batch/offline mode (runBatch); ignored in realtime."
         );
-        this._warnedRealtimeLog = true;
+        this._warnedRealtimeDrain = true;
       }
       return;
     }
@@ -637,38 +637,38 @@ export class Scheduler {
   /**
    * Drain queued trigger actions IN SOURCE ORDER, on settled GPU state. Called
    * by runOffline after the tick's GPU sync.
-   *   log   → utomata.emitLog (awaited readback of the current state), or
-   *           utomata.emitLogText → "log.text" event when no output key given
-   *   flush → emits "log.flush"
+   *   emit  → utomata.emit (awaited readback of the current state), or
+   *           utomata.emitText → "output.text" event when no output key given
+   *   flush → emits "output.flush"
    *   next  → emits "input.next"
    *   halt  → halt()
-   *   end   → emits "log.end" (returns ended=true)
+   *   end   → emits "output.end" (returns ended=true)
    *   set/run/stop → field command, self-managed encoder (no tick encoder here)
-   * Order matters: a log() before a set() in the same trigger reads the evolved
+   * Order matters: a emit() before a set() in the same trigger reads the evolved
    * state first, then set() resets. Returns true if an end() was seen.
    */
-  async _drainLogActions() {
-    if (this._pendingLogActions.length === 0) return false;
+  async _drainActions() {
+    if (this._pendingDrainActions.length === 0) return false;
 
-    const queue = this._pendingLogActions;
-    this._pendingLogActions = [];
+    const queue = this._pendingDrainActions;
+    this._pendingDrainActions = [];
 
     const u = this.utomata;
     let ended = false;
 
     for (let i = 0; i < queue.length; i++) {
       const a = queue[i];
-      if (a.verb === "log") {
-        // Consecutive log()s read the same settled state, so they share ONE
-        // GPU round trip (emitLogBatch). Delivery stays in source order. The
-        // run stops at the first non-log action: a set()/next() between two
-        // logs changes what the second one must see.
+      if (a.verb === "emit") {
+        // Consecutive emit()s read the same settled state, so they share ONE
+        // GPU round trip (emitBatch). Delivery stays in source order. The
+        // run stops at the first non-emit action: a set()/next() between two
+        // reads changes what the second one must see.
         let j = i;
-        while (j + 1 < queue.length && queue[j + 1].verb === "log") j++;
-        await this._emitLogRun(queue.slice(i, j + 1));
+        while (j + 1 < queue.length && queue[j + 1].verb === "emit") j++;
+        await this._emitRun(queue.slice(i, j + 1));
         i = j;
       } else if (a.verb === "flush") {
-        await this._emitSystemAsync("log.flush", { tick: this.tick });
+        await this._emitSystemAsync("output.flush", { tick: this.tick });
       } else if (a.verb === "next") {
         // Prefer the awaitable app hook so the recompile commits IN ORDER,
         // before later drain actions (e.g. a following set()) and before the
@@ -682,14 +682,14 @@ export class Scheduler {
         // Stops the clock; the offline loop breaks on the next iteration.
         this.halt("dsl");
       } else if (a.verb === "end") {
-        await this._emitSystemAsync("log.end", { tick: this.tick });
+        await this._emitSystemAsync("output.end", { tick: this.tick });
         ended = true;
         break; // end() is terminal; later actions must not start another run.
       } else if (a.verb === "set" || a.verb === "run" || a.verb === "stop" || a.verb === "step") {
         // Field commands, in source order. Pass NO encoder so each self-manages
         // its own command buffer (the tick encoder is already submitted). A
-        // set() here runs AFTER any preceding log() in the same trigger, so the
-        // log captured the pre-reset (evolved) state.
+        // set() here runs AFTER any preceding emit() in the same trigger, so the
+        // read captured the pre-reset (evolved) state.
         //
         // step() needs no encoder at all: it only arms a flag that the NEXT
         // tick's encodeSimulationTick consumes (see Field.stepOnce).
@@ -711,12 +711,12 @@ export class Scheduler {
   }
 
   /**
-   * Deliver a run of consecutive log() actions. Keyed → the binding's onData
+   * Deliver a run of consecutive emit() actions. Keyed → the binding's onData
    * (with coords a single cell, without the whole field); keyless → a
-   * "log.text" event, which needs no registered channel, so it works in an
+   * "output.text" event, which needs no registered channel, so it works in an
    * embedded player where capsules carry no channel bindings.
    */
-  async _emitLogRun(actions) {
+  async _emitRun(actions) {
     const u = this.utomata;
     const entries = actions.map((a) => ({
       key: a.channel ?? null,
@@ -725,23 +725,23 @@ export class Scheduler {
       component: a.component ?? null,
     }));
 
-    if (typeof u.emitLogBatch === "function") {
-      await u.emitLogBatch(entries);
+    if (typeof u.emitBatch === "function") {
+      await u.emitBatch(entries);
       return;
     }
 
-    // Hosts without the batch path: one round trip per log, same order.
+    // Hosts without the batch path: one round trip per read, same order.
     for (const e of entries) {
       if (e.key == null) {
-        if (typeof u.emitLogText === "function") await u.emitLogText(e.source, e.coords, e.component);
-      } else if (typeof u.emitLog === "function") {
+        if (typeof u.emitText === "function") await u.emitText(e.source, e.coords, e.component);
+      } else if (typeof u.emit === "function") {
         const opts = e.coords
           ? { x: e.coords.x, y: e.coords.y, z: e.coords.z, normalized: true }
           : { fullField: true };
         if (opts.y === undefined) delete opts.y;
         if (opts.z === undefined) delete opts.z;
         if (e.component) opts.component = e.component;
-        await u.emitLog(e.key, e.source, opts);
+        await u.emit(e.key, e.source, opts);
       }
     }
   }
@@ -759,7 +759,7 @@ export class Scheduler {
 
     console.warn(
       `[Scheduler] Trigger action "${key}" is declared in the lexicon but has no dispatch arm; ignored. ` +
-      `This is a library bug — the verb needs wiring in Scheduler.executeTriggerAction/_drainLogActions.`
+      `This is a library bug — the verb needs wiring in Scheduler.executeTriggerAction/_drainActions.`
     );
   }
 
@@ -838,7 +838,7 @@ export class Scheduler {
     await u?.whenBaselineReady?.();
 
     this.running = true;
-    this._offline = true; // enables DSL log/flush/end enqueue + drain
+    this._offline = true; // enables DSL emit/flush/end enqueue + drain
 
     // Start a fresh run clean: clear any stale halt left by a prior run's
     // halt()/next() that wasn't matched by a resume(). Mid-run halts still set
@@ -864,7 +864,7 @@ export class Scheduler {
       }
 
       // Wall-clock safety: end early if the run has exceeded its timeout.
-      // (Pending log actions are already drained at each enqueuing tick's
+      // (Pending emit actions are already drained at each enqueuing tick's
       // sync, so nothing is lost by returning here.)
       if (_timeoutMs > 0 && Date.now() - _startMs > _timeoutMs) {
         this._offline = false;
@@ -900,14 +900,14 @@ export class Scheduler {
         });
       }
 
-      // 3) Future logger/export hook:
-      // Triggered log requests should have been queued during this.step().
+      // 3) Future reader/export hook:
+      // Triggered read requests should have been queued during this.step().
       // They must encode GPU readback copies BEFORE the encoder is submitted.
       if (
-        u.logger &&
-        typeof u.logger.encodePending === "function"
+        u.reader &&
+        typeof u.reader.encodePending === "function"
       ) {
-        await u.logger.encodePending(encoder, {
+        await u.reader.encodePending(encoder, {
           tick: this.tick,
           captureIndex,
           mode: "offline",
@@ -946,28 +946,28 @@ export class Scheduler {
       // whole point of fast batch. Readbacks/captures still get a valid sync.
       const isLastTick = i === ticks - 1;
       const periodicSync = awaitEvery > 0 && (i + 1) % awaitEvery === 0;
-      const hasPendingLogs = this._pendingLogActions.length > 0;
+      const hasPendingActions = this._pendingDrainActions.length > 0;
 
-      if (shouldCapture || periodicSync || isLastTick || hasPendingLogs) {
+      if (shouldCapture || periodicSync || isLastTick || hasPendingActions) {
         await u.device.queue.onSubmittedWorkDone();
 
         // Safe point after submitted work has completed.
         u._collectRetiredFields?.();
 
-        // Flush logger/export readbacks after GPU completion.
+        // Flush reader/export readbacks after GPU completion.
         if (
-          u.logger &&
-          typeof u.logger.flush === "function"
+          u.reader &&
+          typeof u.reader.flush === "function"
         ) {
-          await u.logger.flush({
+          await u.reader.flush({
             tick: this.tick,
             captureIndex,
             mode: "offline",
           });
         }
 
-        // Drain DSL log/flush/end actions on settled GPU state. end() halts.
-        const ended = await this._drainLogActions();
+        // Drain DSL emit/flush/end actions on settled GPU state. end() halts.
+        const ended = await this._drainActions();
         if (ended) {
           this._offline = false;
           this.stop(); // halt the scheduler completely

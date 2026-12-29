@@ -8,7 +8,7 @@
 
 // core/UtoBlobCodec.js
 // ============================================================================
-// The blob codec — a first-class Utomata member (peer of logger/profiler),
+// The blob codec — a first-class Utomata member (peer of reader/profiler),
 // surfaced on the facade as utomata.encodeBlob() / utomata.decodeBlob().
 //
 // This file is the SINGLE home of the sketch codec: the pure format/hash/

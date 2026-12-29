@@ -10,7 +10,7 @@
 // ============================================================================
 // Minimal RGBA8 PNG encoder with no DOM dependency. Needs only
 // CompressionStream + Blob/Response, which browsers (main thread and
-// workers), Deno and Node 18+ all provide. UtoLogger prefers the platform's
+// workers), Deno and Node 18+ all provide. UtoReader prefers the platform's
 // own encoder (a 2D canvas) when one exists and falls back to this, so
 // canvas-less hosts — workers, Deno, Node — still get PNG frames.
 //

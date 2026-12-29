@@ -110,8 +110,11 @@ const note = (s) =>
 const propsOf = (entity, kinds) =>
    byCat("property").filter((s) => s.meta.entity === entity && kinds.includes(s.meta.kind));
 
+// The full name leads; the short one is named once, after the description.
+const shortName = (s) => (s.dsl.length > 1 ? ` *(short: ${s.dsl.slice(1).map(code).join(", ")})*` : "");
+
 function valueTable(entity, kinds, heading, blurb) {
-   const rows = propsOf(entity, kinds).map((s) => [code(s.dsl[0] ?? s.internal), nonEnumDefault(s.meta), note(s)]);
+   const rows = propsOf(entity, kinds).map((s) => [code(s.dsl[0] ?? s.internal), nonEnumDefault(s.meta), note(s) + shortName(s)]);
    if (!rows.length) return;
    push(`### ${heading}`);
    blank();
@@ -136,7 +139,7 @@ function modeTables(entity, heading, blurb) {
    for (const s of enums) {
       push(`#### ${code(s.dsl[0] ?? s.internal)}`);
       blank();
-      push(note(s));
+      push(note(s) + shortName(s));
       blank();
       table(["Value", "Description"], (ENUM_VALUES[s.meta.enum] ?? []).map((v) =>
          [code(v.spelling) + (v.isDefault ? " *(default)*" : ""), v.note]));
@@ -276,7 +279,7 @@ table(["Name", "Role", "Description"], builtinsScope("formation").map(builtinRow
 // ===== Viewports =====
 push("## Viewports");
 blank();
-push("Declared inside a `^viewport { … }` block. `proj` is `(near, far, fov)`; a fov of `0` selects orthographic projection, nonzero selects perspective.");
+push("Declared inside a `^viewport { … }` block. `projection` is `(near, far, fov)`; a fov of `0` selects orthographic projection, nonzero selects perspective.");
 blank();
 propertySections("viewport", "Viewport", "`^viewport { … }`");
 

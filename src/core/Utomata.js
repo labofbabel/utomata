@@ -35,7 +35,7 @@
 //     compile, diagnostics), renderer (camera/viewport), frame (per-frame
 //     ticks/renders/fps).
 //
-//   - Public diagnostic surfaces (`logger`, `profiler`) are exposed as
+//   - Public diagnostic surfaces (`reader`, `profiler`) are exposed as
 //     properties because they have their own rich APIs that hosts use
 //     directly. Everything else is methods.
 //
@@ -117,7 +117,7 @@ export class Utomata {
   // ===========================================================================
 
   /**
-   * Initialize the GPU device, canvas context, default viewport, logger, and
+   * Initialize the GPU device, canvas context, default viewport, reader, and
    * renderer. Must be awaited before any other call.
    *
    * @returns {Promise<object>} runtime info describing what was set up.
@@ -306,7 +306,7 @@ export class Utomata {
   /**
    * Encode and submit one simulation tick worth of work, then return. Useful
    * for batch tools and manual frame-by-frame stepping. Awaits GPU completion
-   * if the logger is present.
+   * if the reader is present.
    *
    * @returns {Promise<boolean>} true if the step was submitted successfully.
    */
@@ -497,7 +497,7 @@ export class Utomata {
   // ===========================================================================
   // Input streams (registry) — images / webcam / OSC, sampled like read-only
   // fields. CRUD mirrors fields; setStreamData feeds data (the input dual of
-  // the output logger).
+  // output).
   // ===========================================================================
 
   /** Create or replace an input stream. opts: { kind, format, size }. */
@@ -656,35 +656,35 @@ export class Utomata {
   /** Delete a uniform by name. */
   deleteUniform(name) { return this._core.deleteUniform(name); }
 
-  // ---- Output channels (log bindings) --------------------------------------
+  // ---- Output channels (bindings) --------------------------------------
 
   /**
-   * Register (or update) a named output channel that DSL `log(#field, key)`
+   * Register (or update) a named output channel that DSL `emit(#field, key)`
    * targets. The lib owns readback + encoding; the client owns the bytes via
    * the `onData` callback (so the same API serves an app, a CLI, or a page).
    *
-   * @param {string} key  channel name used in log(#field, key)
+   * @param {string} key  channel name used in emit(#field, key)
    * @param {object} options
    * @param {"PNG"|"TXT"|"RAW"|"JSONL"} [options.format="PNG"] encode format
    * @param {(payload:object)=>void|Promise<void>} [options.onData] data sink
    * @param {object} [options.*] passed to the encoder (mapping/min/max/sample…)
    * @returns {Utomata}
    */
-  setLogBinding(key, options = {}) { this._core.setLogBinding(key, options); return this; }
+  setOutput(key, options = {}) { this._core.setOutput(key, options); return this; }
 
-  /** Get a log binding record by key (or null). */
-  getLogBinding(key) { return this._core.getLogBinding(key); }
+  /** Get an output record by key (or null). */
+  getOutput(key) { return this._core.getOutput(key); }
 
-  /** All log bindings as `[{ key, format, hasSink, version }]`. */
-  listLogBindings() { return this._core.listLogBindings(); }
+  /** All outputs as `[{ key, format, hasSink, version }]`. */
+  listOutputs() { return this._core.listOutputs(); }
 
-  /** Delete a log binding by key. */
-  deleteLogBinding(key) { return this._core.deleteLogBinding(key); }
+  /** Delete an output by key. */
+  deleteOutput(key) { return this._core.deleteOutput(key); }
 
   /**
-   * Execute a log binding now: read `source`, encode per the channel format,
-   * and deliver to its onData sink. Mainly invoked by DSL log() firing; exposed
-   * for clients/tests to drive logging directly.
+   * Execute an output now: read `source`, encode per the channel format,
+   * and deliver to its onData sink. Mainly invoked by DSL emit() firing; exposed
+   * for clients/tests to drive output directly.
    *
    * @param {string} key     channel name
    * @param {string} source  field ref, e.g. "#A"
@@ -692,30 +692,30 @@ export class Utomata {
    * @returns {Promise<object|object[]|null>} the encoded payload; for a whole
    *   read of a 3D field, an array of payloads, one per plane (numbered by z)
    */
-  emitLog(key, source, runtimeOpts = {}) { return this._core.emitLog(key, source, runtimeOpts); }
+  emit(key, source, runtimeOpts = {}) { return this._core.emit(key, source, runtimeOpts); }
 
   /**
-   * Keyless diagnostic log: read `source` as text and emit it as a `log.text`
-   * system event. Backs DSL `log(#A[0,0])` (no output key), which needs no
-   * registered channel — the only log form usable in an embedded player.
-   * Emits the event only; subscribe via onSystemEvent("log.text", cb) to
+   * Keyless diagnostic read: read `source` as text and emit it as an `output.text`
+   * system event. Backs DSL `emit(#A[0,0])` (no output key), which needs no
+   * registered channel — the only form usable in an embedded player.
+   * Emits the event only; subscribe via onSystemEvent("output.text", cb) to
    * display it.
    *
    * @param {string} source  field ref, e.g. "#A"
    * @param {{x:number,y?:number,z?:number}|null} [coords] cell to sample; omit for a summary line
    * @returns {Promise<object|null>} { text, field, coords, value, step, globalStep }
    */
-  emitLogText(source, coords = null, component = null) { return this._core.emitLogText(source, coords, component); }
+  emitText(source, coords = null, component = null) { return this._core.emitText(source, coords, component); }
 
   /**
-   * Several logs in ONE GPU round trip, delivered in order. Each entry is
+   * Several reads in ONE GPU round trip, delivered in order. Each entry is
    * { key, source, coords?, component?, options? }; key null → a keyless
-   * log.text read. Every read happens before the first onData runs.
+   * output.text read. Every read happens before the first onData runs.
    *
    * @param {Array<object>} entries
    * @returns {Promise<Array<object|object[]|null>>} one result per entry
    */
-  emitLogBatch(entries) { return this._core.emitLogBatch(entries); }
+  emitBatch(entries) { return this._core.emitBatch(entries); }
 
   /** Await all in-flight field recompiles (so a new config is live before continuing). */
   whenCompiled() { return this._core.whenCompiled(); }
@@ -744,24 +744,24 @@ export class Utomata {
   getSeed() { return this._core.getSeed(); }
 
   // ===========================================================================
-  // Logging / readback
+  // Reading fields back
   // ===========================================================================
 
   /**
    * Read a field texture and emit it in the requested encoding. Pass-through
-   * to UtoLogger.
+   * to UtoReader.
    *
    * @param {string|Field} source - field name (with "#" prefix) or instance.
    * @param {"TXT"|"PNG"|"RAW"} [encoding]
    * @param {object} [options]
    */
-  log(source, encoding = "TXT", options = {}) {
-    return this._core.log(source, encoding, options);
+  read(source, encoding = "TXT", options = {}) {
+    return this._core.read(source, encoding, options);
   }
 
   /**
    * One-shot export thumbnail: render the current canvas viewport (or a named
-   * one) into the internal #thumbnail field and return the logger's PNG
+   * one) into the internal #thumbnail field and return the reader's PNG
    * payload ({ blob, ... }) without downloading. Pass-through to
    * UtomataOrchestrator.captureThumbnail.
    *
@@ -773,18 +773,18 @@ export class Utomata {
   }
 
   /**
-   * Enable or disable the output logger. When disabled, DSL `log()`, `emitLog`,
-   * and `log()` readback become a one-time console warning + no-op. Intended for
+   * Enable or disable output. When disabled, DSL `emit()`, `u.emit()`
+   * and `u.read()` become a one-time console warning + no-op. Intended for
    * exported scenes, where readback/file output has no host to land in.
    * Rendering and simulation are unaffected.
    *
    * @param {boolean} enabled
    * @returns {boolean} the new state
    */
-  setLoggingEnabled(enabled) { return this._core.setLoggingEnabled(enabled); }
+  setOutputEnabled(enabled) { return this._core.setOutputEnabled(enabled); }
 
-  /** Whether the output logger is enabled (default true). */
-  getLoggingEnabled() { return this._core.getLoggingEnabled(); }
+  /** Whether output is enabled (default true). */
+  getOutputEnabled() { return this._core.getOutputEnabled(); }
 
   /**
    * Enable or disable input streams (image/webcam/OSC). When disabled, stream
@@ -812,8 +812,8 @@ export class Utomata {
   /** Whether offline batch running is enabled (default true). */
   getBatchEnabled() { return this._core.scheduler?.getBatchEnabled?.() ?? false; }
 
-  /** The UtoLogger instance. Exposed so apps can call its full API directly. */
-  get logger() { return this._core.logger; }
+  /** The UtoReader instance. Exposed so apps can call its full API directly. */
+  get reader() { return this._core.reader; }
 
   // ===========================================================================
   // Profiling

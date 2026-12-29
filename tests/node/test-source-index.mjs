@@ -45,7 +45,7 @@ const source = `$time = 1;
 }
 
 @tick(step % 2 == 0) {
-  log(#A);
+  emit(#A);
 }
 `;
 

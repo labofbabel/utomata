@@ -28,7 +28,7 @@ import { Utomata } from "utomata";
 const logEl = document.getElementById("log");
 const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
 
-// x = height, y = velocity. val_dom = REAL lets values go negative.
+// x = height, y = velocity. value_domain = REAL lets values go negative.
 // $stone = (x, y, strength), set by the page.
 const SOURCE = `
 $stone = (0.0, 0.0, 0.0);
@@ -37,7 +37,7 @@ $stone = (0.0, 0.0, 0.0);
 &hit = mlt($stone.z, lrg(0.02, dst(C, ($stone.x, $stone.y, 0.0))));
 #W {
   dim = (256,256,1);
-  val_dom = REAL;
+  value_domain = REAL;
   set = (0.0);
   run = (add(#.x, &vel, &hit), &vel, 0.0);
 }`;

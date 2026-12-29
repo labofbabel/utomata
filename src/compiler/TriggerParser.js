@@ -434,24 +434,27 @@ class TriggerParser {
             continue;
          }
 
-         // Logging action: log(#field[, [x,y]], key).
-         if (verb === "log") {
-            let logAction = this.#parseLogArgs(c, errors);
+         // Output action: emit(#field[, [x,y]], key).
+         // Its old name, log, parses the same way to give one clear error.
+         if (verb === "emit" || verb === "log") {
+            let emitAction = this.#parseEmitArgs(c, errors);
 
             if (!c.consume(')')) {
-               errors.push(`Expected ")" closing "log(...)"`);
-               logAction = null;
+               errors.push(`Expected ")" closing "emit(...)"`);
+               emitAction = null;
                c.skipUntilOneOf([';', '\n', '}']);
             }
 
             this.#consumeActionEnd(c, errors, warnings, verb);
 
             if (!this.validActions.has(verb)) {
-               errors.push(`Unknown action verb "log" — action skipped`);
+               errors.push(verb === "log"
+                  ? `log(...) in a trigger is now emit(...) — action skipped`
+                  : `Unknown action verb "emit" — action skipped`);
                continue;
             }
 
-            if (logAction) actions.push(logAction);
+            if (emitAction) actions.push(emitAction);
             continue;
          }
 
@@ -554,7 +557,7 @@ class TriggerParser {
    // field references
    // ---------------------------------------------------------------------
 
-   // Lenient statement terminator (shared by flush/end/log branches). Mirrors
+   // Lenient statement terminator (shared by flush/end/emit branches). Mirrors
    // the inline ";" recovery used by the generic action path.
    #consumeActionEnd(c, errors, warnings, verb) {
       if (!c.consume(';')) {
@@ -571,32 +574,32 @@ class TriggerParser {
       c.skipWhitespace();
    }
 
-   // log(#field[x,y][.x|.y|.z][, key]). Returns the action node
-   // { verb:"log", field, coords:{x,y?,z?}|null, channel:string|null, component? } or null.
+   // emit(#field[x,y][.x|.y|.z][, key]). Returns the action node
+   // { verb:"emit", field, coords:{x,y?,z?}|null, channel:string|null, component? } or null.
    //
    // The channel key is OPTIONAL. With a key, the read is delivered to that
    // output channel (a host concern; the parser only checks the key is a
    // plain identifier). Without one, `channel` is null and the read goes to the
-   // host as a `log.text` event: a keyless diagnostic print that needs no
+   // host as a `output.text` event: a keyless diagnostic print that needs no
    // channel registered, which is the only form usable in an embedded player
    // (capsules carry no output-channel bindings).
-   #parseLogArgs(c, errors) {
+   #parseEmitArgs(c, errors) {
       const ref = this.#parseFieldRef(c);
 
       if (!ref) {
-         errors.push(`log(...) expects a field reference first, e.g. log(#A, key)`);
+         errors.push(`emit(...) expects a field reference first, e.g. emit(#A, key)`);
          c.skipUntil(')');
          return null;
       }
 
       if (ref.property) {
-         errors.push(`log component sampling requires coordinates, e.g. log(#A[0,0].x, key)`);
+         errors.push(`emit component sampling requires coordinates, e.g. emit(#A[0,0].x, key)`);
          c.skipUntil(')');
          return null;
       }
 
       if (!this.validFields.has(ref.field)) {
-         errors.push(`Unknown field "${ref.field}" in log(...) — action skipped`);
+         errors.push(`Unknown field "${ref.field}" in emit(...) — action skipped`);
          c.skipUntil(')');
          return null;
       }
@@ -620,33 +623,33 @@ class TriggerParser {
       if (c.consume('.')) {
          component = c.readIdent();
          if (!coords || !['x', 'y', 'z'].includes(component)) {
-            errors.push(`log sample component must be .x, .y, or .z after the coordinates`);
+            errors.push(`emit sample component must be .x, .y, or .z after the coordinates`);
             c.skipUntil(')');
             return null;
          }
       }
       const selection = component ? { component } : {};
 
-      // No key → keyless diagnostic log (channel null). `log(#A[0,0])`.
+      // No key → keyless diagnostic read (channel null). `emit(#A[0,0])`.
       c.skipWhitespace();
       if (!c.consume(',')) {
          if (!c.peekIs(')')) {
-            errors.push(`Expected an output-channel comma or closing ")" after log target`);
+            errors.push(`Expected an output-channel comma or closing ")" after the emit target`);
             c.skipUntil(')');
             return null;
          }
-         return { verb: "log", field: ref.field, coords, channel: null, ...selection };
+         return { verb: "emit", field: ref.field, coords, channel: null, ...selection };
       }
 
       const channel = c.readIdent();
 
       if (!channel) {
-         errors.push(`log(...) output key must be an identifier, e.g. log(#A, frames) — or omit it for a plain text log`);
+         errors.push(`emit(...) output key must be an identifier, e.g. emit(#A, frames) — or omit it for plain text`);
          c.skipUntil(')');
          return null;
       }
 
-      return { verb: "log", field: ref.field, coords, channel, ...selection };
+      return { verb: "emit", field: ref.field, coords, channel, ...selection };
    }
 
    // [x], [x, y] or [x, y, z] sample coords: one number per axis of the

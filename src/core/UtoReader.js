@@ -6,7 +6,7 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
-// UtoLogger.js
+// UtoReader.js
 //
 // Reads field state back from the GPU and encodes it (TXT/JSONL, RAW, PNG).
 //
@@ -17,8 +17,8 @@
 //   execute record every plan's copies, submit once, map every buffer
 //   encode  decode the bytes and build the payload(s)
 //
-// produceMany() is that pipeline; produce() and log() are produceMany() with
-// one request. The scheduler hands it all the log()s of one trigger at once.
+// produceMany() is that pipeline; produce() and emit() are produceMany() with
+// one request. The scheduler hands it all the emit()s of one trigger at once.
 //
 // Coordinates follow one rule on every axis: x, y and z are positions in the
 // field's coordDom (normalized), or texel indices with normalized:false /
@@ -35,7 +35,7 @@ import { UTO_DEFAULTS } from '../lang/UtoDefaults.js';
 // One texel per 256-byte row: copyTextureToBuffer needs bytesPerRow % 256 == 0.
 const CELL_STRIDE = 256;
 
-export class UtoLogger {
+export class UtoReader {
    constructor(utomata) {
       this.utomata = utomata;
       this.device = utomata.device;
@@ -51,7 +51,7 @@ export class UtoLogger {
     * (download:true, print:false). A volume read as whole planes returns an
     * array of payloads, one per plane; everything else returns one payload.
     */
-   async log(source, encoding = "TXT", options = {}) {
+   async read(source, encoding = "TXT", options = {}) {
       const [result] = await this.produceMany([{ source, format: encoding, options }]);
       for (const payload of [result].flat()) {
          if (payload) this._present(payload, options);
@@ -63,8 +63,8 @@ export class UtoLogger {
     * Read back + encode a field WITHOUT downloading or console-printing.
     * Returns the encoder payload: { blob, ... } for PNG, { bytes, values, ... }
     * for RAW, { samples, ... } for TXT, or an array of those (one per plane)
-    * for a whole read of a volume. Used by output-channel log bindings
-    * (UtomataOrchestrator.emitLog), where the client owns what to do with the
+    * for a whole read of a volume. Used by outputs
+    * (UtomataOrchestrator.emit), where the client owns what to do with the
     * bytes. JSONL maps to the TXT/sample path; the client serializes the line.
     *
     * @param {string} source  field ref, e.g. "#A"
@@ -132,22 +132,22 @@ export class UtoLogger {
       const fmt = String(format || "TXT").toUpperCase();
       const enc = { JSONL: "TXT", TEXT: "TXT", IMG: "PNG", IMAGE: "PNG", BIN: "RAW", BINARY: "RAW" }[fmt] ?? fmt;
       if (!["TXT", "PNG", "RAW"].includes(enc)) {
-         throw new Error(`[UtoLogger] unsupported format "${format}"`);
+         throw new Error(`[UtoReader] unsupported format "${format}"`);
       }
 
       const field = this._getFieldFromSource(source);
       if (!field) {
-         console.warn(`[UtoLogger] field not found for source:`, source);
+         console.warn(`[UtoReader] field not found for source:`, source);
          return null;
       }
 
       const component = options.component;
       if (component != null) {
          if (enc !== "TXT") {
-            throw new Error("Single-component logs require a text or JSONL output channel");
+            throw new Error("Reading one component requires a TXT or JSONL output");
          }
          if (!["x", "y", "z"].includes(component) || options.fullField || options.x == null || options.y == null) {
-            throw new Error("Single-component logs require a sampled cell and .x, .y, or .z");
+            throw new Error("Reading one component requires a sampled cell and .x, .y, or .z");
          }
       }
 
@@ -166,7 +166,7 @@ export class UtoLogger {
 
       const zGiven = options.z != null || (Array.isArray(options.cells) && options.cells.some((c) => Array.isArray(c) && c.length > 2));
       if (zGiven && !target.is3D) {
-         throw new Error(`[UtoLogger] #${field.name} is not 3D: give no z coordinate`);
+         throw new Error(`[UtoReader] #${field.name} is not 3D: give no z coordinate`);
       }
 
       const plan = { field, target, kind };
@@ -204,10 +204,10 @@ export class UtoLogger {
       const scoped = typeof device.pushErrorScope === "function";
       if (scoped) device.pushErrorScope("validation");
 
-      const encoder = device.createCommandEncoder({ label: "UtoLogger/readback" });
+      const encoder = device.createCommandEncoder({ label: "UtoReader/readback" });
       for (const plan of plans) {
          plan.buffer = device.createBuffer({
-            label: `UtoLogger/readback/${plan.field.name}`,
+            label: `UtoReader/readback/${plan.field.name}`,
             size: plan.bufferSize,
             usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
          });
@@ -227,7 +227,7 @@ export class UtoLogger {
          const failed = settled.find((s) => s.status === "rejected");
          if (failed) throw failed.reason;
          const gpuError = settled[0].value;
-         if (gpuError) throw new Error(`[UtoLogger] readback failed: ${gpuError.message}`);
+         if (gpuError) throw new Error(`[UtoReader] readback failed: ${gpuError.message}`);
          for (const plan of plans) {
             plan.padded = new Uint8Array(plan.buffer.getMappedRange().slice(0));
          }
@@ -357,9 +357,9 @@ export class UtoLogger {
          });
       }
 
-      // Whole-field logging (log(#A, key) with no coords): a 2D array of
+      // Whole-field reads (emit(#A, key) with no coords): a 2D array of
       // per-cell [r,g,b] values. Intended for small diagnostic fields like
-      // histograms; large fields are logged but warned about.
+      // histograms; large fields are read but warned about.
       if (options.fullField) {
          payload.field2D = this.fieldReadToArray(read);
       }
@@ -397,7 +397,7 @@ export class UtoLogger {
       };
    }
 
-   /** The default log() side effects: optional download + console print. */
+   /** The default emit() side effects: optional download + console print. */
    _present(payload, options) {
       if (options.download) {
          if (payload.kind === "binary") {
@@ -417,20 +417,20 @@ export class UtoLogger {
          if (shown.values) shown.values = `[${shown.values.length} values]`;
          if (shown.blob) shown.blob = `[Blob ${shown.blob.size} bytes]`;
          if (shown.imageData) shown.imageData = `[ImageData ${shown.imageData.width}x${shown.imageData.height}]`;
-         console.log(`[UtoLogger] ${payload.encoding} #${payload.field}`, shown);
+         console.log(`[UtoReader] ${payload.encoding} #${payload.field}`, shown);
       }
    }
 
    _getFieldReadTarget(field, options = {}) {
       if (!field || typeof field.getTexture !== "function") {
-         console.warn(`[UtoLogger] invalid field`);
+         console.warn(`[UtoReader] invalid field`);
          return null;
       }
 
       const texture = field.getTexture();
 
       if (!texture) {
-         console.warn(`[UtoLogger] field "${field.name}" has no texture`);
+         console.warn(`[UtoReader] field "${field.name}" has no texture`);
          return null;
       }
 
@@ -440,7 +440,7 @@ export class UtoLogger {
       const depth = is3D ? Number(field.size[2]) : 1;
 
       if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) {
-         console.warn(`[UtoLogger] invalid field dimensions for "${field.name}"`, {
+         console.warn(`[UtoReader] invalid field dimensions for "${field.name}"`, {
             width,
             height,
          });
@@ -493,7 +493,7 @@ export class UtoLogger {
     * convention; alpha dropped). INT values are divided by scale back to the
     * float-equivalent. Row order matches sampleFieldRead (domain order, no
     * flip). Guardrail: warns past FULL_FIELD_WARN_CELLS but still complies —
-    * full-field logging is meant for small diagnostic fields (e.g. histograms).
+    * full-field text is meant for small diagnostic fields (e.g. histograms).
     */
    fieldReadToArray(read) {
       const FULL_FIELD_WARN_CELLS = 1024;
@@ -501,9 +501,9 @@ export class UtoLogger {
 
       if (cellCount > FULL_FIELD_WARN_CELLS) {
          console.warn(
-            `[UtoLogger] full-field log of "${read.field?.name ?? "?"}" is ${read.width}×${read.height} ` +
-            `(${cellCount} cells) — large for JSON. Full-field logging is intended for small ` +
-            `diagnostic fields (e.g. histograms). Logging anyway.`
+            `[UtoReader] full-field text of "${read.field?.name ?? "?"}" is ${read.width}×${read.height} ` +
+            `(${cellCount} cells) — large for JSON. Full-field text is intended for small ` +
+            `diagnostic fields (e.g. histograms). Reading it anyway.`
          );
       }
 
@@ -627,7 +627,7 @@ export class UtoLogger {
 
       const ctx = canvas.getContext("2d");
       if (!ctx) {
-         throw new Error(`[UtoLogger] could not create 2D canvas context`);
+         throw new Error(`[UtoReader] could not create 2D canvas context`);
       }
 
       ctx.putImageData(imageData, 0, 0);
@@ -635,7 +635,7 @@ export class UtoLogger {
       return await new Promise((resolve, reject) => {
          canvas.toBlob((blob) => {
             if (!blob) {
-               reject(new Error(`[UtoLogger] canvas.toBlob returned null`));
+               reject(new Error(`[UtoReader] canvas.toBlob returned null`));
                return;
             }
 
@@ -646,7 +646,7 @@ export class UtoLogger {
 
    downloadBlob(blob, filename = "utomata-export.bin") {
       if (typeof document === "undefined") {
-         console.warn(`[UtoLogger] no document to download "${filename}" from; use { download: false } and handle the returned blob.`);
+         console.warn(`[UtoReader] no document to download "${filename}" from; use { download: false } and handle the returned blob.`);
          return;
       }
       const url = URL.createObjectURL(blob);

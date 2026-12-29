@@ -39,7 +39,7 @@ const SOURCE = `
 &jump = lrg(rand(step).x, 0.996);
 #P {
   dim = (128,128,1);
-  val_dom = REAL;
+  value_domain = REAL;
   set = rand(1, 2, 3);
   run = (
     mix(frc(add(#.x, mlt(cos(&ang), 0.0015))), rand(add(step, 11)).x, &jump),

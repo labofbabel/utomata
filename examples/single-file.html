@@ -25,7 +25,7 @@ const log = (m, c = "") => { const d = document.createElement("div"); d.classNam
 const SOURCE = `
 &n4 = div(add(#(-1,0), #(1,0), #(0,-1), #(0,1)), 4.0);
 #A { dim = (256,256,1); set = (C.x, C.y, 0.0); run = frc(add(mix(#, &n4, 0.5), (0.004, 0.0025, 0.006))); }
-~screen { dim = (256,256,1); col = #A; }`;
+~screen { dim = (256,256,1); color = #A; }`;
 
 try {
   // A dynamic import, so a missing build shows up here instead of failing silently.

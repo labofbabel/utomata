@@ -52,12 +52,29 @@ for (const [kind, e] of Object.entries(UTO.enums)) {
       );
    }
 }
+// A property has its full name first, and may have one short name.
+const SHORT = {
+   field: { stateDom: ["value_domain", "val_dom"], coordDom: ["coord_domain", "coord_dom"] },
+   formation: {
+      color: ["color", "col"], displace: ["displace", "disp"], position: ["position", "pos"],
+      rotation: ["rotation", "rot"], scale: ["scale", "scl"], rotationUnit: ["rotation_unit", "rot_unit"],
+      coordDom: ["coord_domain", "coord_dom"], iPos: ["i_position", "i_pos"], iRot: ["i_rotation", "i_rot"],
+      iScl: ["i_scale", "i_scl"], iPiv: ["i_pivot", "i_piv"], iGeo: ["i_geometry", "i_geo"], iRes: ["i_resolution", "i_res"],
+   },
+   viewport: {
+      position: ["position", "pos"], projection: ["projection", "proj"],
+      background: ["background", "bg"], lightDir: ["light_direction", "light_dir"],
+   },
+};
 for (const entity of ENTITIES) {
+   const taken = new Set();
    for (const [prop, spec] of Object.entries(UTO.schema[entity])) {
-      assert.equal(
-         (spec.dsl || []).length, 1,
-         `prop ${entity}.${prop} must have exactly one dsl spelling, got ${JSON.stringify(spec.dsl)}`
-      );
+      if (SHORT[entity][prop]) assert.deepEqual([...spec.dsl], SHORT[entity][prop], `${entity}.${prop}`);
+      else assert.equal((spec.dsl || []).length, 1, `prop ${entity}.${prop} must have one spelling, got ${JSON.stringify(spec.dsl)}`);
+      for (const name of spec.dsl) {
+         assert.ok(!taken.has(name), `${entity}: "${name}" names two properties`);
+         taken.add(name);
+      }
    }
 }
 
@@ -68,18 +85,19 @@ for (const entity of ENTITIES) {
 // Authored DSL spelling resolves to its internal name.
 for (const entity of ENTITIES) {
    for (const [internal, spec] of Object.entries(UTO.schema[entity])) {
-      const dsl = spec.dsl[0];
-      assert.equal(
-         resolvePropName(entity, dsl), internal,
-         `resolvePropName(${entity}, "${dsl}") should be "${internal}"`
-      );
+      for (const dsl of spec.dsl) {
+         assert.equal(
+            resolvePropName(entity, dsl), internal,
+            `resolvePropName(${entity}, "${dsl}") should be "${internal}"`
+         );
+      }
    }
 }
 
 // Internal names are NOT authorable (unless the internal name IS the dsl spelling).
 for (const entity of ENTITIES) {
    for (const [internal, spec] of Object.entries(UTO.schema[entity])) {
-      if (spec.dsl[0] !== internal) {
+      if (!spec.dsl.includes(internal)) {
          assert.equal(
             resolvePropName(entity, internal), null,
             `internal name "${internal}" must NOT be authorable in ${entity}`

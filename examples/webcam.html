@@ -37,7 +37,7 @@ $fade = (0.08, 0.0, 0.0);
 #trail  { dim = (160,120,1); run = mix(#, #cam, $fade.x); }
 #motion { dim = (160,120,1); run = lrg(len(sub(#cam, #trail)), 0.12); }
 #view   { dim = (160,120,1); run = mix(mlt(#cam, 0.35), (1.0, 0.85, 0.2), #motion.x); }
-~screen { dim = (160,120,1); col = #view; }`;
+~screen { dim = (160,120,1); color = #view; }`;
 
 const startBtn = document.getElementById("start");
 const stopBtn = document.getElementById("stop");
