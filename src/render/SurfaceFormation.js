@@ -111,8 +111,9 @@ export class SurfaceFormation {
     const device = this.device;
     if (!device) throw new Error("SurfaceFormation: device not set yet.");
 
-    const rows = Math.max(1, this.size[0] | 0);
-    const cols = Math.max(1, this.size[1] | 0);
+    // dim is (x, y): x columns, y rows.
+    const cols = Math.max(1, this.size[0] | 0);
+    const rows = Math.max(1, this.size[1] | 0);
 
     const vertexCount = (rows + 1) * (cols + 1);
     const vertexStride = 5;

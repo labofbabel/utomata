@@ -283,8 +283,8 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
       // axis. Surface uv steps 1/cols in u and 1/rows in v (mirrors
       // _ensureGeometry and SMOOTH's duLit); z steps one stratum when
       // layered. null z = one layer (a DEST dz stays in it).
-      const stepRows = Math.max(1, (this.formationSize?.[0] ?? 1) | 0);
-      const stepCols = Math.max(1, (this.formationSize?.[1] ?? 1) | 0);
+      const stepCols = Math.max(1, (this.formationSize?.[0] ?? 1) | 0);
+      const stepRows = Math.max(1, (this.formationSize?.[1] ?? 1) | 0);
       this._cellSteps = {
          x: 1 / stepCols,
          y: 1 / stepRows,
@@ -1359,8 +1359,8 @@ var<uniform> utoParams : UtoParameters;
       // normal. The mesh uv spacing (1/cols in u, 1/rows in v) is a compile-time
       // constant, baked in as the normal central-difference step.
       const smooth = (this.program?.shade ?? UTO_DEFAULTS.formation.shade) === "SMOOTH";
-      const rows = Math.max(2, Number(this.formationSize?.[0] ?? 1) | 0);
-      const cols = Math.max(2, Number(this.formationSize?.[1] ?? 1) | 0);
+      const cols = Math.max(2, Number(this.formationSize?.[0] ?? 1) | 0);
+      const rows = Math.max(2, Number(this.formationSize?.[1] ?? 1) | 0);
       const duLit = (1 / cols).toPrecision(8); // u step = 1/cols
       const dvLit = (1 / rows).toPrecision(8); // v step = 1/rows
 

@@ -82,6 +82,42 @@ export default async function formations({ check }) {
          "LATT.CUBE still uses z", failed);
    }
 
+   // A surface's dim is (x, y), as in a field: these need 16 divisions along
+   // one axis and one along the other, or their curve is a straight line.
+   {
+      const wave = "mlt(0.6, sin(mlt(4, ";
+      const along = {
+         x: `displace = (C.x, add(mlt(C.y, 0.3), ${wave}C.x)))), 0);`,
+         y: `displace = (add(mlt(C.x, 0.3), ${wave}C.y)))), C.y, 0);`,
+      };
+      const cells = "#A { dim = (4, 2); value_domain = REAL; set = rand(1, 2, 3); }";
+      const pairs = [
+         ["dim = (16, 1) divides a surface along x", `~s { dim = (16, 1); ${along.x} }`, `~s { dim = (16, 16); ${along.x} }`],
+         ["dim = (1, 16) divides a surface along y", `~s { dim = (1, 16); ${along.y} }`, `~s { dim = (16, 16); ${along.y} }`],
+         ["sample = DEST steps one division along x", `${cells}\n~s { dim = (4, 2); sample = DEST; color = #A(1, 0); }`, `${cells}\n~s { dim = (4, 2); color = #A(1, 0); }`],
+         ["sample = DEST steps one division along y", `${cells}\n~s { dim = (4, 2); sample = DEST; color = #A(0, 1); }`, `${cells}\n~s { dim = (4, 2); color = #A(0, 1); }`],
+      ];
+      const view = "^v { light = 0; fill = 1; background = (0, 0, 1); }\n#img { dim = (48, 48); value_domain = UNIT; run = ^v; }";
+      const draw = async (source) => {
+         const all = (img) => Array.from({ length: 48 * 48 }, (_, i) => img.at(i % 48, Math.floor(i / 48)).map((v) => Math.round(v * 255)).join());
+         const { fields, rejected } = await runSketch(`${source}\n${view}`, {
+            ticks: 4, read: ["img"], until: (f) => f.img && all(f.img).some((p) => p !== "0,0,255"),
+         });
+         if (rejected.img || rejected.s) throw new Error((rejected.img ?? rejected.s)[0]);
+         return all(fields.img);
+      };
+      for (const [label, a, b] of pairs) {
+         try {
+            const [got, want] = [await draw(a), await draw(b)];
+            const wrong = got.filter((p, i) => p !== want[i]).length;
+            // The diagonals of the quads differ, so a pixel on the edge may too.
+            check(want.some((p) => p !== "0,0,255") && wrong <= 12, label, `${wrong} pixels differ`);
+         } catch (err) {
+            check(false, label, String(err?.message ?? err).slice(0, 400));
+         }
+      }
+   }
+
    for (const c of CASES) {
       const px = c.px ?? [4, 4];
       let got = null, detail = "";

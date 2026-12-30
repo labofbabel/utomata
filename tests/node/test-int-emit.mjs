@@ -1228,15 +1228,15 @@ const DEP_VOL = (depthVal = 8) => ({
    console.log("ok  formation rel lookup: single-sheet dz from the middle plane");
 
    // sample = DEST: offsets step the FORMATION's own lattice cells instead.
-   // Asymmetric dims prove the axis mapping: dim = (16 rows, 8 cols) ->
-   // x steps 1/cols = 0.125, y steps 1/rows = 0.0625 (mirrors uv geometry).
+   // Asymmetric dims prove the axis mapping: dim = (16, 8) is 16
+   // columns and 8 rows, so x steps 1/16 = 0.0625 and y steps 1/8 = 0.125.
    const kd = WGSLFormationBackend.compileSurface({
       program: { uniforms: new Set(), fieldDeps: ["A"], sample: "DEST",
          slots: { displace: { ast: rel([scalar(1), scalar(2)]) } } },
       uniforms: [], uniformBindings: [], depDims: { A: [32, 32, 1] }, size: [16, 8, 1],
    });
-   assert.ok(kd.code.includes("round(1.0) * 0.12500000"), "DEST x offset steps one formation cell (1/cols)");
-   assert.ok(kd.code.includes("round(2.0) * 0.062500000"), "DEST y offset steps one formation cell (1/rows)");
+   assert.ok(kd.code.includes("round(1.0) * 0.062500000"), "DEST x offset steps one formation cell (1/cols)");
+   assert.ok(kd.code.includes("round(2.0) * 0.12500000"), "DEST y offset steps one formation cell (1/rows)");
    console.log("ok  formation rel lookup: DEST formation-cell steps");
 
    // DEST + strata: dz steps one SHEET. A single sheet is one layer, so dz

@@ -35,8 +35,8 @@ export default async function steps(report) {
    const onError = (e) => errors.push(e.error.message);
    device.addEventListener("uncapturederror", onError);
 
-   const engine = async (source) => {
-      const u = new Utomata({ device });
+   const engine = async (source, options = {}) => {
+      const u = new Utomata({ device, ...options });
       await u.init();
       const found = u.compile(source, { set: true }).errors;
       if (found.length) check("compiles", false, found[0].message);
@@ -115,6 +115,36 @@ export default async function steps(report) {
       const [step, value] = (await read(u, "V")).slice(4 * 36);
       check(`in a picture, fields written ${order}`, Math.abs(step - 4) < 0.05 && Math.abs(value - 4) < 0.05, `step ${step}, value ${value}`);
       u.destroy();
+   }
+
+   // A frame runs a step and then draws the canvas, with the same formations.
+   // What a field sees of them must not depend on the canvas being drawn.
+   for (const type of ["SURFACE", "INSTANCE"]) {
+      const seen = {};
+      for (const canvas of [false, true]) {
+         const u = await engine(`${cell("A", "run = step;")}
+~s { type = ${type}; dim = (4, 4); color = (div(step, 50), div(#A.step, 50), mlt(sub(step, #A[0, 0].x), 0.1)); }
+^cam { position = (0, 0, 2); background = 0; }
+#V { dim = (8, 8); value_domain = REAL; run = ^cam; }`, { clock: "manual" });
+         const target = device.createTexture({ size: [8, 8], format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+         const colorView = target.createView();
+         u._core.renderer = { render: (encoder) => u.getViewport("cam").render(encoder, 0, { colorView, targetWidth: 8, targetHeight: 8 }) };
+         u._core.renderEnabled = canvas;
+         u.play();
+         seen[canvas] = [];
+         for (let frame = 0; frame < 12; frame++) {
+            u.tick(frame * 1000 / 60 + 1);
+            await device.queue.onSubmittedWorkDone();
+            const at = u.getField("V").step;
+            seen[canvas].push(`${at}: ${(await read(u, "V")).slice(4 * 36, 4 * 36 + 3).map((v) => v.toFixed(3))}`);
+         }
+         u._core.renderer = null;
+         u.destroy();
+         target.destroy();
+      }
+      const [off, on] = [seen[false], seen[true]];
+      check(`${type}: a field sees the same with the canvas drawing`, new Set(on).size > 5 && on.join() === off.join(),
+         `canvas on: ${on.join(" | ")}\n  off: ${off.join(" | ")}`);
    }
 
    await device.queue.onSubmittedWorkDone();

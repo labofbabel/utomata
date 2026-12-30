@@ -904,6 +904,10 @@ export class UtomataOrchestrator {
 
     let rendered = false;
     if (this.renderEnabled && this.renderer && typeof this.renderer.render === "function") {
+      // A field that reads a viewport draws the same formations within the step,
+      // from the same uniform buffers, with the step before. Buffer writes land
+      // before a submitted encoder runs, so the step goes first, on its own.
+      if (ticksToRun > 0) submitAndRenew();
       // [PROFILER] render encode
       const __profRender = this.profiler?.start("frame.render");
       this.renderer.render(encoder, timeSeconds);

@@ -25,6 +25,12 @@ anything that can change how an existing sketch looks. Newest first.
 - Moving the camera by hand takes over from a `position`, `look` or `up` that has
   a uniform in it, as it does from written numbers. Resetting the view, or
   editing the viewport, gives it back to the code.
+- The `dim` of a surface is `(x, y)`, as in fields and instances: `(16, 1)` has
+  16 divisions along x. It had them along y. Only surfaces that are not square
+  change.
+- A field that reads a viewport sees the same picture whether or not the canvas
+  is being drawn. While it was, `step` and `#A.step` in formations were one step
+  ahead in that picture, which showed as jitter.
 - `LATT` in a formation follows the project seed, as in a field. It always gave
   the pattern of seed 0.
 - A viewport property with one number, as in `background = 0.5`, uses it for all
