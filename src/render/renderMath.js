@@ -69,6 +69,18 @@ export function mat4LookAt(eye, target, up) {
   return out;
 }
 
+/**
+ * How far from its target a camera can be after a zoom: within what the
+ * viewport draws, 2 x near to far, unless a limit is given. A camera that the
+ * code put outside of that can come back, but not go further out.
+ */
+export function zoomTo(vuport, from, to, { min, max } = {}) {
+  const { near = 0.1, far = 100 } = vuport?.getProjection?.() ?? {};
+  const hi = max ?? far;
+  const lo = Math.min(min ?? 2 * near, hi);
+  return Math.max(Math.min(lo, from), Math.min(Math.max(hi, from), to));
+}
+
 // Perspective matrix for WebGPU / D3D style depth (z in [0,1]).
 // Right-handed, camera at origin looking down -Z.
 export function mat4Perspective(fovY, aspect, near, far) {

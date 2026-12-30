@@ -22,6 +22,8 @@
 // - switch controller modes
 // - own canonical camera state
 
+import { zoomTo } from "./renderMath.js";
+
 export class OrbitController {
    constructor(vuport, domElement, opts = {}) {
       this.mode = "ORBIT";
@@ -33,8 +35,9 @@ export class OrbitController {
       this.zoomSpeed = opts.zoomSpeed ?? 0.001;
       this.panSpeed = opts.panSpeed ?? 0.0012;
 
-      this.minDistance = opts.minDistance ?? 0.2;
-      this.maxDistance = opts.maxDistance ?? 100.0;
+      // Limits of the wheel; without them, the viewport's clip planes.
+      this.minDistance = opts.minDistance;
+      this.maxDistance = opts.maxDistance;
 
       this.minPitch = opts.minPitch ?? -Math.PI / 2 + 0.01;
       this.maxPitch = opts.maxPitch ?? Math.PI / 2 - 0.01;
@@ -129,7 +132,6 @@ export class OrbitController {
       const dz = eye[2] - target[2];
 
       this.distance = Math.hypot(dx, dy, dz) || 1.0;
-      this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
 
       this.yaw = Math.atan2(dx, dz);
       this.pitch = Math.asin(clamp(dy / this.distance, -1, 1));
@@ -276,8 +278,10 @@ export class OrbitController {
 
       const factor = 1 + ev.deltaY * this.zoomSpeed;
 
-      this.distance *= factor;
-      this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
+      this.distance = zoomTo(this.vuport, this.distance, this.distance * factor, {
+         min: this.minDistance,
+         max: this.maxDistance,
+      });
 
       this.pushToViewport();
    }

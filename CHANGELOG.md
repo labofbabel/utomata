@@ -119,6 +119,15 @@ picture made from it. `setControlViewport(null)` links them again, as does every
 `setCanvasViewport()`. The event is `viewport.controlChanged`, and
 `getActiveCameraState()` has a `viewport`, whose camera it is.
 
+**Camera controls for scenes of any size**
+
+The wheel goes as far as the viewport draws, from 2 × `near` to `far` of its
+`projection`: `(1, 5000, 0.5)` zooms from 2 to 5000. It was 0.2 to 100 for all,
+which is still what the default projection gives; `"PAN"` went down to 0.05. A
+camera that the code puts further away stays there when touched, instead of
+jumping to 100. The speed of `"FLY"` follows the distance to the target, and is
+the same as before at the default distance.
+
 **A grid on any viewport**
 
 `getViewport("cam").setGridType("xz")` works for the viewports of a program too,

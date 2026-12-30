@@ -22,6 +22,11 @@
 // - switch controller modes
 // - own canonical camera state
 
+import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
+
+// How far the default camera is from its target.
+const HOME_DISTANCE = Math.hypot(...UTO_DEFAULTS.viewport.position.map((v, i) => v - UTO_DEFAULTS.viewport.target[i]));
+
 export class FlyController {
   constructor(vuport, domElement, opts = {}) {
     this.mode = "FLY";
@@ -29,7 +34,8 @@ export class FlyController {
     this.vuport = vuport;
     this.domElement = domElement;
 
-    // Motion parameters
+    // Motion parameters. moveSpeed is in units per second at the default
+    // distance to the target, and grows with that distance.
     this.moveSpeed = opts.moveSpeed ?? 1.0;
     this.lookSpeed = opts.lookSpeed ?? 0.002;
     this.boostFactor = opts.boostFactor ?? 2.0;
@@ -292,7 +298,7 @@ export class FlyController {
         ? this.moveSpeed * this.boostFactor
         : this.moveSpeed;
 
-    const step = speed * dt;
+    const step = speed * dt * (this.targetDistance / HOME_DISTANCE);
 
     const move = [0, 0, 0];
 

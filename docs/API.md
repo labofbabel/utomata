@@ -196,7 +196,7 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 | `setRenderSettings(opts)` | background, lights, … (merged) |
 | `setCanvasViewport(name)` / `getCanvasViewport()` / `getActiveCanvasViewport()` | which viewport draws the canvas; `null` is the default one. Links the controls to it |
 | `setControlViewport(name)` / `getControlViewport()` | which viewport the camera controls move; `null` links them to the canvas |
-| `setActiveCamera(type)` | how the controls move: `"ORBIT"`, `"FLY"`, `"PAN"` |
+| `setActiveCamera(type)` | how the controls move: `"ORBIT"`, `"FLY"`, `"PAN"`. The wheel zooms from 2 × `near` to `far` of the viewport's `projection`; flying is faster the further the camera is from its target |
 | `getViewport(name).setGridType(type)` / `.getGridType()` | a viewport's grid on the canvas: `"none"`, `"xy"`, `"xz"`, `"yz"`, or several, as in `"xy+xz"`; `null` is its default |
 | `setOverlay(on)` | show or hide all grids; each keeps its type |
 | `setGizmo(on)` / `getGizmo()` | axes in the corner of the canvas; off by default |

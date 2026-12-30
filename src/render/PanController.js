@@ -24,6 +24,8 @@
 // - switch controller modes
 // - own canonical camera state
 
+import { zoomTo } from "./renderMath.js";
+
 export class PanController {
   constructor(vuport, domElement, opts = {}) {
     this.mode = "PAN";
@@ -34,8 +36,9 @@ export class PanController {
     this.panSpeed = opts.panSpeed ?? 0.0012;
     this.zoomSpeed = opts.zoomSpeed ?? 0.001;
 
-    this.minDistance = opts.minDistance ?? 0.05;
-    this.maxDistance = opts.maxDistance ?? 100.0;
+    // Limits of the wheel; without them, the viewport's clip planes.
+    this.minDistance = opts.minDistance;
+    this.maxDistance = opts.maxDistance;
 
     this.eye = [0, 0, 2];
     this.target = [0, 0, 0];
@@ -141,10 +144,7 @@ export class PanController {
   }
 
   _distance() {
-    return Math.max(
-      this.minDistance,
-      Math.min(this.maxDistance, distance3(this.eye, this.target))
-    );
+    return distance3(this.eye, this.target);
   }
 
   _onPointerDown(ev) {
@@ -207,11 +207,10 @@ export class PanController {
     const currentDistance = this._distance();
     const factor = 1 + ev.deltaY * this.zoomSpeed;
 
-    const nextDistance = clamp(
-      currentDistance * factor,
-      this.minDistance,
-      this.maxDistance
-    );
+    const nextDistance = zoomTo(this.vuport, currentDistance, currentDistance * factor, {
+      min: this.minDistance,
+      max: this.maxDistance,
+    });
 
     // Move eye along view ray. Target stays fixed.
     this.eye = [
@@ -284,8 +283,4 @@ function addScaled(out, v, s) {
   out[0] += v[0] * s;
   out[1] += v[1] * s;
   out[2] += v[2] * s;
-}
-
-function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
 }
