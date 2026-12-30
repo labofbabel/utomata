@@ -127,4 +127,67 @@ export default async function streamsSuite({ check }) {
    await u.runBatch({ ticks: 4 });
    const seenBy = await read("P");
    check(seenBy.every((v) => near(v, 0.5, 0.01)), "a viewport's background", seenBy.slice(0, 4).join(", "));
+
+   await holding({ check });
+}
+
+// A batch reads one frame of a live stream, the one at its start, whether or
+// not the engine's loop runs; and the loop can be held.
+async function holding({ check }) {
+   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+   const u = new Utomata({ device: await gpuDevice(), clock: "auto" });
+   await u.init();
+   let frames = 0;
+   u.setStreamData("live", new Float32Array([0, 0, 0, 1]));
+   u.getStream("live").setSource({ read: () => new Float32Array([++frames, 0, 0, 1]) });
+   // #lo and #hi: the smallest and the largest value since the set.
+   u.compile(`
+      #lo { dim = 1; value_domain = REAL; set = 1e6; run = min(#, <live>.x); }
+      #hi { dim = 1; value_domain = REAL; set = -1; run = max(#, <live>.x); }`, { set: true });
+   const read = async (name) => {
+      u.setOutput(name, { format: "RAW", onData: () => {} });
+      const got = await u.emit(name, `#${name}`, {});
+      return (Array.isArray(got) ? got[0] : got).values[0];
+   };
+   await u.whenCompiled();
+   const first = [await read("lo"), await read("hi")];
+   check(near(first[0], 1e6) && near(first[1], -1), "whenCompiled(): the first values can be read", first.join(", "));
+
+   for (let batch = 1; batch <= 2; batch++) {
+      u.reset();
+      await u.runBatch({ ticks: 20, awaitEvery: 4 });
+      const [lo, hi] = [await read("lo"), await read("hi")];
+      check(frames === batch && lo === batch && hi === batch, `batch ${batch} without a loop: one frame, a new one`, `${lo}..${hi}, ${frames} frames`);
+   }
+
+   u.setRate(60);
+   u.start();
+   await wait(200);
+   check(frames > 4, "the loop feeds the stream", `${frames} frames`);
+   u.reset();
+   await u.runBatch({ ticks: 60, awaitEvery: 1 });
+   u.pause();
+   const [lo, hi] = [await read("lo"), await read("hi")];
+   check(lo > 0 && lo === hi, "a batch beside a running loop: one frame", `${lo}..${hi}`);
+   u.play();
+
+   check(u.isLoopEnabled() && u.enableLoop(false) === false && !u.isLoopEnabled(), "enableLoop(false)");
+   await wait(50);
+   const { step, playing } = u.getRuntimeState(), held = frames;
+   await wait(300);
+   check(frames === held && u.getRuntimeState().step === step, "held: no frames, no steps", `${frames - held} frames`);
+   check(playing === true, "and it still counts as playing", JSON.stringify(playing));
+   u.start();
+   await wait(50);
+   check(frames === held, "start() leaves it held");
+   await u.stepOnce();
+   check(u.getRuntimeState().step === step + 1, "stepOnce() still works");
+   u.enableLoop(true);
+   await wait(60);
+   const now = u.getRuntimeState().step;
+   check(now <= step + 1 + 8, "on again: from the same step, without catching up", `${now - step - 1} steps`);
+   await wait(200);
+   check(u.getRuntimeState().step > now, "and it runs");
+   u.destroy();
+   check(u.enableLoop(true) === true, "after destroy() nothing starts");
 }

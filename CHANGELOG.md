@@ -91,6 +91,18 @@ formations and viewports:
   replaced before compiling, use a macro with a value of its own, `&size = 64;`,
   which `patchProgram(source, { "&size": "128" })` changes.
 
+- Live streams hold still during a batch: `runBatch()` reads the picture of its
+  start in every step. It used to change along the way while a canvas was being
+  drawn, and to stay out of date otherwise.
+
+**For pages and apps**
+
+- `enableLoop(false)` holds the engine's own loop while a canvas is out of sight.
+  The program still counts as playing, and `enableLoop(true)` goes on from the
+  same step.
+- `whenCompiled()` also waits for the first values of `compile(…, { set: true })`,
+  so a field can be read right after it.
+
 **Expressions in viewports**
 
 Every viewport property takes an expression:

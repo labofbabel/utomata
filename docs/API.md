@@ -77,7 +77,7 @@ and can lend it to any number of instances or other libraries.
 
 ```js
 u.compile(source, { set: true });  // parse, diff and apply; { set: true } seeds every field
-await u.whenCompiled();            // wait until the new kernels are live
+await u.whenCompiled();            // wait until it is live and holds its first values
 u.start();                         // run the simulation and the render loop
 ```
 
@@ -89,7 +89,9 @@ error keeps its last good version running.
 
 For offline work, `runBatch({ ticks })` advances the simulation as fast as
 possible with no rendering, and resolves when done. DSL `emit()`, `flush()`,
-`end()` and `next()` run only in batch runs.
+`end()` and `next()` run only in batch runs. Its steps don't follow real time, so
+live input streams hold still: each batch reads one picture of `<webcam>`, the one
+at its start. `stepOnce()` doesn't fetch a new one either.
 
 ## The clock
 
@@ -173,7 +175,7 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 | Method | |
 |---|---|
 | `compile(source, { set })` | compile DSL source and apply the diff |
-| `whenCompiled()` | await every field and formation still compiling |
+| `whenCompiled()` | await the program last compiled: everything is built, and set with `{ set: true }`, so it can be read |
 | `globalRecompile(source?)` | rebuild everything from scratch, as if the source were pasted fresh |
 | `play()` / `pause()` / `toggle()` | the simulation only; rendering continues |
 | `halt(reason)` / `resume(reason)` | supervisory stop; also DSL `halt()` |
@@ -189,6 +191,7 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 
 | Method | |
 |---|---|
+| `enableLoop(flag)` / `isLoopEnabled()` | hold the engine's own loop while its canvas is out of sight: no steps, no pictures. It still counts as playing and goes on from the same step |
 | `enableRendering(flag?)` / `isRenderingEnabled()` | master render switch; viewports that feed fields keep rendering |
 | `setRenderSettings(opts)` | background, lights, … (merged) |
 | `setCanvasViewport(name)` / `getCanvasViewport()` / `getActiveCanvasViewport()` | which viewport draws the canvas; `null` is the default one. Links the controls to it |
@@ -248,6 +251,15 @@ u.closeWebcam();                           // camera off; <webcam> reads 0
 - Both reject with the browser's own error (`NotAllowedError`, `NotFoundError`,
   …), and need `https://` or `localhost`. A page in an iframe also needs
   `allow="camera; microphone"`.
+- Both resolve when the device is open, a moment before its first data. The live
+  clock picks that up by itself. A batch holds what it finds at its start, so wait
+  before one:
+
+  ```js
+  const { video } = await u.openWebcam();
+  if (video.readyState < 2) await new Promise((r) => video.addEventListener("loadeddata", r, { once: true }));
+  await u.runBatch({ ticks: 100 });
+  ```
 - `closeWebcam()`, `closeMic()` and `destroy()` release the device.
 - `getUsedStreams()` lists the streams the running program reads.
 

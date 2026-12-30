@@ -22,7 +22,7 @@
 //   - Two parallel, independent control planes:
 //       * Simulation (sim ticks). Methods: play, pause, toggle, stepOnce,
 //         tick, setRate, reset, getRuntimeState.
-//       * Rendering (frame loop). Methods: enableRendering, setRenderSettings,
+//       * Rendering (frame loop). Methods: enableLoop, enableRendering, setRenderSettings,
 //         setActiveCamera, setCanvasViewport.
 //     A paused simulation can still be rendered for inspection; a running
 //     simulation can run with rendering disabled (batch mode).
@@ -387,6 +387,25 @@ export class Utomata {
   /** Whether the master render switch is on. */
   isRenderingEnabled() {
     return this._core.getRendering();
+  }
+
+  /**
+   * Hold (false) or resume (true) the engine's own loop, for a page whose canvas
+   * is out of sight: no steps and no pictures by itself, and no GPU work. It
+   * still counts as playing, and goes on from the same step. stepOnce(),
+   * runBatch() and reads work meanwhile. With clock: "manual" there is no loop
+   * to hold.
+   *
+   * @param {boolean} [flag=true]
+   * @returns {boolean} the new state
+   */
+  enableLoop(flag = true) {
+    return this._core.enableLoop(flag);
+  }
+
+  /** Whether the engine's own loop may run; see enableLoop(). */
+  isLoopEnabled() {
+    return this._core.isLoopEnabled();
   }
 
   /**
@@ -772,8 +791,15 @@ export class Utomata {
    */
   emitBatch(entries) { return this._core.emitBatch(entries); }
 
-  /** Await all in-flight field recompiles (so a new config is live before continuing). */
-  whenCompiled() { return this._core.whenCompiled(); }
+  /**
+   * Resolves when the program last compiled is live: everything is built, and
+   * after compile(…, { set: true }) every field holds its first values, so it
+   * can be read.
+   */
+  async whenCompiled() {
+    await this._core.whenCompiled();
+    while (this._core.isBaselinePending()) await this._core.whenBaselineReady();
+  }
 
   /**
    * Register an awaitable handler the scheduler calls when DSL next() fires

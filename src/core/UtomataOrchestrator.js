@@ -143,6 +143,8 @@ export class UtomataOrchestrator {
     this._overlayEnabled = options.overlay;
     this._destroyed = false;
     this._deviceLost = false;
+    this._started = false;             // start() was called
+    this._loopEnabled = true;          // see enableLoop()
     this._ownLoopId = null;
     this._gpuSampleCounter = 0;
     this._encoderLeases = new Map();   // GPUCommandEncoder -> [release fns]
@@ -700,12 +702,13 @@ export class UtomataOrchestrator {
       // clock while fields are still warming up — the fields miss those ticks
       // and their own `step` falls behind the global one. The scheduler holds
       // ticks until this resolves; see Scheduler.getTicksForFrame/runOffline.
-      this._baselineReady = this.whenCompiled()
+      const baseline = this.whenCompiled()
         .then(() => { this.scheduler?.set?.(); })
         .catch((err) => {
           console.error("[Utomata.compile] baseline set failed:", err);
         })
-        .finally(() => { this._baselineReady = null; });
+        .finally(() => { if (this._baselineReady === baseline) this._baselineReady = null; });
+      this._baselineReady = baseline;
     }
 
     this._emitSystemEvent?.("program.compile", {
@@ -865,14 +868,39 @@ export class UtomataOrchestrator {
   start() {
     if (this._destroyed) throw new Error("Utomata: start() called after destroy().");
     this.scheduler.run();
-    if (this.clock === "manual") return this;   // the host drives tick()
-
-    if (this.renderer && typeof this.renderer.start === "function") {
-      this.renderer.start();                    // rAF loop that calls tick()
-    } else {
-      this._startOwnLoop();                     // no renderer: a bare rAF loop
-    }
+    this._started = true;
+    this._updateLoop();
     return this;
+  }
+
+  /** Hold (false) or resume (true) the loop that calls tick(). */
+  enableLoop(flag = true) {
+    this._loopEnabled = !!flag;
+    this._updateLoop();
+    return this._loopEnabled;
+  }
+
+  isLoopEnabled() {
+    return this._loopEnabled;
+  }
+
+  _updateLoop() {
+    // With a manual clock the host drives tick().
+    if (this.clock === "manual" || !this._started || this._destroyed || this._deviceLost) return;
+    const ownLoop = typeof this.renderer?.start !== "function";   // no renderer: a bare rAF loop
+    if (this._loopEnabled) {
+      if (ownLoop) this._startOwnLoop();
+      else this.renderer.start();
+    } else {
+      if (ownLoop) this._stopOwnLoop();
+      else this.renderer.stop();
+      this.scheduler.dropElapsedTime();   // no steps are owed for the time it was held
+    }
+  }
+
+  /** Upload the current frame of every live stream. */
+  pumpLiveStreams() {
+    for (const st of this.streams.values()) if (st.source) st.pumpLive();
   }
 
   /**
@@ -890,9 +918,8 @@ export class UtomataOrchestrator {
     // Live stream sources (webcam / video / canvas): upload each new frame
     // before encoding, so this frame's steps sample it. Queue writes precede
     // the submit below, so ordering is guaranteed.
-    if (this.streams.size) {
-      for (const st of this.streams.values()) if (st.source) st.pumpLive();
-    }
+    // A batch holds them still: its steps don't follow real time.
+    if (!this.scheduler?.isBatchRunning()) this.pumpLiveStreams();
 
     let encoder = this.device.createCommandEncoder();
     const submitAndRenew = () => {
@@ -1115,6 +1142,7 @@ export class UtomataOrchestrator {
   }
 
   kill() {
+    this._started = false;
     this._stopOwnLoop();
     this.scheduler.kill();
 

@@ -431,6 +431,17 @@ export class Scheduler {
   // Frame/tick accounting
   // =========================================================
 
+  /** Whether runBatch() is stepping now. */
+  isBatchRunning() {
+    return this._offline;
+  }
+
+  /** The next frame starts counting time anew. */
+  dropElapsedTime() {
+    this.lastSimFrameTimeMs = null;
+    this.simAccumulator = 0;
+  }
+
   getTicksForFrame(timeMs) {
     if (!this.running) return 0;
     if (this.simHz === 0) return 0;
@@ -451,8 +462,7 @@ export class Scheduler {
     if (this.utomata?.isBaselinePending?.()) {
       // Drop the frame-time anchor too, or the wait would accumulate a
       // backlog and the clock would jump forward the moment the gate lifts.
-      this.lastSimFrameTimeMs = null;
-      this.simAccumulator = 0;
+      this.dropElapsedTime();
       return 0;
     }
 
@@ -951,6 +961,10 @@ export class Scheduler {
     await u?.whenBaselineReady?.();
 
     await this.settle();   // a realtime tick may still be waiting for its cells
+
+    // The live streams as they are now, whether or not anything draws, and then
+    // held: what a batch reads doesn't depend on how fast it runs.
+    u?.pumpLiveStreams?.();
 
     this.running = true;
     this._offline = true; // enables DSL emit/flush/end enqueue + drain
