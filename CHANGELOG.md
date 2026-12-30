@@ -25,6 +25,8 @@ anything that can change how an existing sketch looks. Newest first.
 - Moving the camera by hand takes over from a `position`, `look` or `up` that has
   a uniform in it, as it does from written numbers. Resetting the view, or
   editing the viewport, gives it back to the code.
+- `LATT` in a formation follows the project seed, as in a field. It always gave
+  the pattern of seed 0.
 - A viewport property with one number, as in `background = 0.5`, uses it for all
   three channels. It used to be ignored. With two, the third is 0, as in every
   other expression; it used to repeat the second.
@@ -48,6 +50,13 @@ Sketches with one light look the same.
 
 **Fixes**
 
+- `rand` and `srand` work in formations, as in `i_scale = rand(1);`, which used
+  to stop the formation from drawing. They give the value a field with the same
+  `dim` has in that cell. `position`, `rotation` and `scale`, which move the
+  formation as a whole, get one value. They also work in the body of a `LATT` or
+  a reducer in a 2D field.
+- `idx` and `crd` in an instanced formation use its `dim`. They took it as a
+  single cell, so `idx(C)` was always 0.
 - `getActiveCameraState()` gives the camera's place when the code moves it, by an
   expression or a uniform, and `viewport.camera`, `viewport.position` and
   `viewport.target` fire for such moves. Both only knew moves by hand.

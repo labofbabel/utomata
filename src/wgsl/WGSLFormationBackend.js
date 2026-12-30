@@ -24,7 +24,7 @@
 // Imports from WGSLRegistry_f32.js directly: formations are float-only
 // and never need the int registry's helpers.
 
-import { CAMERA_WGSL, LIGHTING_WGSL } from "./cameraWGSL.js";
+import { CAMERA_WGSL, LIGHTING_WGSL, useSeed } from "./cameraWGSL.js";
 import {
    WGSL_FUNCTIONS_FLOAT,
    WGSL_PREAMBLE_FLOAT,
@@ -112,7 +112,7 @@ export class WGSLFormationBackend {
    }
 
    static compileInstance({ program, uniforms, uniformBindings, primitive, size, depDims, depModes }) {
-      const backend = new WGSLFormationBackend(program, uniforms, { uniformBindings, depDims, depModes });
+      const backend = new WGSLFormationBackend(program, uniforms, { uniformBindings, depDims, depModes, size });
       return backend._buildInstanceKernel({
          instanceSize: size || [...UTO_DEFAULTS.formation.dim],
          primitive: primitive || UTO_DEFAULTS.formation.primitive,
@@ -293,14 +293,14 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
 
       const posExprWGSL = this._emitVec3Expr(
          slots.position?.ast,
-         { stage: "vertex", uvExpr: "uvIn", uvwExpr }
+         { stage: "vertex", whole: true, uvExpr: "uvIn", uvwExpr }
       );
 
       const rotationUnit = this.program?.rotationUnit ?? UTO_DEFAULTS.formation.rotationUnit;
 
       const rotRawExprWGSL = this._emitVec3Expr(
          slots.rotation?.ast,
-         { stage: "vertex", uvExpr: "uvIn", uvwExpr }
+         { stage: "vertex", whole: true, uvExpr: "uvIn", uvwExpr }
       );
 
       const rotExprWGSL = this._emitRotationRadiansExpr(
@@ -310,7 +310,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
 
       const sclExprWGSL = this._emitVec3Expr(
          slots.scale?.ast,
-         { stage: "vertex", uvExpr: "uvIn", uvwExpr }
+         { stage: "vertex", whole: true, uvExpr: "uvIn", uvwExpr }
       );
 
       const dispExprWGSL = this._emitVec3Expr(
@@ -399,12 +399,12 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
 
       const posExprWGSL = this._emitVec3Expr(
          slots.position?.ast,
-         { stage: "vertex", uvExpr: "uvIn" }
+         { stage: "vertex", whole: true, uvExpr: "uvIn" }
       );
 
       const sclExprWGSL = this._emitVec3Expr(
          slots.scale?.ast,
-         { stage: "vertex", uvExpr: "uvIn" }
+         { stage: "vertex", whole: true, uvExpr: "uvIn" }
       );
 
       // Default i_pos = C (from UtoDefaults): lays instances on a lattice
@@ -419,7 +419,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
 
       const rotRawExprWGSL = this._emitVec3Expr(
          slots.rotation?.ast,
-         { stage: "vertex", uvExpr: "uvIn" }
+         { stage: "vertex", whole: true, uvExpr: "uvIn" }
       );
 
       const rotExprWGSL = this._emitRotationRadiansExpr(
@@ -510,19 +510,19 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
 
       const posExprWGSL = this._emitVec3Expr(
          slots.position?.ast,
-         { stage: "vertex", uvExpr: labelUV }
+         { stage: "vertex", whole: true, uvExpr: labelUV }
       );
 
       const rotationUnit = this.program?.rotationUnit ?? UTO_DEFAULTS.formation.rotationUnit;
       const rotRawExprWGSL = this._emitVec3Expr(
          slots.rotation?.ast,
-         { stage: "vertex", uvExpr: labelUV }
+         { stage: "vertex", whole: true, uvExpr: labelUV }
       );
       const rotExprWGSL = this._emitRotationRadiansExpr(rotRawExprWGSL, rotationUnit);
 
       const sclExprWGSL = this._emitVec3Expr(
          slots.scale?.ast,
-         { stage: "vertex", uvExpr: labelUV }
+         { stage: "vertex", whole: true, uvExpr: labelUV }
       );
 
       return {
@@ -811,6 +811,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
             // Carry the per-instance 3D cell coord (cellUVW) so a
             // bare 3D-field lookup maps each instance to its voxel.
             uvwExpr: ctx?.uvwExpr,
+            whole: ctx?.whole,
          };
 
       switch (node.type) {
@@ -912,13 +913,31 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
       let baseExpr;
 
       if (emitter) {
-         baseExpr = emitter(node, args);
+         baseExpr = emitter(node, args, this._randomCell(ctx));
       } else {
          const exprArgs = args.map(a => vec3f(a));
          baseExpr = `${fn}(${exprArgs.join(", ")})`;
       }
 
       return this._applyVec3Swizzle(baseExpr, node.swizzle);
+   }
+
+   /**
+    * The cell rand() is random for, as three u32 indexes: the formation's cell,
+    * numbered as in a field of the same dim. A whole-formation property has one
+    * value, that of cell 0. A surface has a vertex more than it has cells per
+    * axis, and a vertex lies on the edge of its cell: the 0.01 keeps rounding
+    * from moving it to the one before.
+    */
+   _randomCell(ctx) {
+      if (ctx?.whole) return "0u, 0u, 0u";
+      const nudge = ctx?.stage === "vertex" ? " + 0.01" : "";
+      const index = (coord, axis) => {
+         const n = Math.max(1, Number(this.formationSize?.[axis] ?? 1) | 0);
+         return n > 1 ? `u32(${coord} * ${n}.0${nudge})` : "0u";
+      };
+      const uv = ctx?.uvExpr ?? "uvIn";
+      return [index(`(${uv}).x`, 0), index(`(${uv}).y`, 1), ctx?.uvwExpr ? index(`(${ctx.uvwExpr}).z`, 2) : "0u"].join(", ");
    }
 
    _emitUniform(name) {
@@ -1092,6 +1111,7 @@ var<uniform> utoParams : UtoParameters;
             stage: ctx?.stage ?? "vertex",
             uvExpr: "uvParam",
             uvwExpr: hasUVW ? "uvwParam" : undefined,
+            whole: ctx?.whole,
          });
       } finally {
          this._latticeScope = prevScope;
@@ -1445,6 +1465,7 @@ fn vs(
   @location(1) uvIn     : vec2<f32>${layered ? `,
   @builtin(instance_index) layer : u32` : ""}
 ) -> VSOut {
+  ${useSeed("camera.seed")}
 ${layered ? `  // Stratum coordinate: sheet k of LAYERS, centred in its layer. This is
   // the z lane of the cell coord (C.z after the coordDom map), so each
   // instanced sheet displaces and samples independently.
@@ -1490,6 +1511,7 @@ fn fs(
   in: VSOut,
   @builtin(front_facing) isFront : bool
 ) -> @location(0) vec4<f32> {
+  ${useSeed("camera.seed")}
 ${layered ? `  // Per-layer cell coord for fragment-stage expressions (color): C.z and
   // bare 3D-dep lookups resolve to this sheet's layer.
   let uvw = vec3<f32>(in.uv, in.w);
@@ -1586,6 +1608,7 @@ fn mat3_from_euler(rot: vec3<f32>) -> mat3x3<f32> {
 
 @vertex
 fn vs_main(@location(0) localPos : vec2<f32>) -> VSOut {
+  ${useSeed("params.size.zw")}
   let labelUV = vec2<f32>(0.0, 1.0);
   let gPos = ${posExprWGSL};
   let gRot = ${rotExprWGSL};
@@ -1772,6 +1795,7 @@ fn vs(
   @location(2) uvIn        : vec2<f32>,
   @builtin(instance_index) instIndex : u32
 ) -> VSOut {
+  ${useSeed("camera.seed")}
 
   let ijk    = instanceCoords(instIndex, INSTANCE_SIZE);
   let dimsXY = vec2<f32>(f32(INSTANCE_SIZE.x), f32(INSTANCE_SIZE.y));

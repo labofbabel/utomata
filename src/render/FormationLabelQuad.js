@@ -11,6 +11,7 @@
 // formation, drawn when a viewport's labels are enabled.
 
 import { WGSLFormationBackend } from "../wgsl/WGSLFormationBackend.js";
+import { seedHalves } from "../wgsl/cameraWGSL.js";
 
 const LABEL_CHAR_WIDTH = 0.03;
 const LABEL_CHAR_HEIGHT = 0.0525;
@@ -39,6 +40,9 @@ export class FormationLabelQuad {
       if (!device) throw new Error("FormationLabelQuad: device is required");
 
       this.device = device;
+
+      /** The project seed: a formation may be placed at random. */
+      this.seed = 0;
 
       this._pipeline = null;
       this._pipelineKey = "";
@@ -544,8 +548,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 
       this._uniformData[32] = size[0];
       this._uniformData[33] = size[1];
-      this._uniformData[34] = 0.0;
-      this._uniformData[35] = 0.0;
+      this._uniformData.set(seedHalves(this.seed), 34);
 
       this._uniformData[36] = glyph[0];
       this._uniformData[37] = glyph[1];

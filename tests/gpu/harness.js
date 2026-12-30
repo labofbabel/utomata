@@ -46,10 +46,11 @@ export function gpuDevice() {
  *             rejected: Record<string, string[]> }}
  *   Field3: { width, height, depth, at(x, y = 0, z = 0) → [r, g, b] }
  */
-export async function runSketch(source, { ticks = 3, read = [], until = null } = {}) {
+export async function runSketch(source, { ticks = 3, read = [], until = null, seed = 0 } = {}) {
    const device = await gpuDevice();
    const u = new Utomata({ device });
    await u.init();
+   u.setSeed(seed);
 
    emitted.clear();
    const rejected = {};

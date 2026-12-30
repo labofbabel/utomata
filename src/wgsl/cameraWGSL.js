@@ -14,6 +14,16 @@ import { MAX_LIGHTS } from "../render/viewportValues.js";
 /** vec4s in Camera. */
 export const CAMERA_VEC4S = 8 + 2 * MAX_LIGHTS;
 
+/**
+ * The u32 project seed as two floats that hold it exactly: its high and low 16
+ * bits. The camera and label uniforms are written as floats.
+ */
+export const seedHalves = (seed) => [(seed >>> 16) & 0xffff, seed & 0xffff];
+
+/** WGSL statement: hand the seed to the random helpers, first in each stage. */
+export const useSeed = (halves) =>
+  `_uto_seed_salt = vec3<u32>((u32(${halves}.x) << 16u) | u32(${halves}.y));`;
+
 /** vec4 index of the lights: direction and colour of each in turn. */
 export const LIGHTS_AT = 8;
 
@@ -39,7 +49,7 @@ struct Camera {
   // From the viewport's projection; uto_depth01 needs them under perspective.
   near         : f32,
   far          : f32,
-  _pad1        : vec2<f32>,
+  seed         : vec2<f32>,   // the project seed, see seedHalves
 
   lights       : array<Light, ${MAX_LIGHTS}>,
 };`;

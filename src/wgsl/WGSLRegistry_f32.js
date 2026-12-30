@@ -328,35 +328,36 @@ export const WGSL_FUNCTIONS_FLOAT = {
   aim: (_node, a) => emitUnaryVec3f("aim", a, (x) => `_aim_from_dir(${x})`),
 
   // ---- Random -----------------------------------------------------
-  rand: (node, a) => {
+  // `cell`: the three u32 indexes of the cell it is random for.
+  rand: (node, a, cell = "ix, iy, iz") => {
     if (a.length === 1) {
-      return `_rand_core(${vec3f(a[0])}, ix, iy, iz)`;
+      return `_rand_core(${vec3f(a[0])}, ${cell})`;
     }
     if (a.length === 3) {
-      return `_rand_core(vec3<f32>(${scalarf(a[0])}, ${scalarf(a[1])}, ${scalarf(a[2])}), ix, iy, iz)`;
+      return `_rand_core(vec3<f32>(${scalarf(a[0])}, ${scalarf(a[1])}, ${scalarf(a[2])}), ${cell})`;
     }
     console.warn(
       `[WGSLRegistry_f32] rand() called with ${a.length} args ` +
       `(expected 1 or 3) in`,
       node
     );
-    return `_rand_core(${a[0] ? vec3f(a[0]) : "vec3<f32>(0.0)"}, ix, iy, iz)`;
+    return `_rand_core(${a[0] ? vec3f(a[0]) : "vec3<f32>(0.0)"}, ${cell})`;
   },
 
   // Signed random: rand remapped from [0,1) to [-1,1). Same seed semantics.
-  srand: (node, a) => {
+  srand: (node, a, cell = "ix, iy, iz") => {
     if (a.length === 1) {
-      return `(_rand_core(${vec3f(a[0])}, ix, iy, iz) * 2.0 - 1.0)`;
+      return `(_rand_core(${vec3f(a[0])}, ${cell}) * 2.0 - 1.0)`;
     }
     if (a.length === 3) {
-      return `(_rand_core(vec3<f32>(${scalarf(a[0])}, ${scalarf(a[1])}, ${scalarf(a[2])}), ix, iy, iz) * 2.0 - 1.0)`;
+      return `(_rand_core(vec3<f32>(${scalarf(a[0])}, ${scalarf(a[1])}, ${scalarf(a[2])}), ${cell}) * 2.0 - 1.0)`;
     }
     console.warn(
       `[WGSLRegistry_f32] srand() called with ${a.length} args ` +
       `(expected 1 or 3) in`,
       node
     );
-    return `(_rand_core(${a[0] ? vec3f(a[0]) : "vec3<f32>(0.0)"}, ix, iy, iz) * 2.0 - 1.0)`;
+    return `(_rand_core(${a[0] ? vec3f(a[0]) : "vec3<f32>(0.0)"}, ${cell}) * 2.0 - 1.0)`;
   },
 
   // Colour space conversions (channels in [0,1]). hsl: RGB -> (H,S,L);

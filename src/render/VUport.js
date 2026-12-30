@@ -19,7 +19,7 @@ import { FormationLabelQuad } from "./FormationLabelQuad.js";
 
 import { ViewportProgram } from "./ViewportProgram.js";
 import { LIGHTS, VIEWPORT_VALUES, plainValue } from "./viewportValues.js";
-import { CAMERA_VEC4S, LIGHTS_AT } from "../wgsl/cameraWGSL.js";
+import { CAMERA_VEC4S, LIGHTS_AT, seedHalves } from "../wgsl/cameraWGSL.js";
 
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";
@@ -760,7 +760,7 @@ export class VUport {
     tmp.set([viewDir[0], viewDir[1], viewDir[2], isPerspective ? 1 : 0], 16);
     tmp.set([sh.doubleSided ? 1 : 0, eye[0], eye[1], eye[2]], 20);
     tmp.set(sh.ambientColor, 24);
-    tmp.set([Number(projection[0]) || 0, Number(projection[1]) || 0], 28);
+    tmp.set([Number(projection[0]) || 0, Number(projection[1]) || 0, ...seedHalves(this.utomata._seed ?? 0)], 28);
     LIGHTS.forEach(({ direction, color }, i) => {
       tmp.set(sh[direction], (LIGHTS_AT + 2 * i) * 4);
       tmp.set(sh[color], (LIGHTS_AT + 2 * i + 1) * 4);
@@ -1117,6 +1117,8 @@ export class VUport {
         colorFormat,
         depthFormat: this.depthFormat,
       });
+
+      this.formationLabelQuad.seed = this.utomata._seed ?? 0;
 
       let labelIndex = 0;
       for (const formation of formations) {

@@ -1328,7 +1328,7 @@ textureLoad(
    // ============================================================
 
    emitHelperCommonLocals() {
-      return `
+      return `${this.profile.is3D ? "" : "\n  let iz = 0u;"}
   let cell = ${this.profile.emitCellCoord3({ ix: "ix", iy: "iy", iz: "iz", dims: "dims" })};
   let field = ${this.profile.emitDims()};
 `.trimEnd();

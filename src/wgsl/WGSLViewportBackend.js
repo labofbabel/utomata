@@ -153,7 +153,7 @@ ${LIGHTS.map((l) => `  v[${at(l.direction)}] = unit3(v[${at(l.direction)}]);`).j
   camera[4] = vec4<f32>(unit3(eye - look), select(0.0, 1.0, perspective));
   camera[5] = vec4<f32>(sim.doubleSided, eye);
   camera[6] = vec4<f32>(v[${at("ambientColor")}], 0.0);
-  camera[7] = vec4<f32>(near, far, 0.0, 0.0);
+  camera[7] = vec4<f32>(near, far, f32(sim.seed.x >> 16u), f32(sim.seed.x & 0xffffu));
 ${LIGHTS.map((l, i) => `  camera[${LIGHTS_AT + 2 * i}] = vec4<f32>(v[${at(l.direction)}], 0.0);
   camera[${LIGHTS_AT + 2 * i + 1}] = vec4<f32>(v[${at(l.color)}], 0.0);`).join("\n")}
   for (var i = 0u; i < ${N}u; i++) { camera[${CAMERA_VEC4S}u + i] = vec4<f32>(v[i], 1.0); }
