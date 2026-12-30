@@ -139,7 +139,7 @@ every run.
 
 **A picture on each instance**
 
-`i_texture = #A;` (short: `i_tex`) shows a field, or `<webcam>`, on every
+`i_texture = #A;` (short: `i_tex`, experimental) shows a field, or `<webcam>`, on every
 instance. It is laid flat over the shape from the front: exact on a `QUAD`, and
 drawn out along the sides of a solid. `color` tints it. Of a 3D field, each
 instance shows a layer of its own.
@@ -193,6 +193,8 @@ Sketches with one light look the same.
   "pushErrorScope of null" error.
 - In a trigger, an `emit()` after a `set()` reads the field as set. It used to
   read it as it was before.
+- `emit(#A[0, 0].x, key)` works for a field that is one cell high, as a field of
+  one cell is. It stopped the batch with an error.
 - `compile()` reports mistakes inside a trigger's body: an unknown action or
   field, a wrong `emit`, a trigger that still says `log(#A)`. The action was
   skipped without a word. The trigger's other actions still run.

@@ -133,4 +133,36 @@ export default async function reducers({ check }) {
       check(!rejected.Neg && fmt(fields.Neg?.at(1)) === "-0.25, -0.25, -0.25", "run = -0.25 is (-0.25, -0.25, -0.25)", rejected.Neg?.[0] ?? fmt(fields.Neg?.at(1)));
       check(!rejected.Body && fmt(fields.Body?.at(1)) === "1.5, 1.5, 1.5", "a reducer body of 0.5 sums per cell", rejected.Body?.[0] ?? fmt(fields.Body?.at(1)));
    }
+
+   // ---- Reducers inside reducer bodies -------------------------------------------
+   // Each reducer has its own V, and reads around the running cell.
+   {
+      const W = 5, H = 4;
+      const at = (i, n) => -1 + (2 * (((i % n) + n) % n) + 1) / n;
+      const A = (x, y) => at(x, W) + 2 * at(y, H);
+      const B = (x, y) => at(x, W) * at(y, H);
+      const near9 = (f) => [-1, 0, 1].flatMap((j) => [-1, 0, 1].map((i) => f(i, j)));
+      const sum = (values) => values.reduce((a, b) => a + b, 0);
+      const WINDOW = "((-1, -1), (1, 1))";
+      const CASES = {
+         same: [`#A.SUM${WINDOW}{ #A.SUM${WINDOW} }`,
+            (x, y) => 9 * sum(near9((i, j) => A(x + i, y + j)))],
+         ownV: [`#A.SUM${WINDOW}{ mlt(V, #B.SUM${WINDOW}{ mlt(V, V) }) }`,
+            (x, y) => sum(near9((i, j) => A(x + i, y + j))) * sum(near9((i, j) => B(x + i, y + j) ** 2))],
+         other: [`#A.SUM${WINDOW}{ mlt(V, #A.MAX${WINDOW}) }`,
+            (x, y) => sum(near9((i, j) => A(x + i, y + j))) * Math.max(...near9((i, j) => A(x + i, y + j)))],
+         three: [`#A.SUM${WINDOW}{ #B.SUM${WINDOW}{ add(V, #A.SUM${WINDOW}{ V }) } }`,
+            (x, y) => 9 * (sum(near9((i, j) => B(x + i, y + j))) + 9 * sum(near9((i, j) => A(x + i, y + j))))],
+      };
+      const { fields } = await runSketch([
+         `#A { dim = (${W}, ${H}); val_dom = REAL; run = add(C.x, mlt(C.y, 2)); }`,
+         `#B { dim = (${W}, ${H}); val_dom = REAL; run = mlt(C.x, C.y); }`,
+         ...Object.entries(CASES).map(([name, [run]]) => `#${name} { dim = (${W}, ${H}); val_dom = REAL; run = ${run}; }`),
+      ].join("\n"), { read: Object.keys(CASES) });
+      for (const [name, [, want]] of Object.entries(CASES)) {
+         let off = 0;
+         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) off = Math.max(off, Math.abs(fields[name].at(x, y)[0] - want(x, y)));
+         check(off < 1e-3, `nested reducers: ${name}`, `off by ${off}`);
+      }
+   }
 }

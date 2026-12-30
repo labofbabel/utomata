@@ -88,6 +88,15 @@ const valueOf = (payload) => payload.samples[0].value;
   assert.equal(got.length, n, "keyless emit reaches no binding");
 }
 
+// --- one coordinate is enough for a single row ---------------------------------
+{
+  const { core, drain } = engine();
+  const got = [];
+  core.setOutput("contrast", { format: "JSONL", onData: (p) => got.push(valueOf(p)) });
+  await drain("emit(#summary[0].y, contrast);");
+  assert.deepEqual(got, [-2]);
+}
+
 // --- malformed emits are dropped, not demoted ---------------------------------
 for (const bad of ["emit(#summary[0,0].xy, contrast);", "emit(#summary[0,0].w, contrast);", "emit(#summary[0,0].x contrast);",
                    "emit(#summary[0,0].x, contrast junk);", "emit(#summary[0,0].x,);", "emit(#summary.x, contrast);"]) {

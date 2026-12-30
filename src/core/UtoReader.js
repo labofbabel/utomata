@@ -182,7 +182,7 @@ export class UtoReader {
          if (enc !== "TXT") {
             throw new Error("Reading one component requires a TXT or JSONL output");
          }
-         if (!["x", "y", "z"].includes(component) || options.fullField || options.x == null || options.y == null) {
+         if (!["x", "y", "z"].includes(component) || options.fullField || options.x == null) {
             throw new Error("Reading one component requires a sampled cell and .x, .y, or .z");
          }
       }

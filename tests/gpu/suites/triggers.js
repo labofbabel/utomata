@@ -190,6 +190,18 @@ ${["A", "N", "M", "Q", "E"].map(history).join("")}
       u.destroy();
    }
 
+   for (const [dim, at] of [["(1, 1)", "[0, 0]"], ["(1, 1)", "[0]"], ["(4, 1)", "[0.3, 0]"], ["(4, 4)", "[0.3, 0.3]"], ["(2, 2, 2)", "[0.5, 0.5, 0.5]"]]) {
+      const u = await engine(`#A { dim = ${dim}; value_domain = REAL; set = (1, 2, 3); run = add(#A, 1); }
+@e(step == 5) { emit(#A${at}.x, x); emit(#A${at}.z, z); emit(#A${at}, all); emit(#A${at}.y); }`);
+      const got = {};
+      for (const key of ["x", "z", "all"]) u.setOutput(key, { format: "JSONL", onData: (p) => { got[key] = p.samples[0].value; } });
+      u.onSystemEvent("output.text", (e) => { got.y = e.value; });
+      const { error } = await u.runBatch({ ticks: 10 }).catch((err) => ({ error: err.message })) ?? {};
+      const [x, y, z] = got.all ?? [];
+      check(`emit one channel of a cell, dim ${dim}, ${at}`, x > 1 && got.x === x && got.y === y && got.z === z, error?.message ?? error ?? JSON.stringify(got));
+      u.destroy();
+   }
+
    for (const [value, test, fires] of [["0.1", "> 0.1", false], ["0.1", "< 0.1", false], ["0.1", "> 0.09", true], ["-2", "< -1.5", true]]) {
       const u = await engine(`#A { dim = (1, 1); value_domain = REAL; set = (${value}); run = (${value}); }
 #N { dim = (1, 1); value_domain = REAL; run = add(#N[0, 0], 1); }
