@@ -15,13 +15,11 @@ import {
   latticeTag,
   getLatticeTags,
   latticeTagDefaults,
-  getInputBuiltinNames,
 } from '../lang/lexiconQueries.js';
 import { UTO_VIEWPORT_READS } from '../lang/UtoLexicon.js';
 
-// DSL spelling(s) of the input-stream builtin (INPUT). Lexicon-driven, so the
-// name is swappable. `INPUT(id)` lowers to a stream-flagged lookup.
-const INPUT_BUILTINS = new Set(getInputBuiltinNames());
+// <name>, an input stream. Spaces are allowed inside.
+const STREAM_RE = /<\s*([A-Za-z_][A-Za-z0-9_]*)\s*>/y;
 
 const isViewportRead = (word) => Object.hasOwn(UTO_VIEWPORT_READS, word ?? "");
 
@@ -255,6 +253,17 @@ export class UtoAST {
         });
         i++;
         continue;
+      }
+
+      // <stream>
+      if (c === '<') {
+        STREAM_RE.lastIndex = i;
+        const m = STREAM_RE.exec(input);
+        if (m) {
+          i = STREAM_RE.lastIndex;
+          tokens.push({ type: 'STREAM', value: m[1], from: start, to: i });
+          continue;
+        }
       }
 
       // $uniform
@@ -523,14 +532,12 @@ export class UtoAST {
       return this._parseHashThing();   // assumed to set .range
     }
 
-    // INPUT(id) → data-stream reference (sampled like a read-only field).
-    // The builtin name is lexicon-driven (INPUT_BUILTINS), so it is swappable.
-    if (
-      tok.type === 'IDENT' &&
-      INPUT_BUILTINS.has(tok.value) &&
-      this._peek(1)?.type === '('
-    ) {
-      return this._parseInputThing();
+    // <name> → input stream, sampled like a read-only field
+    if (tok.type === 'STREAM') {
+      return this._parseStreamThing();
+    }
+    if (tok.type === 'IDENT' && tok.value === 'INPUT' && this._peek(1)?.type === '(') {
+      return this._parseRemovedInput();
     }
 
     // NEW: viewport lookup start
@@ -901,36 +908,32 @@ export class UtoAST {
     return this._parseLookup(fieldName);
   }
 
-  // INPUT(id) — a data-stream reference. `id` is the name of a stream set via
-  // the API. Lowers to a bare lookup node flagged `stream` (full-image
-  // projection across the sampling field), so it rides the field-dep pipeline
-  // (dep capture, binding, sampling) and the compiler skips the "field not
-  // defined" warning. The name resolves to a registered stream at bind time.
-  _parseInputThing() {
-    const nameTok = this._expect('IDENT'); // the builtin (INPUT)
-    this._expect('(');
-
-    const idTok = this._peek();
-    if (!idTok || idTok.type !== 'IDENT') {
-      this._addError({
-        code: "INPUT_EXPECTS_ID",
-        message: `${nameTok.value}(...) expects an input stream id, e.g. ${nameTok.value}(myImage).`,
-        from: nameTok.from,
-        to: idTok?.to ?? nameTok.to,
-      });
-      // best-effort recovery: skip to ')'
-      while (this._peek() && this._peek().type !== ')') this._next();
-      this._match(')');
-      return this._makeErrorNode(nameTok, "INPUT_EXPECTS_ID");
-    }
-    const id = idTok.value;
-    this._next();
-    this._expect(')');
-
-    const node = new FieldLookupNode(id, "rel", null); // bare = full projection
+  // <name>: an input stream. It lowers to a bare lookup flagged `stream`, which
+  // spreads the whole picture over the field that reads it, and rides the
+  // field-dep pipeline (dep capture, binding, sampling). The name resolves to a
+  // registered stream at bind time.
+  _parseStreamThing() {
+    const tok = this._expect('STREAM');
+    const node = new FieldLookupNode(tok.value, "rel", null);
     node.stream = true;
-    node.range = { from: nameTok.from, to: this._peek(-1)?.to ?? nameTok.to };
+    node.range = { from: tok.from, to: tok.to };
     return node;
+  }
+
+  // INPUT(name) was the spelling of a stream before <name>.
+  _parseRemovedInput() {
+    const nameTok = this._expect('IDENT');
+    this._expect('(');
+    const id = this._peek()?.type === 'IDENT' ? this._peek().value : "name";
+    while (this._peek() && this._peek().type !== ')') this._next();
+    const end = this._match(')');
+    this._addError({
+      code: "INPUT_REMOVED",
+      message: `INPUT(${id}) is now written <${id}>.`,
+      from: nameTok.from,
+      to: end?.to ?? nameTok.to,
+    });
+    return this._makeErrorNode(nameTok, "INPUT_REMOVED");
   }
 
   // Lookup:

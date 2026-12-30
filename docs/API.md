@@ -227,7 +227,7 @@ a no-op.
 
 ## Live inputs
 
-A sketch samples a named input stream with `INPUT(name)`. Register the stream
+A sketch reads a named input stream as `<name>`. Register the stream
 before compiling so the reference binds; until data arrives it samples black.
 
 ```js

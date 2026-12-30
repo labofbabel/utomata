@@ -33,7 +33,7 @@ const log = (m, c = "") => { const d = document.createElement("div"); d.classNam
 // #view   the camera, dimmed, with motion painted on top
 const SOURCE = `
 $fade = (0.08, 0.0, 0.0);
-#cam    { dim = (160,120,1); run = INPUT(webcam); }
+#cam    { dim = (160,120,1); run = <webcam>; }
 #trail  { dim = (160,120,1); run = mix(#, #cam, $fade.x); }
 #motion { dim = (160,120,1); run = lrg(len(sub(#cam, #trail)), 0.12); }
 #view   { dim = (160,120,1); run = mix(mlt(#cam, 0.35), (1.0, 0.85, 0.2), #motion.x); }
@@ -45,7 +45,7 @@ const stopBtn = document.getElementById("stop");
 try {
   const u = new Utomata({ canvas: document.getElementById("view"), overlay: false });
   await u.init();
-  u.setStream("webcam", { kind: "webcam" });   // register before compiling so INPUT(webcam) binds;
+  u.setStream("webcam", { kind: "webcam" });   // register before compiling so <webcam> binds;
   u.compile(SOURCE, { set: true });            // it samples black until a camera is open
   await u.whenCompiled();
   u.start();

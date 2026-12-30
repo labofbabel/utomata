@@ -97,7 +97,7 @@ const VIEWPORT_CELL_BUILTINS = new Set([
 ]);
 
 // These run with any number of arguments (missing ones get a default).
-const LOOSE_ARITY = new Set(["rand", "srand", "INPUT"]);
+const LOOSE_ARITY = new Set(["rand", "srand"]);
 
 const DEFAULT_FIELD_EXPR = "vec(0)";
 

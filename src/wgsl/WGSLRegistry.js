@@ -35,7 +35,7 @@ import {
    scalari,
 } from "./WGSLRegistry_i32.js";
 
-import { getOperatorNames, getInputBuiltinNames } from "../lang/lexiconQueries.js";
+import { getOperatorNames } from "../lang/lexiconQueries.js";
 
 
 // =========================================================
@@ -51,11 +51,6 @@ import { getOperatorNames, getInputBuiltinNames } from "../lang/lexiconQueries.j
 function _assertOperatorVocabularyConsistent() {
    const lex = new Set(getOperatorNames());
 
-   // `input`-category builtins (INPUT) are parse-time constructs: they lower to
-   // a stream-flagged lookup, not a registry function call, so they
-   // intentionally have no FLOAT/INT lowering. Exclude them from the parity
-   // check (they are never emitted as a call).
-   for (const name of getInputBuiltinNames()) lex.delete(name);
    lex.delete("mat");   // a list of lights, taken apart by ViewportProgramBuilder
 
    const tables = [

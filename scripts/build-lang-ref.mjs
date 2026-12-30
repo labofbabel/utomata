@@ -373,16 +373,6 @@ table(["Name", "Description"], byCat("constant").map((s) => [
    code(s.internal), s.note + ((s.tags ?? []).includes("legacy") ? " *(legacy)*" : ""),
 ]));
 
-// ===== I/O =====
-const ioOps = visibleOps.filter((o) => o.meta.group === "input");
-if (ioOps.length) {
-   push("## I/O");
-   blank();
-   push("Sample external input streams (images, webcam, OSC) registered via the API.");
-   blank();
-   table(["Signature", "Description"], opRows(ioOps));
-}
-
 // =============================================================================
 // write + report
 // =============================================================================

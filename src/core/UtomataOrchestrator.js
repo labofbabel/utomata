@@ -1468,7 +1468,7 @@ export class UtomataOrchestrator {
 
   /**
    * Registered stream names (map keys). Consumed by the compiler to
-   * recognize a `STREAM(id)` reference as a valid stream dependency and suppress
+   * recognize a `<name>` reference as a valid stream dependency and suppress
    * the field MISSING_FIELD_REFERENCE warning, and by hosts to know
    * which `<id>` tokens are data-streams vs value inputs.
    */

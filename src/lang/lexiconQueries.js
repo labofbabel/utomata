@@ -51,20 +51,6 @@ export function getOperatorNames() {
    ]);
 }
 
-/**
- * DSL spellings of the input-stream builtin(s) — operators in the "input"
- * category (today: INPUT). `INPUT(id)` references a stream set via the API.
- * Sourced from the lexicon so the spelling is swappable (INPUT/DATA/STREAM).
- */
-export function getInputBuiltinNames() {
-   const out = [];
-   for (const [name, spec] of Object.entries(UTO.operators)) {
-      if (spec?.category !== "input") continue;
-      out.push(name, ...(spec.aliases ?? []));
-   }
-   return out;
-}
-
 /** Mathematical constant names (PI, TAU, …) available as bare identifiers. */
 export function getConstantNames() {
    return Object.keys(UTO.constants);

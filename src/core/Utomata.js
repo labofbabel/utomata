@@ -575,7 +575,7 @@ export class Utomata {
   setStreamSource(name, source, opts) { return this._core.setStreamSource(name, source, opts); }
 
   /**
-   * Open a camera into a live stream sampled by `INPUT(name)`. Async; asks the
+   * Open a camera into a live stream read as `<name>`. Async; asks the
    * viewer for permission. The stream exists as soon as this is called, so
    * compiling right after it binds. Resolves to { name, width, height,
    * deviceId, video }; rejects with the browser's error (e.g. NotAllowedError).

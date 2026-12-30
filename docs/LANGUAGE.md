@@ -16,7 +16,7 @@ Top-level named forms. Each is written as its marker followed by a name you choo
 | `^viewport` | named camera / scene viewport |
 | `$uniform` | runtime-controlled uniform parameter |
 | `@trigger` | trigger block (in an expression, a legacy absolute-lookup token) |
-| `<stream>` | external input stream, fed by the host |
+| `<stream>` | input stream: pictures or signals from outside the program, read like a field |
 
 ## Fields
 
@@ -483,11 +483,3 @@ Reserved value identifiers, available as bare names in any expression.
 | `TAU` | τ = 2π ≈ 6.28319 (one full turn) |
 | `TWO_PI` | synonym of TAU *(legacy)* |
 | `HALF_PI` | π/2 ≈ 1.5708 |
-
-## I/O
-
-Sample external input streams (images, webcam, OSC) registered via the API.
-
-| Signature | Description |
-| --- | --- |
-| `INPUT(a)` | sample a named input stream (image/webcam/OSC) set via the API |

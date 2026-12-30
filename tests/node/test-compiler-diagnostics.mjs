@@ -540,4 +540,18 @@ function fieldDef(source, name = "A") {
   for (const word of getLatticeTags()) assert.equal(latticeTag(word).word, word);
 }
 
+// Input streams: <name>. INPUT(name) was the spelling before.
+{
+  const codes = (expr) => new UtoCompiler().compileUtoProgram(`#A { dim = (8, 8); run = ${expr}; }`).errors.map((e) => e.code);
+  for (const ok of ["<webcam>", "< webcam >", "<cam_2>.x", "add(<a>, <b>)", "lrg(<a>.x, 0.5)"]) assert.deepEqual(codes(ok), [], ok);
+  for (const bad of ["<>", "<2>", "<a", "<a b>"]) assert.ok(codes(bad).includes("UNEXPECTED_CHAR"), bad);
+
+  const { errors } = new UtoCompiler().compileUtoProgram("#A { dim = (8, 8); run = add(INPUT(webcam), 1); }");
+  assert.deepEqual(errors.map((e) => e.message), ["INPUT(webcam) is now written <webcam>."]);
+
+  // In a trigger, < and > compare.
+  const { errors: none } = new UtoCompiler().compileUtoProgram("#A { dim = (8, 8); run = 0; } @a(#A[0, 0].x < 1) { stop(#A); } @b(#A[0, 0].x > 1) { stop(#A); }");
+  assert.deepEqual(none, []);
+}
+
 console.log("Compiler diagnostic metadata tests passed");

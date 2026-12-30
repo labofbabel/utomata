@@ -58,7 +58,7 @@ export const UTO_SIGILS = deepFreeze({
    "^": { entity: "viewport",  live: true, note: "named camera / scene viewport" },
    "$": { entity: "uniform",   live: true, note: "runtime-controlled uniform parameter" },
    "@": { entity: "trigger",   live: true, note: "trigger block (in an expression, a legacy absolute-lookup token)" },
-   "<": { entity: "stream",    live: true, note: "external input stream, fed by the host" },
+   "<": { entity: "stream",    live: true, note: "input stream: pictures or signals from outside the program, read like a field" },
 });
 
 
@@ -263,8 +263,7 @@ export const UTO_ENUMS = deepFreeze({
 // reads. `category` groups operators; `arity` is the accepted argument count(s).
 // All operators are per-channel (vec3-in, vec3-out); scalar results splat.
 // `category` groups operators for docs/tooling (purely informational — only the
-// feeder and getInputBuiltinNames read it; "input" is load-bearing for the
-// latter). `hidden: true` marks operators the engine uses internally / applies
+// feeder reads it). `hidden: true` marks operators the engine uses internally / applies
 // automatically and that should NOT appear in the public language reference
 // (they remain valid + highlighted). Bare parentheses `(a,b,c)` are the vector
 // literal; `vec(...)` is still accepted but hidden.
@@ -329,12 +328,6 @@ export const UTO_OPERATORS = deepFreeze({
    // Random
    rand: { arity: [1, 3], aliases: [], category: "random", note: "deterministic per-cell random from a seed, [0,1)" },
    srand: { arity: [1, 3], aliases: [], category: "random", note: "signed deterministic per-cell random from a seed, [−1,1)" },
-
-   // I/O. `INPUT(id)` samples a named external input stream (image / webcam /
-   // OSC) registered via the API; the id is the stream's map key. Sampled like a
-   // read-only field (the source projects across the field). category MUST stay
-   // "input" — getInputBuiltinNames keys on it.
-   INPUT: { arity: [1], aliases: [], category: "input", note: "sample a named input stream (image/webcam/OSC) set via the API" },
 
    // Viewports. A list, not a value: only the whole of `light` or
    // `light_direction` (UtoCompiler), and never lowered (ViewportProgramBuilder).

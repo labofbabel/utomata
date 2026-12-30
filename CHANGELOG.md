@@ -3,7 +3,7 @@
 What changed in each version of Utomata: the language, the JavaScript API, and
 anything that can change how an existing sketch looks. Newest first.
 
-## Unreleased
+## 0.3.0-beta.1 (2026-12-30)
 
 **Can change how a sketch looks**
 
@@ -41,6 +41,13 @@ anything that can change how an existing sketch looks. Newest first.
 - A viewport property with one number, as in `background = 0.5`, uses it for all
   three channels. It used to be ignored. With two, the third is 0, as in every
   other expression; it used to repeat the second.
+
+**`INPUT(name)` is now `<name>`**
+
+An input stream is written `<webcam>`: `run = mix(#, <webcam>, 0.1);`.
+`INPUT()` is an error that says so. For a text that is replaced before
+compiling, use a macro with a value of its own, `&size = 64;`, which
+`patchProgram(source, { "&size": "128" })` changes.
 
 **Expressions in viewports**
 
