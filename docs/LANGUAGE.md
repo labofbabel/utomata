@@ -325,6 +325,22 @@ Moving the camera by hand takes over from `position`, `look` and `up` until the 
 | `fill` | `(1, 1, 1)` | ambient/fill light colour |
 | `light_direction` | `(1, -1, -0.5)` | directional light direction; one for each light: mat(a, b, …) *(short: `light_dir`)* |
 
+### Reading a viewport
+
+A field reads a viewport as a picture of the field's own size.
+
+| Form | Gives |
+| --- | --- |
+| `^cam` | colour |
+| `^cam.depth` | distance from the camera along its view, in world units; the far plane where nothing is drawn |
+| `^cam.normal` | direction the surface faces, in the world, on the side that is lit; 0 where nothing is drawn |
+
+Each takes coordinates like a field: `^cam.depth(1, 0)` is one cell to the right, `^cam.depth[0, 0]` a fixed place. The picture ends at its edge, whatever the field's `bound`. Depth has the same value in `x`, `y` and `z`. A field keeps values within its `value_domain`: store distances with `REAL` and normals with `SIGNED` or `REAL`.
+
+```uto
+#photo { run = mix(^cam, (0.8, 0.8, 0.9), clp(div(^cam.depth, 5), 0, 1)); }   // haze
+```
+
 ### Lights
 
 A viewport has up to four directional lights, which add up. List them with `mat`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.

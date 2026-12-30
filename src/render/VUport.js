@@ -18,6 +18,7 @@ import { DebugOverlay, isGridType } from "./DebugOverlay.js";
 import { FormationLabelQuad } from "./FormationLabelQuad.js";
 
 import { ViewportProgram } from "./ViewportProgram.js";
+import { COLOR, hasOutput, perOutput } from "./viewportOutputs.js";
 import { LIGHTS, VIEWPORT_VALUES, plainValue } from "./viewportValues.js";
 import { CAMERA_VEC4S, LIGHTS_AT, seedHalves } from "../wgsl/cameraWGSL.js";
 
@@ -949,9 +950,12 @@ export class VUport {
     // is a simulation input and must render regardless — otherwise turning
     // the display off (or running canvas-less) silently blanks those fields.
 
-    if (!colorView || !width || !height) {
+    const outputs = options.outputs ?? COLOR;
+    const views = { [COLOR]: colorView, depth: options.depthView, normal: options.normalView };
+
+    if (!width || !height || outputs.split("+").some((o) => !views[o])) {
       console.warn(
-        `VUport(${this.name}): _renderToView requires view + width + height.`
+        `VUport(${this.name}): _renderToView requires a view for each output + width + height.`
       );
       return;
     }
@@ -1027,16 +1031,20 @@ export class VUport {
     const clear = options.clear ?? true;
     const attachmentFormat = options.colorFormat || this.presentationFormat;
 
-    const pass = encoder.beginRenderPass({
+    const empty = {
+      [COLOR]: { r: bg[0], g: bg[1], b: bg[2], a: 1 },
+      depth: { r: this.spec.camera.projection[1], g: 0, b: 0, a: 0 },
+      normal: { r: 0, g: 0, b: 0, a: 0 },
+    };
+
+    let pass = encoder.beginRenderPass({
       label: `Viewport ${this.name} render`,
-      colorAttachments: [
-        {
-          view: colorView,
-          clearValue: { r: bg[0], g: bg[1], b: bg[2], a: 1 },
-          loadOp: clear ? "clear" : "load",
-          storeOp: "store",
-        },
-      ],
+      colorAttachments: perOutput(outputs, (output) => ({
+        view: views[output],
+        clearValue: empty[output],
+        loadOp: clear ? "clear" : "load",
+        storeOp: "store",
+      })),
 
       depthStencilAttachment: {
         view: depthView,
@@ -1046,8 +1054,9 @@ export class VUport {
       },
     });
 
-    if (computed && clear && this.spec.__sources.expressions.asts.background) {
-      this.program.drawBackground(pass, computed, { colorFormat: attachmentFormat, depthFormat: this.depthFormat });
+    const asts = computed && this.spec.__sources.expressions.asts;
+    if (clear && asts && (asts.background || (asts.projection && hasOutput(outputs, "depth")))) {
+      this.program.drawBackground(pass, computed, { colorFormat: attachmentFormat, depthFormat: this.depthFormat, outputs });
     }
 
     const formations = this.utomata.listFormations();
@@ -1055,23 +1064,13 @@ export class VUport {
     for (const f of formations) {
       if (!f) continue;
 
-      if (f.ensurePipeline(this.device, attachmentFormat) === false) {
+      if (f.ensurePipeline(this.device, attachmentFormat, outputs) === false) {
         continue;
       }
 
       const camBG = f.getCameraBindGroup(renderCameraBuffer);
 
-      f.encodeDraw(pass, camBG, timeSeconds);
-    }
-
-    if (this.showFormationLabels) {
-      this._encodeFormationLabelQuads(pass, {
-        formations,
-        viewProj,
-        eye,
-        background: bg,
-        colorFormat: attachmentFormat,
-      });
+      f.encodeDraw(pass, camBG, timeSeconds, outputs);
     }
 
     // ---------------------------------------------------------------------------
@@ -1083,6 +1082,28 @@ export class VUport {
       this.getGridType() !== "none" &&
       this.utomata._overlayEnabled !== false &&
       (options.includeDebugOverlay ?? true);
+
+    // Labels and guides are on the picture, not in the scene: they leave depth
+    // and normals alone.
+    if (outputs !== COLOR && (this.showFormationLabels || includeDebugOverlay)) {
+      pass.end();
+      if (!colorView) return;
+      pass = encoder.beginRenderPass({
+        label: `Viewport ${this.name} labels and guides`,
+        colorAttachments: [{ view: colorView, loadOp: "load", storeOp: "store" }],
+        depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" },
+      });
+    }
+
+    if (this.showFormationLabels) {
+      this._encodeFormationLabelQuads(pass, {
+        formations,
+        viewProj,
+        eye,
+        background: bg,
+        colorFormat: attachmentFormat,
+      });
+    }
 
     const dbg = this.debugOverlay;
 
@@ -1143,16 +1164,12 @@ export class VUport {
 
   /**
    * Public render API: caller MUST supply colorView + targetWidth + targetHeight.
+   * `outputs` (viewportOutputs.js) asks for depth and normals as well, or
+   * instead: give a depthView and normalView for those, and no colorView
+   * unless it is among them.
    */
   render(encoder, timeSeconds, options = {}) {
     const { colorView, targetWidth, targetHeight } = options;
-
-    if (!colorView || !targetWidth || !targetHeight) {
-      console.warn(
-        `VUport(${this.name}): render() requires colorView + targetWidth + targetHeight`
-      );
-      return;
-    }
 
     this._renderToView(
       encoder,

@@ -26,9 +26,11 @@
 // Hooks (all per-build):
 //   lower({ report, fail }) -> kernel { code, bindingLayout, ... }   (step 1)
 //   makeLayouts(kernel, { report, fail }) -> layouts                 (step 2)
-//   makePipeline({ device, shaderModule, layouts, kernel }) -> Promise<pipeline> (step 5)
+//   makePipeline({ device, shaderModule, layouts, kernel, outputs }) -> Promise<pipeline> (step 5)
+//   outputs() -> the sets of outputs to build a pipeline for (viewportOutputs.js)
+//   built() / addPipeline(outputs, pipeline)    one more, for the committed shader
 //   currentKey() -> the key of what the formation wants now          (step 6)
-//   commit({ kernel, layouts, shaderModule, pipeline })             (step 6, on accept)
+//   commit({ kernel, layouts, shaderModule, pipelines })             (step 6, on accept)
 //   onReject()                                                       (on any rejection)
 //
 // `fail(diag)` reports a diagnostic and aborts the current build (the hook
@@ -78,6 +80,27 @@ export class FormationPipelineStager {
       this._pipelinePromise = this._run(device, pipelineKey, hooks).finally(() => {
          this._pipelinePromise = null;
       });
+   }
+
+   /**
+    * Build the committed shader's pipeline for another set of outputs: a field
+    * started to read a viewport's depth or normals.
+    */
+   add(device, outputs, hooks) {
+      if (this._pipelinePromise) return;
+      const { kernel, layouts, shaderModule } = hooks.built();
+      this._pipelinePromise = hooks.makePipeline({ device, shaderModule, layouts, kernel, outputs })
+         .catch((err) => {
+            this.emitDiagnosticOnce({
+               kind: "javascript-exception",
+               severity: "error",
+               phase: "formation.createRenderPipelineAsync",
+               message: err?.message || String(err),
+            });
+            return null;   // not tried again until the shader changes
+         })
+         .then((pipeline) => hooks.addPipeline(outputs, pipeline))
+         .finally(() => { this._pipelinePromise = null; });
    }
 
    /** Reset so the next request() actually rebuilds (program/size changed). */
@@ -235,13 +258,14 @@ export class FormationPipelineStager {
       }
 
       // ----- 5. Render pipeline under validation scope -----
-      let pipeline;
+      let pipelines;
       try {
          // push → issue → pop with no await in between (shared-device safety).
          device.pushErrorScope("validation");
-         const pending = hooks.makePipeline({ device, shaderModule, layouts, kernel });
+         const pending = Promise.all([...hooks.outputs()].map(async (outputs) =>
+            [outputs, await hooks.makePipeline({ device, shaderModule, layouts, kernel, outputs })]));
          const pendingScope = device.popErrorScope();
-         pipeline = await pending;
+         pipelines = new Map(await pending);
          const scopeError = await pendingScope;
          if (scopeError) {
             report({
@@ -271,7 +295,7 @@ export class FormationPipelineStager {
          this.emitCompileResult("superseded", { diagnostics, code });
          return false;
       }
-      hooks.commit({ kernel, layouts, shaderModule, pipeline });
+      hooks.commit({ kernel, layouts, shaderModule, pipelines });
 
       this.lastDiagnostics = diagnostics;
       this._markAccepted(pipelineKey, diagnostics);

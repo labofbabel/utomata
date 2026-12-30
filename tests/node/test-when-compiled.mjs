@@ -63,7 +63,7 @@ function makeKernel({ dirty = false, supersedeTimes = 0 } = {}) {
       return false;
     },
   };
-  await whenCompiled.call({ fields: new Map(), formations: new Map([["s", formation]]), device: {} });
+  await whenCompiled.call({ fields: new Map(), viewportOutputs: () => [], formations: new Map([["s", formation]]), device: {} });
   assert.equal(built, true, "whenCompiled waited for the formation");
 }
 

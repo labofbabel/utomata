@@ -21,6 +21,7 @@
 // on FieldKernel.
 // ============================================================================
 
+import { COLOR, OUTPUT_FORMATS, hasOutput, outputsByViewport } from "../render/viewportOutputs.js";
 import { viewId, viewKeyFor } from "./viewKey.js";
 import { textureKind, viewOfKind, constantView } from "./depTextures.js";
 import { DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";
@@ -637,7 +638,8 @@ export class FieldRuntime {
   getMemoryInfo() {
     const bytesPerPixel = (format) => {
       if (format === "rgba16float") return 8;
-      if (format === "rgba8unorm" || format === "bgra8unorm" || format === "rgba8unorm-srgb") return 4;
+      if (format === "rgba16float") return 8;
+      if (/8unorm|^r32float$/.test(format)) return 4;
       return 16; // rgba32float / rgba32sint
     };
     const texBytes = (tex) =>
@@ -695,15 +697,22 @@ export class FieldRuntime {
 
   _renderViewportIntoTextures(encoder, timeSeconds) {
     const field = this.field;
-    const sampleNames = field._kernel?.viewportSampleNames;
-    if (!sampleNames || !sampleNames.length) return;
+    const sampleNames = field._kernel?.viewportSampleNames ?? [];
+
+    // What an edit stopped reading.
+    for (const [read, tex] of this.viewportTextures) {
+      if (sampleNames.includes(read)) continue;
+      this.viewportTextures.delete(read);
+      this._scheduleTextureRecycle([tex]);
+    }
+    if (!sampleNames.length) return;
 
     const ut = field.utomata;
     if (!ut || typeof ut.getViewport !== "function") return;
 
     const [w, h] = field.size;
 
-    for (const vpName of sampleNames) {
+    for (const [vpName, outputs] of outputsByViewport(sampleNames)) {
       const vp = typeof ut.getViewportForLookup === "function"
         ? ut.getViewportForLookup(vpName)
         : ut.getViewport(vpName);
@@ -711,12 +720,15 @@ export class FieldRuntime {
         console.warn(`[Field:${field.name}] viewport '${vpName}' not found.`);
         continue;
       }
-      const tex = this._ensureViewportTexture(vpName);
-      if (!tex) continue;
+      const viewOf = (output) => hasOutput(outputs, output)
+        ? this._ensureViewportTexture(vpName, output)._utView
+        : null;
 
-      const colorView = tex._utView ?? tex.createView();
       vp.render(encoder, timeSeconds, {
-        colorView,
+        outputs,
+        colorView: viewOf(COLOR),
+        depthView: viewOf("depth"),
+        normalView: viewOf("normal"),
         targetWidth: w,
         targetHeight: h,
         clear: true,
@@ -725,17 +737,19 @@ export class FieldRuntime {
     }
   }
 
-  _ensureViewportTexture(vpName) {
-    const existing = this.viewportTextures.get(vpName);
+  /** The texture a drawing of the viewport fills for this field. */
+  _ensureViewportTexture(vpName, output = COLOR) {
+    const read = output === COLOR ? vpName : `${vpName}.${output}`;
+    const existing = this.viewportTextures.get(read);
     if (existing) return existing;
 
     const field = this.field;
     const device = field.device;
     const [w, h] = field.size;
-    const format = field.utomata.presentationFormat || "bgra8unorm";
+    const format = OUTPUT_FORMATS[output] ?? (field.utomata.presentationFormat || "bgra8unorm");
 
     const tex = device.createTexture({
-      label: `Field:${field.name}/Viewport:${vpName}`,
+      label: `Field:${field.name}/Viewport:${read}`,
       size: { width: w, height: h },
       format,
       usage:
@@ -746,7 +760,7 @@ export class FieldRuntime {
     // Cached view: used both as render attachment and binding;
     // creating one per dispatch defeated the bind-group cache key.
     tex._utView = tex.createView();
-    this.viewportTextures.set(vpName, tex);
+    this.viewportTextures.set(read, tex);
     return tex;
   }
 }

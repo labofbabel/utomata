@@ -24,6 +24,9 @@ export const seedHalves = (seed) => [(seed >>> 16) & 0xffff, seed & 0xffff];
 export const useSeed = (halves) =>
   `_uto_seed_salt = vec3<u32>((u32(${halves}.x) << 16u) | u32(${halves}.y));`;
 
+/** Where `far` is: vec4 and component. */
+export const FAR_AT = [7, 1];
+
 /** vec4 index of the lights: direction and colour of each in turn. */
 export const LIGHTS_AT = 8;
 
@@ -46,7 +49,7 @@ struct Camera {
   ambientColor : vec3<f32>,
   _pad0        : f32,
 
-  // From the viewport's projection; uto_depth01 needs them under perspective.
+  // From the viewport's projection; uto_distance needs them.
   near         : f32,
   far          : f32,
   seed         : vec2<f32>,   // the project seed, see seedHalves
@@ -68,4 +71,35 @@ fn uto_light(light : Light, N : vec3<f32>) -> vec3<f32> {
 fn uto_lighting(N : vec3<f32>) -> vec3<f32> {
   return camera.ambientColor${Array.from({ length: MAX_LIGHTS }, (_, i) => `
     + uto_light(camera.lights[${i}], N)`).join("")};
+}`;
+
+/** What a formation's fragment is: shade() fills it in, the entry points write it. */
+export const FRAGMENT_OUTPUT_WGSL = /* wgsl */`struct Shaded {
+  color  : vec3<f32>,
+  normal : vec3<f32>,   // unit length, in the world, on the side that is lit
+};
+
+// Distance from the camera along its view, in world units. Orthographic depth
+// is linear in position.z; in perspective position.w is 1 / distance.
+fn uto_distance(position : vec4<f32>) -> f32 {
+  if (camera.perspective > 0.5) { return 1.0 / position.w; }
+  return mix(camera.near, camera.far, position.z);
+}`;
+
+/** The locations are those of render/viewportOutputs.js. */
+export const FRAGMENT_ENTRIES_WGSL = /* wgsl */`struct Outputs {
+  @location(0) color  : vec4<f32>,
+  @location(1) depth  : f32,
+  @location(2) normal : vec4<f32>,
+};
+
+@fragment
+fn fs(in : VSOut, @builtin(front_facing) isFront : bool) -> @location(0) vec4<f32> {
+  return vec4<f32>(shade(in, isFront).color, 1.0);
+}
+
+@fragment
+fn fsOutputs(in : VSOut, @builtin(front_facing) isFront : bool) -> Outputs {
+  let s = shade(in, isFront);
+  return Outputs(vec4<f32>(s.color, 1.0), uto_distance(in.position), vec4<f32>(s.normal, 0.0));
 }`;

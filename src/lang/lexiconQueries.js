@@ -311,3 +311,6 @@ export function getLatticeTags() {
 export function latticeTagDefaults() {
    return Object.fromEntries(Object.entries(LATTICE.tags).map(([group, t]) => [group, t.default]));
 }
+
+/** What a viewport lookup reads: "cam", "cam.depth" or "cam.normal". */
+export const viewportRead = (node) => (node.map ? `${node.viewportName}.${node.map}` : node.viewportName);

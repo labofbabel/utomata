@@ -7,6 +7,7 @@
  */
 
 // SurfaceFormation.js
+import { COLOR, fragmentEntry, outputTargets } from "./viewportOutputs.js";
 import { WGSLFormationBackend } from "../wgsl/WGSLFormationBackend.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { FormationPipelineStager } from "./FormationPipelineStager.js";
@@ -30,7 +31,8 @@ export class SurfaceFormation {
     this.version = 0;
 
     // GPU resources
-    this.pipeline = null;
+    this.pipeline = null;      // colour alone
+    this.pipelines = new Map();   // by outputs, see viewportOutputs.js
     this.vertexBuffer = null;
     this.indexBuffer = null;
     this.indexCount = 0;
@@ -200,7 +202,7 @@ export class SurfaceFormation {
   // ------------------------------------------------------------------
   // Pipeline + bind groups
   // ------------------------------------------------------------------
-  ensurePipeline(device, presentationFormat) {
+  ensurePipeline(device, presentationFormat, outputs = COLOR) {
     if (!device) throw new Error("SurfaceFormation.ensurePipeline: no device.");
     this.device = device;
 
@@ -220,6 +222,11 @@ export class SurfaceFormation {
 
       // The last good pipeline keeps drawing until the commit hook swaps it.
       if (!canDrawCommitted(this)) return false;
+    }
+
+    if (!this.pipelines.has(outputs)) {
+      this._stager.add(device, outputs, this._pipelineHooks(presentationFormat));
+      return false;
     }
 
     if (!this.paramsBuffer || this._paramsDirty) {
@@ -353,7 +360,7 @@ export class SurfaceFormation {
       },
 
       // 5. Build the surface render pipeline (validated by the stager's scope).
-      makePipeline: ({ device, shaderModule, layouts, kernel }) =>
+      makePipeline: ({ device, shaderModule, layouts, kernel, outputs }) =>
         device.createRenderPipelineAsync({
           label: `Formation:${this.name}/surface-pipeline`,
           layout: layouts.pipelineLayout,
@@ -364,8 +371,8 @@ export class SurfaceFormation {
           },
           fragment: {
             module: shaderModule,
-            entryPoint: "fs",
-            targets: [{ format: presentationFormat }],
+            entryPoint: fragmentEntry(outputs),
+            targets: outputTargets(outputs, presentationFormat),
           },
           primitive: kernel.primitive || {
             topology: "triangle-list",
@@ -378,10 +385,15 @@ export class SurfaceFormation {
           },
         }),
 
+      // The pipelines to build: colour, and what fields read besides.
+      outputs: () => new Set([COLOR, ...this.utomata.viewportOutputs()]),
+      built: () => this._built,
+      addPipeline: (outputs, pipeline) => this.pipelines.set(outputs, pipeline),
+
       // 6. Commit the validated candidate.
       currentKey: () => this._makePipelineKey(presentationFormat),
 
-      commit: ({ kernel, layouts, pipeline }) => {
+      commit: ({ kernel, layouts, shaderModule, pipelines }) => {
         this.shaderCode = kernel.code;
         this.bindingLayout = kernel.bindingLayout;
 
@@ -391,7 +403,9 @@ export class SurfaceFormation {
         this.fieldUniformBindGroupLayout = layouts.fieldUniformBindGroupLayout;
 
         this.depthFormat = kernel.depthFormat || "depth24plus";
-        this.pipeline = pipeline;
+        this.pipelines = pipelines;
+        this.pipeline = pipelines.get(COLOR);
+        this._built = { kernel, layouts, shaderModule };
 
         this._pipelineDirty = false;
         this._paramsDirty = true;
@@ -630,12 +644,13 @@ export class SurfaceFormation {
   // ------------------------------------------------------------------
   // Draw
   // ------------------------------------------------------------------
-  encodeDraw(passEncoder, cameraBindGroup, timeSeconds) {
-    if (!this.pipeline || !this.vertexBuffer || !this.indexBuffer) return false;
+  encodeDraw(passEncoder, cameraBindGroup, timeSeconds, outputs = COLOR) {
+    const pipeline = this.pipelines.get(outputs);
+    if (!pipeline || !this.vertexBuffer || !this.indexBuffer) return false;
 
     if (this.textureBindGroupLayout && !this.textureBindGroup) return false;
 
-    passEncoder.setPipeline(this.pipeline);
+    passEncoder.setPipeline(pipeline);
     passEncoder.setVertexBuffer(0, this.vertexBuffer);
     passEncoder.setIndexBuffer(this.indexBuffer, "uint32");
 
@@ -692,6 +707,7 @@ export class SurfaceFormation {
     this.indexBuffer?.destroy?.();
     this.paramsBuffer?.destroy?.();
 
+    this.pipelines.clear();
     this.pipeline = null;
     this.vertexBuffer = null;
     this.indexBuffer = null;

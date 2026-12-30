@@ -7,6 +7,7 @@
  */
 
 // InstanceFormation.js
+import { COLOR, fragmentEntry, outputTargets } from "./viewportOutputs.js";
 import { WGSLFormationBackend } from "../wgsl/WGSLFormationBackend.js";
 
 import { PlaytohGeometry } from "./PlaytohGeometry.js";
@@ -55,7 +56,8 @@ export class InstanceFormation {
       this.version = 0;
 
       // GPU resources
-      this.pipeline = null;
+      this.pipeline = null;      // colour alone
+      this.pipelines = new Map();   // by outputs, see viewportOutputs.js
       this.vertexBuffer = null;
       this.indexBuffer = null;
       this.indexCount = 0;
@@ -258,7 +260,7 @@ export class InstanceFormation {
    // ------------------------------------------------------------------
    // Pipeline + bind groups
    // ------------------------------------------------------------------
-   ensurePipeline(device, presentationFormat) {
+   ensurePipeline(device, presentationFormat, outputs = COLOR) {
       if (!device) throw new Error("InstanceFormation.ensurePipeline: no device.");
       this.device = device;
 
@@ -278,6 +280,11 @@ export class InstanceFormation {
 
          // The last good pipeline keeps drawing until the commit hook swaps it.
          if (!canDrawCommitted(this)) return false;
+      }
+
+      if (!this.pipelines.has(outputs)) {
+         this._stager.add(device, outputs, this._pipelineHooks(presentationFormat));
+         return false;
       }
 
       if (!this.paramsBuffer || this._paramsDirty) {
@@ -418,7 +425,7 @@ export class InstanceFormation {
          },
 
          // 5. Build the instance render pipeline (validated by the stager's scope).
-         makePipeline: ({ device, shaderModule, layouts, kernel }) =>
+         makePipeline: ({ device, shaderModule, layouts, kernel, outputs }) =>
             device.createRenderPipelineAsync({
                label: `Formation:${this.name}/instance-pipeline`,
                layout: layouts.pipelineLayout,
@@ -429,8 +436,8 @@ export class InstanceFormation {
                },
                fragment: {
                   module: shaderModule,
-                  entryPoint: "fs",
-                  targets: [{ format: presentationFormat }],
+                  entryPoint: fragmentEntry(outputs),
+                  targets: outputTargets(outputs, presentationFormat),
                },
                // Backend hands us a {topology, cullMode:"none"} descriptor; we
                // override cullMode with the resolved per-primitive value and
@@ -447,10 +454,15 @@ export class InstanceFormation {
                },
             }),
 
+         // The pipelines to build: colour, and what fields read besides.
+         outputs: () => new Set([COLOR, ...this.utomata.viewportOutputs()]),
+         built: () => this._built,
+         addPipeline: (outputs, pipeline) => this.pipelines.set(outputs, pipeline),
+
          // 6. Commit the validated candidate.
          currentKey: () => this._makePipelineKey(presentationFormat),
 
-         commit: ({ kernel, layouts, pipeline }) => {
+         commit: ({ kernel, layouts, shaderModule, pipelines }) => {
             this.shaderCode = kernel.code;
             this.bindingLayout = kernel.bindingLayout;
 
@@ -460,7 +472,9 @@ export class InstanceFormation {
             this.fieldUniformBindGroupLayout = layouts.fieldUniformBindGroupLayout;
 
             this.depthFormat = kernel.depthFormat || "depth24plus";
-            this.pipeline = pipeline;
+            this.pipelines = pipelines;
+            this.pipeline = pipelines.get(COLOR);
+            this._built = { kernel, layouts, shaderModule };
 
             this._pipelineDirty = false;
             this._paramsDirty = true;
@@ -711,12 +725,13 @@ export class InstanceFormation {
    // ------------------------------------------------------------------
    // Draw
    // ------------------------------------------------------------------
-   encodeDraw(passEncoder, cameraBindGroup, timeSeconds) {
-      if (!this.pipeline || !this.vertexBuffer || !this.indexBuffer) return;
+   encodeDraw(passEncoder, cameraBindGroup, timeSeconds, outputs = COLOR) {
+      const pipeline = this.pipelines.get(outputs);
+      if (!pipeline || !this.vertexBuffer || !this.indexBuffer) return;
 
       if (this.textureBindGroupLayout && !this.textureBindGroup) return;
 
-      passEncoder.setPipeline(this.pipeline);
+      passEncoder.setPipeline(pipeline);
       passEncoder.setVertexBuffer(0, this.vertexBuffer);
       passEncoder.setIndexBuffer(this.indexBuffer, "uint32");
 
@@ -749,6 +764,7 @@ export class InstanceFormation {
       }
       this.fieldUniformBuffers.clear();
 
+      this.pipelines.clear();
       this.pipeline = null;
       this.textureBindGroup = null;
       this.cameraBindGroup = null;

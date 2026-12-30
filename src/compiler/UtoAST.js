@@ -17,11 +17,13 @@ import {
   latticeTagDefaults,
   getInputBuiltinNames,
 } from '../lang/lexiconQueries.js';
+import { UTO_VIEWPORT_READS } from '../lang/UtoLexicon.js';
 
 // DSL spelling(s) of the input-stream builtin (INPUT). Lexicon-driven, so the
 // name is swappable. `INPUT(id)` lowers to a stream-flagged lookup.
 const INPUT_BUILTINS = new Set(getInputBuiltinNames());
 
+const isViewportRead = (word) => Object.hasOwn(UTO_VIEWPORT_READS, word ?? "");
 
 export class ScalarNode {
   constructor(value) { this.type = 'scalar'; this.value = value; this.swizzle = null; }
@@ -64,10 +66,11 @@ export class FieldLookupNode {
 }
 
 export class ViewportLookupNode {
-  constructor(viewportName, mode, coords) {
+  constructor(viewportName, mode, coords, map = null) {
     this.type = 'viewportLookup';
     this.viewportName = viewportName; // e.g. "default"
-    this.mode = mode;                 // "domain" | "rel" | "abs"
+    this.map = map;                   // null (colour) | "depth" | "normal"
+    this.mode = mode;                 // "rel" | "abs"
     this.coords = coords;             // [dx, dy] or [u, v] or null
     this.swizzle = null;              // filled later by swizzle parser
   }
@@ -683,6 +686,8 @@ export class UtoAST {
         node.errorReason = "SCALAR_SWIZZLE";
       }
 
+      if (node.type === 'viewportLookup') this._checkViewportSuffix(node, suffix, swizzleRange);
+
       // Attach swizzle suffix to the node.
       node.swizzle = suffix;
 
@@ -698,6 +703,22 @@ export class UtoAST {
     }
 
     return node;
+  }
+
+  _checkViewportSuffix(node, suffix, range) {
+    if (/^([xyz]{1,3}|[rgb]{1,3})$/.test(suffix)) return;
+    const name = `^${node.viewportName}`;
+    this._addError({
+      code: "BAD_VIEWPORT_SUFFIX",
+      message:
+        !node.map && /^([xyzw]*w[xyzw]*|[rgba]*a[rgba]*)$/.test(suffix)
+          ? `${name}.${suffix}: depth is ${name}.depth, the distance from the camera itself instead of a part of near to far.`
+          : isViewportRead(suffix) && node.coords
+            ? `${name}: write ${name}.${suffix}(…), the coordinates last.`
+            : `${name} has no .${suffix}. Use .depth, .normal or up to three of x, y, z or r, g, b.`,
+      from: range.from,
+      to: range.to,
+    });
   }
 
   _parseExpr() {
@@ -993,43 +1014,32 @@ export class UtoAST {
     return this._parseViewportLookup(viewportName);
   }
 
-  // Viewport lookup:
-  //   '^view' -> sample the viewport raster at the current field cell.
-  //
-  // Viewports are rendered on demand at the sampling field's dimensions, so
-  // they intentionally do not expose independent relative/absolute sampling.
+  // Viewport lookup: the picture, or what is behind it, at the current cell.
+  //   ^view  ^view(dx, dy)  ^view[x, y]        colour
+  //   ^view.depth, ^view.normal                likewise
+  // A viewport is drawn at the size of the field that reads it, so an offset
+  // counts that field's cells.
   _parseViewportLookup(viewportName) {
-    const tok = this._peek();
-
-    if (tok && tok.type === '@') {
-      const atTok = this._next();
-      if (this._peek()?.type === '[') {
-        this._parseLookupCoordList('[', ']');
-      }
-      this._addError({
-        code: "VIEWPORT_COORDS_UNSUPPORTED",
-        message: `Viewport lookup ^${viewportName} does not accept coordinates; use ^${viewportName}.`,
-        from: atTok?.from ?? tok.from ?? 0,
-        to: this._peek(-1)?.to ?? atTok?.to ?? tok.to ?? 0,
-      });
-      return new ViewportLookupNode(viewportName, "domain", null);
+    let map = null;
+    if (this._peek()?.type === '.' && isViewportRead(this._peek(1)?.value)) {
+      this._next();
+      map = this._next().value;
     }
 
-    if (tok && (tok.type === '[' || tok.type === '(')) {
-      const openType = tok.type;
-      const closeType = openType === '[' ? ']' : ')';
-      const startTok = this._peek();
-      this._parseLookupCoordList(openType, closeType);
-      this._addError({
-        code: "VIEWPORT_COORDS_UNSUPPORTED",
-        message: `Viewport lookup ^${viewportName} does not accept coordinates; use ^${viewportName}.`,
-        from: startTok?.from ?? 0,
-        to: this._peek(-1)?.to ?? startTok?.to ?? 0,
-      });
-      return new ViewportLookupNode(viewportName, "domain", null);
-    }
+    const open = this._peek()?.type;
+    if (open !== '(' && open !== '[') return new ViewportLookupNode(viewportName, "rel", null, map);
 
-    return new ViewportLookupNode(viewportName, "domain", null);
+    const startTok = this._peek();
+    const coords = this._parseLookupCoordList(open, open === '(' ? ')' : ']');
+    if (coords.length > 2) {
+      this._addError({
+        code: "BAD_LOOKUP_COORD_ARITY",
+        message: `^${viewportName} is a flat picture and takes at most two coordinates, got ${coords.length}.`,
+        from: startTok.from,
+        to: this._peek(-1)?.to ?? startTok.to,
+      });
+    }
+    return new ViewportLookupNode(viewportName, open === '(' ? "rel" : "abs", coords, map);
   }
 
 

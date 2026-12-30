@@ -57,8 +57,9 @@ export class Formation {
       }
    }
    
-   ensurePipeline(device, presentationFormat) {
-      return this.impl.ensurePipeline(device, presentationFormat);
+   /** @param {string} [outputs] what the drawing writes, see viewportOutputs.js */
+   ensurePipeline(device, presentationFormat, outputs) {
+      return this.impl.ensurePipeline(device, presentationFormat, outputs);
    }
 
    /** The pipeline build in flight, or null. */
@@ -70,8 +71,8 @@ export class Formation {
       return this.impl.getCameraBindGroup(cameraBuffer);
    }
 
-   encodeDraw(passEncoder, cameraBindGroup, timeSeconds) {
-      return this.impl.encodeDraw(passEncoder, cameraBindGroup, timeSeconds);
+   encodeDraw(passEncoder, cameraBindGroup, timeSeconds, outputs) {
+      return this.impl.encodeDraw(passEncoder, cameraBindGroup, timeSeconds, outputs);
    }
 
    destroy() {

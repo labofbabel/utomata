@@ -47,6 +47,7 @@ import { UtoReader } from "./UtoReader.js";
 import { UtoProfiler, djb2Hex } from "./UtoProfiler.js";
 import { UtoBlobCodec } from "./UtoBlobCodec.js";
 import { normalizeInitOptions } from "./initOptions.js";
+import { outputsByViewport } from "../render/viewportOutputs.js";
 import { DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME } from "../lang/UtoLexicon.js";
 
 const UTO_PARAMETER_CAPACITY = 32;
@@ -1262,6 +1263,17 @@ export class UtomataOrchestrator {
     }
   }
 
+  /** The sets of outputs fields read of viewports, see render/viewportOutputs.js. */
+  viewportOutputs() {
+    const outputs = new Set();
+    for (const field of this.fields.values()) {
+      for (const reads of [field.program?.viewportDependencies, field._kernel?.viewportSampleNames]) {
+        for (const set of outputsByViewport(reads ?? []).values()) outputs.add(set);
+      }
+    }
+    return outputs;
+  }
+
   /**
    * Debounced via microtask: a compile batch calls setField/deleteField/
    * setFormation many times in a row; flipping texture policies on every
@@ -2223,7 +2235,9 @@ export class UtomataOrchestrator {
       // Formations too: a field can read a viewport that draws them.
       for (const f of this.formations?.values?.() ?? []) {
         if (!this.device) break;
-        f.ensurePipeline(this.device, this.presentationFormat || "bgra8unorm");
+        for (const outputs of ["color", ...this.viewportOutputs()]) {
+          f.ensurePipeline(this.device, this.presentationFormat || "bgra8unorm", outputs);
+        }
         if (f.compilePromise) ps.push(f.compilePromise);
       }
 

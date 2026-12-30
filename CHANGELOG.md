@@ -27,6 +27,9 @@ anything that can change how an existing sketch looks. Newest first.
   editing the viewport, gives it back to the code.
 - The axes in the corner of the canvas are off by default. `setGizmo(true)`, or
   the option `gizmo: true`, shows them.
+- `^cam.w` is now `^cam.depth`, and an error says so. It is the distance from the
+  camera instead of a part of `near` to `far`: with `projection = (0.1, 5, 0.5)`,
+  `^cam.w` was `div(sub(^cam.depth, 0.1), 4.9)`.
 - The `dim` of a surface is `(x, y)`, as in fields and instances: `(16, 1)` has
   16 divisions along x. It had them along y. Only surfaces that are not square
   change.
@@ -61,6 +64,17 @@ picture made from it. `setControlViewport(null)` links them again, as does every
 which start with `"none"`. `null` gives a viewport its default. An app that
 stored `"xy"` for such a viewport, where it had no effect, now gets a grid when it
 sets that again.
+
+**Depth and normals of a viewport**
+
+A field can read `^cam.depth`, the distance from the camera, and `^cam.normal`,
+the direction the surface faces: for haze, outlines, focus or light of your own.
+Depth is a 32-bit number; `^cam.w` had 256 levels. They are drawn together with
+the colour, and only if a field reads them; a field that reads depth alone draws
+no colour.
+
+`^cam`, `^cam.depth` and `^cam.normal` take coordinates: `^cam.depth(1, 0)` is
+the next cell, `^cam.depth[0, 0]` the middle of the picture.
 
 **Up to four lights**
 

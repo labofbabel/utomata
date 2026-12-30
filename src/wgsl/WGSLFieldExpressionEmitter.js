@@ -57,8 +57,8 @@ import {
    scalarf,
 } from "./WGSLRegistry.js";
 
-import { enumConstants, builtinsForScope, getConstantNames } from "../lang/lexiconQueries.js";
-import { builtin, DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";
+import { enumConstants, builtinsForScope, getConstantNames, viewportRead } from "../lang/lexiconQueries.js";
+import { builtin } from "../lang/UtoLexicon.js";
 
 const FIELD_SAMPLE = enumConstants("sample");
 const FIELD_BOUND = enumConstants("bound");
@@ -75,6 +75,12 @@ export const EXPR_ROLE = Object.freeze({
    META: "META",
 });
 
+
+/** The WGSL name of the texture behind ^cam, ^cam.depth or ^cam.normal. */
+export function viewportTexture(read) {
+   const [name, map = ""] = read.split(".");
+   return `viewport${map}_${name}Tex`;
+}
 
 export class WGSLFieldExpressionEmitter {
    constructor({ profile, program, uniformValues, uniformBindings, bindingLayout }) {
@@ -285,37 +291,6 @@ export class WGSLFieldExpressionEmitter {
     *
     * If `swizzle` is empty/null, returns `expr` unchanged.
     */
-   /**
-    * Validate and default the swizzle on a `^viewport` lookup.
-    *
-    * Viewport texels are vec4 (rgb = colour, w = normalized linear depth), so
-    * unlike every other vec3 expression in the language these accept a fourth
-    * component. Mixing naming sets (`.xg`) is a WGSL error that would surface
-    * as an unreadable shader-compile failure, so it is caught here instead.
-    */
-   _viewportSwizzle(swizzle, vpName) {
-      if (!swizzle) return "xyz";
-
-      const s = String(swizzle);
-
-      if (s.length > 3) {
-         throw new Error(
-            `[WGSLFieldExpressionEmitter] ^${vpName}.${s} — a viewport lookup yields a vec3; use at most three components.`
-         );
-      }
-
-      const xyzw = /^[xyzw]+$/.test(s);
-      const rgba = /^[rgba]+$/.test(s);
-
-      if (!xyzw && !rgba) {
-         throw new Error(
-            `[WGSLFieldExpressionEmitter] ^${vpName}.${s} — invalid swizzle. Use x/y/z/w or r/g/b/a, not a mix.`
-         );
-      }
-
-      return s;
-   }
-
    _applyVec3Swizzle(expr, swizzle) {
       if (!swizzle) return expr;
 
@@ -1247,56 +1222,42 @@ textureLoad(
    // ============================================================
 
    _emitViewportLookup(node, role = EXPR_ROLE.VALUE) {
-      const vpName = node.viewportName || DEFAULT_VIEWPORT_NAME;
-      const mode = node.mode || "domain";
+      const read = viewportRead(node);
 
-      const texName = `viewport_${vpName}Tex`;
-
-      if (mode !== "domain" || (node.coords && node.coords.length)) {
-         throw new Error(
-            `[WGSLFieldExpressionEmitter] Viewport lookup ^${vpName} does not accept coordinates; use ^${vpName}.`
-         );
+      if (this.bindingLayout?.viewportDeps?.[read] === undefined) {
+         throw new Error(`[WGSLFieldExpressionEmitter] Missing viewport dependency for ^${read}.`);
       }
 
-      if (!this.bindingLayout?.viewportDeps || this.bindingLayout.viewportDeps[vpName] === undefined) {
-         throw new Error(
-            `[WGSLFieldExpressionEmitter] Missing viewport dependency for ^${vpName}.`
-         );
-      }
-
+      const texName = viewportTexture(read);
+      const dimsName = `${texName}Dims`;
       this.usedTextures.add(texName);
 
-      const dimsName = `${texName}Dims`;
+      const coords = node.coords ? this._emitLookupCoordExprs(node, { max: 2 }) : null;
+      const texel = coords && node.mode === "rel"
+         ? this._emitViewportNeighbour(coords, dimsName)
+         : this.emitViewportTexCoord2FromDomainCoord({
+            x: coords?.x ?? "cell.x",
+            y: coords?.y ?? "cell.y",
+            dims: dimsName,
+         });
 
-      // A viewport texel is a vec4: rgb is the shaded colour, w is normalized
-      // linear depth across the camera's near..far (written by the formation
-      // shaders). The swizzle therefore selects over FOUR components, and it
-      // runs BEFORE the mode conversion — _f32_to_iq3 takes a vec3, so the
-      // vec4 has to be narrowed first. A bare `^vp` means `^vp.xyz`, which is
-      // what the lookup returned before depth existed.
-      const finish = (rawSampleExpr) => {
-         const swizzle = this._viewportSwizzle(node.swizzle, vpName);
-         const narrowed = this._applyVec3Swizzle(rawSampleExpr, swizzle);
-         const converted = this.emitViewportTextureToCurrentValue(narrowed);
-         return this._valueVec3ToCoordSpace(converted, role);
-      };
+      const sample = `textureLoad(${texName}, ${texel}, 0)`;
+      const value = node.map === "depth" ? `vec3<f32>(${sample}.r)` : `${sample}.rgb`;
+      const converted = this.emitViewportTextureToCurrentValue(this._applyVec3Swizzle(value, node.swizzle));
+      return this._valueVec3ToCoordSpace(converted, role);
+   }
 
-      const texCoord = this.emitViewportTexCoord2FromDomainCoord({
-         x: "cell.x",
-         y: "cell.y",
-         dims: dimsName,
-      });
-
-      // Deliberately NOT narrowed to .rgb here: finish() applies the authored
-      // swizzle to the full vec4 so that .w reaches depth.
-      const expr = `
-textureLoad(
-  ${texName},
-  ${texCoord},
-  0
-)`.trim();
-
-      return finish(expr);
+   /**
+    * The texel some cells away. The picture has one per cell of this field, its
+    * first row at the top. A picture does not go round: beyond its edge is its
+    * edge, whatever the field's own boundary.
+    */
+   _emitViewportNeighbour({ x, y }, dims) {
+      const last = (axis) => `(i32(${dims}.${axis}) - 1)`;
+      return `vec2<i32>(
+    clamp(i32(ix) + i32(round(${x})), 0, ${last("x")}),
+    ${last("y")} - clamp(i32(iy) + i32(round(${y})), 0, ${last("y")})
+  )`;
    }
 
    // ============================================================

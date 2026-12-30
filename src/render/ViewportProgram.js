@@ -12,7 +12,8 @@
 // the picture shows them as they are at that moment, with no delay. The values
 // also come back to the CPU a little later, for camera controls and readouts.
 
-import { CAMERA_VEC4S } from "../wgsl/cameraWGSL.js";
+import { CAMERA_VEC4S, FAR_AT } from "../wgsl/cameraWGSL.js";
+import { outputTargets } from "./viewportOutputs.js";
 import { WGSLViewportBackend, OUTPUT_VEC4S, INPUT_VEC4S } from "../wgsl/WGSLViewportBackend.js";
 import { VIEWPORT_VALUES } from "./viewportValues.js";
 import { constantView, resolveSources, viewOfKind } from "../core/depTextures.js";
@@ -38,7 +39,7 @@ export class ViewportProgram {
       this._free = [];           // { input, output } buffers, one pair per drawing under way
       this._all = [];
       this._reading = false;
-      this._backgrounds = new Map();   // color format → pipeline
+      this._backgrounds = new Map();   // color format and outputs → pipeline
       this._destroyed = false;
    }
 
@@ -220,9 +221,10 @@ export class ViewportProgram {
       });
    }
 
-   /** Fill the target with the computed background: a clear can only take a number. */
-   drawBackground(pass, camera, { colorFormat, depthFormat }) {
-      let pipeline = this._backgrounds.get(colorFormat);
+   /** Fill the targets with the computed background and far plane: a clear can only take a number. */
+   drawBackground(pass, camera, { colorFormat, depthFormat, outputs }) {
+      const key = `${colorFormat}|${outputs}`;
+      let pipeline = this._backgrounds.get(key);
       if (!pipeline) {
          const label = `Viewport ${this.vuport.name} background`;
          const module = this.device.createShaderModule({ label, code: /* wgsl */`
@@ -230,17 +232,22 @@ export class ViewportProgram {
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 1.0, 1.0);
 }
-@fragment fn fs() -> @location(0) vec4<f32> {
-  return vec4<f32>(camera[${CAMERA_VEC4S + VIEWPORT_VALUES.findIndex(([p]) => p === "background")}].rgb, 1.0);
+struct Outputs {
+  @location(0) color  : vec4<f32>,
+  @location(1) depth  : f32,
+  @location(2) normal : vec4<f32>,
+};
+@fragment fn fs() -> Outputs {
+  return Outputs(vec4<f32>(camera[${CAMERA_VEC4S + VIEWPORT_VALUES.findIndex(([p]) => p === "background")}].rgb, 1.0), camera[${FAR_AT[0]}][${FAR_AT[1]}], vec4<f32>());
 }` });
          pipeline = this.device.createRenderPipeline({
             label,
             layout: "auto",
             vertex: { module, entryPoint: "vs" },
-            fragment: { module, entryPoint: "fs", targets: [{ format: colorFormat }] },
+            fragment: { module, entryPoint: "fs", targets: outputTargets(outputs, colorFormat) },
             depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: "always" },
          });
-         this._backgrounds.set(colorFormat, pipeline);
+         this._backgrounds.set(key, pipeline);
       }
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.device.createBindGroup({

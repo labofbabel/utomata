@@ -41,6 +41,7 @@ const UTO_FIELD_PARAMETER_CAPACITY = 32;
 
 import {
    WGSLFieldExpressionEmitter,
+   viewportTexture,
 } from "./WGSLFieldExpressionEmitter.js";
 
 import {
@@ -577,7 +578,7 @@ var ${dep}Tex : ${texDim}<${policy.sampleType}>;`);
          }
 
          out.push(`@group(0) @binding(${bindingIndex})
-var viewport_${vpName}Tex : texture_2d<f32>;`);
+var ${viewportTexture(vpName)} : texture_2d<f32>;`);
       }
 
       return out.join("\n\n");

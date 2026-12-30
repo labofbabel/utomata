@@ -284,6 +284,21 @@ blank();
 propertySections("viewport", "Viewport", "`^viewport { … }`",
    "One value for the whole viewport, evaluated each time it is drawn, e.g. `look = mlt(#A[0, 0], 0.02)`. There is no cell to compute for, so `C` is not available, a lookup names its cell in `[ ]`, and a reducer its region. A viewport cannot read another viewport.\n\nMoving the camera by hand takes over from `position`, `look` and `up` until the view is reset.");
 
+push("### Reading a viewport");
+blank();
+push("A field reads a viewport as a picture of the field's own size.");
+blank();
+table(["Form", "Gives"], [
+   [code("^cam"), "colour"],
+   ...byCat("viewportRead").map((s) => [code(`^cam.${s.dsl[0]}`), s.note]),
+]);
+blank();
+push("Each takes coordinates like a field: `^cam.depth(1, 0)` is one cell to the right, `^cam.depth[0, 0]` a fixed place. The picture ends at its edge, whatever the field's `bound`. Depth has the same value in `x`, `y` and `z`. A field keeps values within its `value_domain`: store distances with `REAL` and normals with `SIGNED` or `REAL`.");
+blank();
+push("```uto");
+push("#photo { run = mix(^cam, (0.8, 0.8, 0.9), clp(div(^cam.depth, 5), 0, 1)); }   // haze");
+push("```");
+blank();
 push("### Lights");
 blank();
 push("A viewport has up to four directional lights, which add up. List them with `mat`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.");

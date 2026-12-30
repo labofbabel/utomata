@@ -601,6 +601,13 @@ export const UTO_FIELD_READS = deepFreeze({
 });
 
 
+// What a field reads of a viewport besides its colour: ^cam.depth, ^cam.normal.
+export const UTO_VIEWPORT_READS = deepFreeze({
+   depth:  { dsl: ["depth"],  kind: "vec", note: "distance from the camera along its view, in world units; the far plane where nothing is drawn" },
+   normal: { dsl: ["normal"], kind: "vec", note: "direction the surface faces, in the world, on the side that is lit; 0 where nothing is drawn" },
+});
+
+
 // =============================================================================
 // 8. TRIGGERS  (category: action verbs + predicate properties)
 // =============================================================================
@@ -814,6 +821,7 @@ export const UTO = deepFreeze({
    grammar: UTO_GRAMMAR,
    schema: UTO_SCHEMA,
    fieldReads: UTO_FIELD_READS,
+   viewportReads: UTO_VIEWPORT_READS,
    triggers: UTO_TRIGGERS,
 
    // resolvers

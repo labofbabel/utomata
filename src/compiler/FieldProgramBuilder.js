@@ -17,7 +17,7 @@
 // - When called from legacy JS APIs (no ASTs), we fall back to UtoAST.parse.
 
 import { UtoAST } from "./UtoAST.js";
-import { enumDefault } from "../lang/lexiconQueries.js";
+import { enumDefault, viewportRead } from "../lang/lexiconQueries.js";
 
 /**
  * Build a complete program description for a single Field.
@@ -188,10 +188,8 @@ export function analyzeASTs(fieldName, asts) {
         break;
 
       case "viewportLookup":
-        {
-          const target = node.viewportName;
-          viewDepNames.add(target);
-        }
+        // "cam", "cam.depth" or "cam.normal": each is a texture of its own.
+        viewDepNames.add(viewportRead(node));
         break;
 
       case "fieldParam": {

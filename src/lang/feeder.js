@@ -144,6 +144,12 @@ function fieldReads() {
    );
 }
 
+function viewportReads() {
+   return Object.entries(UTO.viewportReads).map(([internal, r]) =>
+      rec(internal, r.dsl, "viewportRead", r.note, r.tags, { kind: r.kind })
+   );
+}
+
 function properties() {
    const out = [];
    for (const [entity, props] of Object.entries(UTO.schema)) {
@@ -237,6 +243,7 @@ export class Feeder {
          ...builtins(),
          ...properties(),
          ...fieldReads(),
+         ...viewportReads(),
          ...grammar(),
          ...triggerActions(),
          ...triggerPredicates(),

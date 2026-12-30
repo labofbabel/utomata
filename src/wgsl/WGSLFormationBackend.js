@@ -24,7 +24,7 @@
 // Imports from WGSLRegistry_f32.js directly: formations are float-only
 // and never need the int registry's helpers.
 
-import { CAMERA_WGSL, LIGHTING_WGSL, useSeed } from "./cameraWGSL.js";
+import { CAMERA_WGSL, LIGHTING_WGSL, FRAGMENT_OUTPUT_WGSL, FRAGMENT_ENTRIES_WGSL, useSeed } from "./cameraWGSL.js";
 import {
    WGSL_FUNCTIONS_FLOAT,
    WGSL_PREAMBLE_FLOAT,
@@ -1383,25 +1383,7 @@ struct PlaneParams {
 
 ${LIGHTING_WGSL}
 
-// Normalized linear depth in [0,1] across the camera's near..far, written to
-// the alpha channel of every formation fragment.
-//
-// Under ORTHO the rasterizer already interpolates a linear normalized depth
-// into position.z, so it is used as-is. Under PERSPECTIVE position.z is
-// hyperbolic; position.w is 1/clip.w and clip.w is the positive view-axis
-// distance (the projection matrix sets m[11] = -1), so 1/position.w recovers
-// the linear distance, which is then normalized by hand.
-fn uto_depth01(fragCoord : vec4<f32>) -> f32 {
-  if (camera.perspective > 0.5) {
-    let viewDist = 1.0 / fragCoord.w;
-    return clamp(
-      (viewDist - camera.near) / max(camera.far - camera.near, 1e-6),
-      0.0,
-      1.0
-    );
-  }
-  return clamp(fragCoord.z, 0.0, 1.0);
-}
+${FRAGMENT_OUTPUT_WGSL}
 
 @group(1) @binding(0)
 var<uniform> plane : PlaneParams;
@@ -1506,11 +1488,7 @@ ${smooth ? `
   return out;
 }
 
-@fragment
-fn fs(
-  in: VSOut,
-  @builtin(front_facing) isFront : bool
-) -> @location(0) vec4<f32> {
+fn shade(in : VSOut, isFront : bool) -> Shaded {
   ${useSeed("camera.seed")}
 ${layered ? `  // Per-layer cell coord for fragment-stage expressions (color): C.z and
   // bare 3D-dep lookups resolve to this sheet's layer.
@@ -1540,8 +1518,10 @@ ${smooth ? `  var N = normalize(in.normal);` : `  let dpx = dpdx(in.worldPos);
     N = -N;
   }
 
-  return vec4<f32>(baseColor.rgb * uto_lighting(N), uto_depth01(in.position));
+  return Shaded(baseColor.rgb * uto_lighting(N), N);
 }
+
+${FRAGMENT_ENTRIES_WGSL}
 `;
    }
 
@@ -1695,25 +1675,7 @@ struct InstanceParams {
 
 ${LIGHTING_WGSL}
 
-// Normalized linear depth in [0,1] across the camera's near..far, written to
-// the alpha channel of every formation fragment.
-//
-// Under ORTHO the rasterizer already interpolates a linear normalized depth
-// into position.z, so it is used as-is. Under PERSPECTIVE position.z is
-// hyperbolic; position.w is 1/clip.w and clip.w is the positive view-axis
-// distance (the projection matrix sets m[11] = -1), so 1/position.w recovers
-// the linear distance, which is then normalized by hand.
-fn uto_depth01(fragCoord : vec4<f32>) -> f32 {
-  if (camera.perspective > 0.5) {
-    let viewDist = 1.0 / fragCoord.w;
-    return clamp(
-      (viewDist - camera.near) / max(camera.far - camera.near, 1e-6),
-      0.0,
-      1.0
-    );
-  }
-  return clamp(fragCoord.z, 0.0, 1.0);
-}
+${FRAGMENT_OUTPUT_WGSL}
 
 @group(1) @binding(0)
 var<uniform> instParams : InstanceParams;
@@ -1857,11 +1819,7 @@ fn vs(
   return out;
 }
 
-@fragment
-fn fs(
-  in : VSOut,
-  @builtin(front_facing) isFront : bool
-) -> @location(0) vec4<f32> {
+fn shade(in : VSOut, isFront : bool) -> Shaded {
 
   var N = normalize(in.worldNrm);
 
@@ -1883,8 +1841,10 @@ fn fs(
     N = -N;
   }
 
-  return vec4<f32>(in.color * uto_lighting(N), uto_depth01(in.position));
+  return Shaded(in.color * uto_lighting(N), N);
 }
+
+${FRAGMENT_ENTRIES_WGSL}
 `;
    }
 }
