@@ -28,15 +28,16 @@
 //   new Utomata({ device })           guest inside another WebGPU app (three.js)
 //   new Utomata({})                   compute only, own device (batch, tiles)
 //
-// Display options (defaults keep today's look):
+// Display options:
 //   render    draw formations into the canvas        default: true with a canvas
-//   overlay   the default viewport's grid and axes default: true
+//   overlay   the viewports' grids                   default: true
+//   gizmo     axes in the corner of the canvas       default: false
 //   controls  mouse + keyboard camera controls        default: true
 // ============================================================================
 
 export const CLOCK_MODES = Object.freeze(["auto", "manual"]);
 
-const KNOWN_KEYS = new Set(["canvas", "device", "clock", "render", "overlay", "controls"]);
+const KNOWN_KEYS = new Set(["canvas", "device", "clock", "render", "overlay", "gizmo", "controls"]);
 
 // Keys earlier drafts of this API used. Named so a stale call site gets a
 // specific message instead of a silent ignore.
@@ -65,7 +66,7 @@ function isDeviceLike(value) {
  *
  * @param {HTMLCanvasElement|OffscreenCanvas|object|null|undefined} input
  * @returns {{ canvas, device, clock: "auto"|"manual", render: boolean,
- *             overlay: boolean, controls: boolean, warnings: string[] }}
+ *             overlay: boolean, gizmo: boolean, controls: boolean, warnings: string[] }}
  */
 export function normalizeInitOptions(input) {
   const opts = isCanvasLike(input) ? { canvas: input } : (input ?? {});
@@ -106,6 +107,7 @@ export function normalizeInitOptions(input) {
     clock,
     render: Boolean(render),
     overlay: opts.overlay ?? true,
+    gizmo: opts.gizmo ?? false,
     controls: opts.controls ?? true,
     warnings,
   };

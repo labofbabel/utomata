@@ -272,6 +272,7 @@ export class UtomataOrchestrator {
     this.reader = new UtoReader(this);
     this._installDefaultRenderer();
 
+    if (this._options.gizmo) this.renderer?.setGizmo?.(true);
     if (!this._options.controls) this.renderer?.setControlsEnabled?.(false);
 
     return this.getRuntimeInfo();
@@ -1028,7 +1029,7 @@ export class UtomataOrchestrator {
     };
   }
 
-  /** Show or hide the default viewport's grid and axes. Its grid type is kept. */
+  /** Show or hide the grids of all viewports. Each keeps its grid type. */
   setOverlay(on) {
     this._overlayEnabled = Boolean(on);
     return this._overlayEnabled;
@@ -1766,13 +1767,13 @@ export class UtomataOrchestrator {
     const existing = this.viewports.get(name);
 
     if (existing && typeof existing.update === "function") {
-      const wasCanvasViewport = this.getCanvasViewport?.() === name;
+      const controlled = this.renderer?.getControlViewport?.() === name;
 
       existing.update(cfg, { resetHome: true });
       this._scheduleSampledFlagsRefresh();
       existing.setViewportProps?.(cfg.props || {});
 
-      if (wasCanvasViewport) {
+      if (controlled) {
         this.renderer?.activeController?.syncFromViewport?.();
         existing.emitCameraState?.();
       }
@@ -1866,6 +1867,7 @@ export class UtomataOrchestrator {
         force: true,
       });
     }
+    this.renderer?.releaseControl?.(name);
 
     this._emitViewportChanged("removed", name);
 
@@ -2819,6 +2821,7 @@ export class UtomataOrchestrator {
     return {
       exists: true,
       canvasViewport: this.renderer.getCanvasViewport?.() ?? null,
+      controlViewport: this.renderer.getControlViewport?.() ?? null,
       controllerMode: this.renderer.controllerMode ?? null,
       running: !!this.renderer._running,
     };
@@ -2831,6 +2834,10 @@ export class UtomataOrchestrator {
 
   getCanvasViewport() {
     return this.renderer?.getCanvasViewport?.() ?? null;
+  }
+
+  getControlViewport() {
+    return this.renderer?.getControlViewport?.() ?? null;
   }
 
   getActiveCanvasViewport() {

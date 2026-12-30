@@ -109,7 +109,7 @@ export default async function expressions(report) {
    ]) {
       const u = await engine(`${SCENE}^v { ${props} }`);
       const vp = u.getViewport("v");
-      u._core.getActiveCanvasViewport = () => vp;   // there is no canvas here
+      u._core.getControlViewport = () => "v";   // there is no canvas here
       const seen = [];
       const draw = async () => { await shot(u); await settled(); };
       await draw();

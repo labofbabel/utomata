@@ -103,7 +103,8 @@ export class Utomata {
    *   device?: GPUDevice,
    *   clock?: "auto" | "manual",   // default "auto" with a canvas, "manual" without
    *   render?: boolean,            // draw formations; default true with a canvas
-   *   overlay?: boolean,           // grid and axes of the default viewport; default true
+   *   overlay?: boolean,           // the viewports' grids; default true
+   *   gizmo?: boolean,             // axes in the corner of the canvas; default false
    *   controls?: boolean,          // mouse/keyboard camera; default true
    * }} [input]
    */
@@ -205,12 +206,28 @@ export class Utomata {
   }
 
   /**
-   * Show or hide the default viewport's grid and axes. Its grid type is kept.
+   * Show or hide the grids of all viewports. Each keeps its grid type. The
+   * default viewport starts with one ("xy"), the program's own with "none";
+   * set it with getViewport(name).setGridType("xz").
    * @param {boolean} on
    * @returns {boolean} the new state
    */
   setOverlay(on) {
     return this._core.setOverlay(on);
+  }
+
+  /**
+   * Show or hide the axes in the corner of the canvas. Off by default.
+   * @param {boolean} on
+   * @returns {boolean} the new state
+   */
+  setGizmo(on) {
+    return this._core.renderer?.setGizmo?.(Boolean(on)) ?? false;
+  }
+
+  /** Whether the corner axes are shown. */
+  getGizmo() {
+    return this._core.renderer?.getGizmo?.() ?? false;
   }
 
   /** Canvas this Utomata is bound to. */
@@ -384,7 +401,7 @@ export class Utomata {
   }
 
   /**
-   * Set the active camera controller type for the active canvas viewport.
+   * Set the type of the camera controls, which move the control viewport.
    *
    * @param {"ORBIT"|"FLY"|"PAN"|string} type
    */
@@ -421,10 +438,11 @@ export class Utomata {
   }
 
   /**
-   * Select which named viewport drives the canvas. The named viewport must
-   * already exist (created via compile/setViewport or the default viewport).
+   * Show a viewport on the canvas and link the camera controls to it. null, or
+   * a name that does not exist, shows the default viewport.
    *
-   * @param {string} name
+   * @param {string|null} name with or without '^'
+   * @returns {string|undefined} the viewport now on the canvas
    */
   setCanvasViewport(name, opts) {
     return this._core.renderer?.setCanvasViewport?.(name, opts);
@@ -433,6 +451,24 @@ export class Utomata {
   /** Name of the viewport currently driving the canvas. */
   getCanvasViewport() {
     return this._core.getCanvasViewport();
+  }
+
+  /**
+   * Let the camera controls move another viewport than the one on the canvas,
+   * for instance the scene behind a post-processed picture. null links them to
+   * the canvas again, and so does setCanvasViewport() or deleting the viewport.
+   * A name that does not exist changes nothing.
+   *
+   * @param {string|null} name with or without '^'
+   * @returns {string|null} the viewport the controls now move
+   */
+  setControlViewport(name) {
+    return this._core.renderer?.setControlViewport?.(name) ?? null;
+  }
+
+  /** Name of the viewport the camera controls move: the canvas's, unless split. */
+  getControlViewport() {
+    return this._core.getControlViewport();
   }
 
   /** The active canvas viewport instance, or null. */
@@ -458,19 +494,21 @@ export class Utomata {
   }
 
   /**
-   * Read the active camera's persistable state. Apps use this when saving
-   * project view state.
+   * Read the state of the camera the controls move. Apps use this when saving
+   * project view state; `viewport` tells whose camera it is, which is not the
+   * canvas's while the two are split.
    *
-   * @returns {{ position: number[], target: number[], mode: string } | null}
+   * @returns {{ viewport: string|null, position: number[], target: number[], mode: string } | null}
    */
   getActiveCameraState() {
-    const vp = this._core.getActiveCanvasViewport();
+    const vp = this._core.getViewport(this._core.getControlViewport() ?? "") ?? null;
     const controller = this._core.renderer?.getActiveController?.() ?? null;
     if (!vp && !controller) return null;
 
     // The viewport's pose, not the controller's: code can move the camera too.
     const pose = vp?.getCameraPose?.();
     return {
+      viewport: vp?.name ?? null,
       position: pose?.eye ?? controller?.eye ?? [0, 0, 3],
       target: pose?.target ?? controller?.target ?? [0, 0, 0],
       mode: controller?.mode ?? controller?.type ?? vp?.getCameraMode?.() ?? "ORBIT",
@@ -883,7 +921,8 @@ export class Utomata {
   /**
    * Subscribe to a renderer event by exact name. Common names: `viewport.position`,
    * `viewport.target`, `viewport.camera`, `viewport.mode`, `viewport.projection`,
-   * `viewport.projectionMode`, `viewport.gridType`.
+   * `viewport.projectionMode`, `viewport.gridType`, `viewport.canvasChanged`,
+   * `viewport.controlChanged`.
    *
    * @param {string} eventName
    * @param {(payload, ctx) => void} callback

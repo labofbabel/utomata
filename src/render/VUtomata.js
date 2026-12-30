@@ -54,12 +54,14 @@ export class VUtomata {
       this.setController(this.controllerMode);
     }
 
-    this.axesWidget = new AxesWidget({
-      device: this.device,
-      colorFormat: this.presentationFormat,
-    });
-    // no need - it defaults to vps[0] in _getCanvasViewport
-    this.setCanvasViewport(DEFAULT_VIEWPORT_NAME);
+    // The corner gizmo, made when it is first asked for (setGizmo).
+    this.axesWidget = null;
+
+    // The viewport the camera controls move, when it is not the canvas's own.
+    this.controlVP = null;
+    this._controlSeen = "";
+
+    this.setCanvasViewport(null);
   }
 
 
@@ -99,9 +101,11 @@ export class VUtomata {
 
 
 
-  // ---------------------------------------------------------------------------
-  // Controllers / canvas view
-  // ---------------------------------------------------------------------------
+  /** The viewport the camera controls move: the canvas's, unless split from it. */
+  _getControlViewport() {
+    const split = this.controlVP && this._listViewports().find((v) => v.name === this.controlVP);
+    return split || this._getCanvasViewport();
+  }
 
   // ---------------------------------------------------------------------------
   // Controllers / canvas view
@@ -110,7 +114,7 @@ export class VUtomata {
   _attachControllerToVP() {
     if (!this.canvas || !this.controllerMode) return;
 
-    const vp = this._getCanvasViewport();
+    const vp = this._getControlViewport();
     if (!vp) return;
 
     // Tell the viewport the current controller mode for UI/state display only.
@@ -123,6 +127,8 @@ export class VUtomata {
       this.activeController.mode === this.controllerMode &&
       typeof this.activeController.setViewport === "function"
     ) {
+      // A drag or a held key ends here: it was meant for the viewport before.
+      if (this.activeController.vuport !== vp) this.activeController.disable?.();
       this.activeController.setViewport(vp);
       this._applyControlsEnabled();
       vp.emitCameraState?.();
@@ -195,7 +201,7 @@ export class VUtomata {
     const next = normalizeControllerMode(mode);
 
     if (this.controllerMode === next) {
-      const vp = this._getCanvasViewport();
+      const vp = this._getControlViewport();
       vp?.emitCameraState?.();
       return;
     }
@@ -204,19 +210,22 @@ export class VUtomata {
     this._attachControllerToVP();
   }
 
+  /**
+   * Show a viewport on the canvas (null: the default one) and link the camera
+   * controls to it.
+   */
   setCanvasViewport(name, { previous = null, force = false } = {}) {
     const prev = previous ?? this.getCanvasViewportName();
-    const requested = name || DEFAULT_VIEWPORT_NAME;
+    const requested = viewportName(name) || DEFAULT_VIEWPORT_NAME;
     const vps = this._listViewports();
     const exists = vps.some(v => v.name === requested);
     const fallback = vps.find(v => v.name === DEFAULT_VIEWPORT_NAME) || vps[0] || null;
     const next = exists ? requested : fallback?.name ?? requested;
 
     this.canvasVP = next;
+    this.controlVP = null;
     this._attachControllerToVP();
-
-    const vp = this._getCanvasViewport();
-    vp?.emitCameraState?.();
+    this._getControlViewport()?.emitCameraState?.();
 
     // Announce the change so panels / status displays can resync. Fires for
     // EVERY caller (project load, terminal command, programmatic), so the
@@ -228,6 +237,58 @@ export class VUtomata {
         requested,
       });
     }
+    this._announceControl();
+    return next;
+  }
+
+  /**
+   * Let the camera controls move another viewport than the one on the canvas.
+   * null, or the canvas's own name, links them again. The canvas is not touched.
+   * An unknown name changes nothing.
+   */
+  setControlViewport(name) {
+    const wanted = viewportName(name);
+    if (wanted && !this._listViewports().some((v) => v.name === wanted)) {
+      console.warn(`[Utomata] setControlViewport: no viewport '${wanted}'.`);
+      return this.getControlViewport();
+    }
+    this.controlVP = wanted && wanted !== this.getCanvasViewportName() ? wanted : null;
+    this._attachControllerToVP();
+    this._announceControl();
+    return this.getControlViewport();
+  }
+
+  getControlViewport() {
+    return this._getControlViewport()?.name ?? null;
+  }
+
+  /** A viewport is gone: the controls go back to the canvas's if they were on it. */
+  releaseControl(name) {
+    if (this.controlVP === name) this.setControlViewport(null);
+  }
+
+  _announceControl() {
+    const name = this.getControlViewport();
+    const linked = this.controlVP === null;
+    const seen = `${name}/${linked}`;
+    if (seen === this._controlSeen) return;
+    this._controlSeen = seen;
+    this.utomata?._emitRendererEvent?.("viewport.controlChanged", { name, linked });
+  }
+
+  /** The axes in the corner of the canvas, turning with its camera. Off by default. */
+  setGizmo(on) {
+    if (on) {
+      this.axesWidget ??= new AxesWidget({ device: this.device, colorFormat: this.presentationFormat });
+    } else {
+      this.axesWidget?.destroy();
+      this.axesWidget = null;
+    }
+    return Boolean(this.axesWidget);
+  }
+
+  getGizmo() {
+    return Boolean(this.axesWidget);
   }
 
   getCanvasViewport() {
@@ -239,7 +300,7 @@ export class VUtomata {
   }
 
   resetCanvasView() {
-    const vp = this._getCanvasViewport();
+    const vp = this._getControlViewport();
 
     vp?.resetCameraHome?.();
 
@@ -374,14 +435,7 @@ export class VUtomata {
       // Build a rotation-only view matrix (world->view rotation)
       // We can reuse your camera info from vp.spec.camera.
       const cam = vp?.spec?.camera;
-      // The corner gizmo is part of the debug overlay: setOverlay(false) hides it too.
-      const showAxesWidget = vp.name === DEFAULT_VIEWPORT_NAME && this.utomata._overlayEnabled !== false;
-
-      if (this.axesWidget) {
-        this.axesWidget.enabled = showAxesWidget;
-      }
-
-      if (cam && this.axesWidget?.enabled) {
+      if (cam && this.axesWidget) {
         const viewRot = _makeViewRotMat4(cam.eye, cam.target, cam.up); // Float32Array(16)
 
         this.axesWidget.render(encoder, {
@@ -402,6 +456,11 @@ export class VUtomata {
 function _makeViewRotMat4(eye, target, up) {
   // Full view matrix; shader multiplies vec4(axis, 0) so translation is ignored anyway.
   return mat4LookAt(eye, target, up);
+}
+
+/** A viewport's name as code writes it (^cam) or without the ^; "" for none. */
+function viewportName(name) {
+  return String(name ?? "").replace(/^\^/, "");
 }
 
 function normalizeControllerMode(mode) {

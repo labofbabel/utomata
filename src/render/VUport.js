@@ -14,7 +14,7 @@ import {
   mat4Ortho,
 } from "./renderMath.js";
 
-import { DebugOverlay } from "./DebugOverlay.js";
+import { DebugOverlay, isGridType } from "./DebugOverlay.js";
 import { FormationLabelQuad } from "./FormationLabelQuad.js";
 
 import { ViewportProgram } from "./ViewportProgram.js";
@@ -66,8 +66,7 @@ export class VUport {
 
     this.setDebugOverlay({
       enabled: true,
-      grid: { enabled: true, plane: "xy", size: 2, step: 0.5, majorEvery: 4 },
-      axes: { enabled: true },
+      grid: { plane: this._defaultGrid(), size: 2, step: 0.5, majorEvery: 4 },
     });
 
     // Single source of truth for camera + shading.
@@ -320,21 +319,19 @@ export class VUport {
     this.debugOverlay.set(opts);
   }
 
+  /** The default viewport starts with a grid, those of the program without. */
+  _defaultGrid() {
+    return this.internal ? "xy" : "none";
+  }
+
+  /** "none", "xy", "xz", "yz" or several, as in "xy+xz". null: the viewport's default. */
   setGridType(type, { emit = false } = {}) {
-
-    const current = this.debugOverlay?.settings.grid || {};
-
-    let plane = type;
-    let majorEvery = current.majorEvery ?? 4;
-
-    this.setDebugOverlay({
-      grid: {
-        ...current,
-        enabled: true,
-        plane,
-        majorEvery,
-      },
-    });
+    const plane = String(type ?? this._defaultGrid()).toLowerCase();
+    if (!isGridType(plane)) {
+      console.warn(`[Utomata] ^${this.name}: no grid '${type}'. Use none, xy, xz, yz or several, as in xy+xz.`);
+      return;
+    }
+    this.setDebugOverlay({ grid: { plane } });
 
     if (emit) this.emitGridState(this.getGridType());
   }
@@ -1081,10 +1078,9 @@ export class VUport {
     // Debug overlay
     // ---------------------------------------------------------------------------
     
-    // A guide for the default view only: a viewport the program defines shows
-    // what it was given, nothing else.
+    // Fields that read this viewport never get the guides in their picture.
     const includeDebugOverlay =
-      this.internal &&
+      this.getGridType() !== "none" &&
       this.utomata._overlayEnabled !== false &&
       (options.includeDebugOverlay ?? true);
 

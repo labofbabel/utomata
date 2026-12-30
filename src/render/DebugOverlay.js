@@ -19,6 +19,9 @@
 const LINE = { xy: 0, xz: 1, yz: 2, x: 3, y: 4, z: 5 };
 const VP_FLOATS = 24; // mat4x4<f32> + array<vec4<f32>, 2>
 
+/** Is this a grid setGridType takes: "none", or planes in any order and separator? */
+export const isGridType = (type) => /^(none|(xy|xz|yz)([^a-z0-9]*(xy|xz|yz)){0,2})$/.test(type);
+
 /**
  * Depth offsets that put each kind of line just behind its plane, so a surface
  * lying in the plane covers it cleanly. A line and a surface are sampled up to

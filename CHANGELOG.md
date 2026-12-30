@@ -25,6 +25,8 @@ anything that can change how an existing sketch looks. Newest first.
 - Moving the camera by hand takes over from a `position`, `look` or `up` that has
   a uniform in it, as it does from written numbers. Resetting the view, or
   editing the viewport, gives it back to the code.
+- The axes in the corner of the canvas are off by default. `setGizmo(true)`, or
+  the option `gizmo: true`, shows them.
 - The `dim` of a surface is `(x, y)`, as in fields and instances: `(16, 1)` has
   16 divisions along x. It had them along y. Only surfaces that are not square
   change.
@@ -45,6 +47,20 @@ It is evaluated on the GPU as the viewport is drawn, so a cell shows its current
 value; it used to lag a few steps, and anything but numbers, uniforms and single
 cells gave the default without a word. What needs a cell of its own, such as `C`
 or `#A` without coordinates, is an error.
+
+**The camera controls can move another viewport than the one you see**
+
+`setControlViewport("walk")` lets you fly `^walk` while the canvas shows a
+picture made from it. `setControlViewport(null)` links them again, as does every
+`setCanvasViewport()`. The event is `viewport.controlChanged`, and
+`getActiveCameraState()` has a `viewport`, whose camera it is.
+
+**A grid on any viewport**
+
+`getViewport("cam").setGridType("xz")` works for the viewports of a program too,
+which start with `"none"`. `null` gives a viewport its default. An app that
+stored `"xy"` for such a viewport, where it had no effect, now gets a grid when it
+sets that again.
 
 **Up to four lights**
 

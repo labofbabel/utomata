@@ -121,6 +121,9 @@ A field with `rate: 2` ticks once every 2 scheduler ticks, so its
   `vuRenderer.getCanvasViewport()` (returns the name) /
   `utomata.getActiveCanvasViewport()` (returns the VUport instance).
 
+- **control viewport** — the one viewport the camera controls move: the canvas
+  viewport, unless `utomata.setControlViewport(name)` splits them.
+
 Multiple viewports can exist; one is the active canvas viewport.
 
 ### Renderer vs VUtomata
@@ -149,7 +152,7 @@ The word "active" appears in many contexts; here's a disambiguation:
 - **active canvas viewport** — the named viewport currently driving
   the canvas. Set by `setCanvasViewport`.
 - **active camera** / **active controller** — the camera controller
-  currently bound to the active canvas viewport. Set by
+  currently bound to the control viewport. Set by
   `setActiveCamera(type)`.
 
 Don't conflate. They're independent.

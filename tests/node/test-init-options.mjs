@@ -24,7 +24,8 @@ const device = { createBuffer() {}, queue: {} };     // device-like
   assert.equal(a.device, null, "no device given → utomata owns one");
   assert.equal(a.clock, "auto");
   assert.equal(a.render, true);
-  assert.equal(a.overlay, true, "defaults keep today's look");
+  assert.equal(a.overlay, true);
+  assert.equal(a.gizmo, false);
   assert.equal(a.controls, true);
   assert.deepEqual(a.warnings, []);
 }

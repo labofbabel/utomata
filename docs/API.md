@@ -64,9 +64,9 @@ Two independent choices:
 | `canvas` | configure its WebGPU context and draw into it | no surface; rendering is off |
 | `device` | **borrowed**: never destroyed, never reconfigured | **owned**: requested in `init()`, destroyed in `destroy()` |
 
-Other options: `render` (true with a canvas), `overlay` (the default viewport's
-grid and axes; true), `controls` (camera input; true), `clock` (see
-[The clock](#the-clock)).
+Other options: `render` (true with a canvas), `overlay` (the viewports' grids;
+true), `gizmo` (axes in the corner of the canvas; false), `controls` (camera
+input; true), `clock` (see [The clock](#the-clock)).
 
 `Utomata.requestDevice()` returns a device with the limits and features the
 engine asks for itself (the adapter's full texture and buffer limits;
@@ -139,6 +139,21 @@ picture by a frame or more. The event fires only when the camera really moved.
 hand overrides `position`, `look` and `up` until the view is reset or the
 viewport's code changes.
 
+### Showing one viewport, moving another
+
+The camera controls move the viewport on the canvas. When that one shows a
+processed picture of a scene, as in `run = ^walk`, split the two:
+
+```js
+u.setCanvasViewport("photo");
+u.setControlViewport("walk");   // see ^photo, fly ^walk
+u.setControlViewport(null);     // linked again
+```
+
+`setCanvasViewport()` always links them, and so does deleting the viewport that
+is controlled. The picture follows on the next step, since a field draws the
+viewports it reads as part of its step: while the clock is paused it stays.
+
 ## Method reference
 
 Methods marked † are mostly called by `compile()`; hosts rarely need them.
@@ -176,11 +191,14 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 |---|---|
 | `enableRendering(flag?)` / `isRenderingEnabled()` | master render switch; viewports that feed fields keep rendering |
 | `setRenderSettings(opts)` | background, lights, … (merged) |
-| `setOverlay(on)` | the default viewport's grid and axes; other viewports never show them |
-| `setCanvasViewport(name)` / `getCanvasViewport()` / `getActiveCanvasViewport()` | which viewport draws the canvas |
-| `setActiveCamera(type)` | camera controller type for the canvas viewport |
+| `setCanvasViewport(name)` / `getCanvasViewport()` / `getActiveCanvasViewport()` | which viewport draws the canvas; `null` is the default one. Links the controls to it |
+| `setControlViewport(name)` / `getControlViewport()` | which viewport the camera controls move; `null` links them to the canvas |
+| `setActiveCamera(type)` | how the controls move: `"ORBIT"`, `"FLY"`, `"PAN"` |
+| `getViewport(name).setGridType(type)` / `.getGridType()` | a viewport's grid on the canvas: `"none"`, `"xy"`, `"xz"`, `"yz"`, or several, as in `"xy+xz"`; `null` is its default |
+| `setOverlay(on)` | show or hide all grids; each keeps its type |
+| `setGizmo(on)` / `getGizmo()` | axes in the corner of the canvas; off by default |
 | `setCameraControlsEnabled(on)` / `getCameraControlsEnabled()` | pointer, wheel and key input |
-| `getActiveCameraState()` / `syncActiveCameraFromViewport()` | read the camera to save it; resync after moving the viewport |
+| `getActiveCameraState()` / `syncActiveCameraFromViewport()` | read the controlled camera to save it: `{ viewport, position, target, mode }`; resync after moving the viewport |
 | `setFormationLabelsEnabled(on)` / `getFormationLabelsEnabled()` | formation name labels |
 | `captureThumbnail(viewport?, opts?)` | render once and return a PNG payload |
 
@@ -461,6 +479,7 @@ to the host.
 | `viewport.mode` / `viewport.projectionMode` / `viewport.gridType` | `string` |
 | `viewport.projection` | FOV or ortho size |
 | `viewport.canvasChanged` | `{ name, prev }` |
+| `viewport.controlChanged` | `{ name, linked }`: the controls move another viewport, or were split or linked |
 
 ### Frame channel
 
