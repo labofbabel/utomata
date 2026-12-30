@@ -96,19 +96,30 @@ export default async function formations({ check }) {
          ["dim = (1, 16) divides a surface along y", `~s { dim = (1, 16); ${along.y} }`, `~s { dim = (16, 16); ${along.y} }`],
          ["sample = DEST steps one division along x", `${cells}\n~s { dim = (4, 2); sample = DEST; color = #A(1, 0); }`, `${cells}\n~s { dim = (4, 2); color = #A(1, 0); }`],
          ["sample = DEST steps one division along y", `${cells}\n~s { dim = (4, 2); sample = DEST; color = #A(0, 1); }`, `${cells}\n~s { dim = (4, 2); color = #A(0, 1); }`],
+         ["i_texture on one quad is the field on a surface", `${cells}\n~s { i_texture = #A; }`, `${cells}\n~s { color = #A; }`],
+         ["i_texture is multiplied by color", `${cells}\n~s { i_texture = #A; color = (1, 0.5, 0.2); }`, `${cells}\n~s { color = mlt(#A, (1, 0.5, 0.2)); }`],
+         ["i_texture with filter = INTERP", `${cells}\n~s { i_texture = #A; filter = INTERP; }`, `${cells}\n~s { color = #A; filter = INTERP; }`],
+         ["i_texture of an I32 field, one channel", `${cells.replace("REAL", "UNIT; mode = I32")}\n~s { i_texture = #A.y; }`, `${cells.replace("REAL", "UNIT; mode = I32")}\n~s { color = #A.y; }`],
+         ["i_texture: each instance shows the whole field", `${cells}\n~s { dim = (2, 2); i_texture = #A; }`,
+            `${cells}\n~s { color = #A[sub(mlt(frc(add(C, 1)), 2), 1)]; }`],
+         ["i_texture on a cube, from the front", `${cells}\n~s { shape = CUBE; i_texture = #A; } ^o { position = (0, 0, 3); projection = (0.1, 9, 0); light = 0; fill = 1; background = (0, 0, 1); }`,
+            `${cells}\n~s { color = #A; } ^o { position = (0, 0, 3); projection = (0.1, 9, 0); light = 0; fill = 1; background = (0, 0, 1); }`, "^o"],
+         ["i_texture of a volume: a layer for each instance", `#V { dim = (4, 4, 4); value_domain = REAL; set = rand(1, 2, 3); }\n~s { dim = (2, 2); i_texture = #V; }`,
+            `#V { dim = (4, 4, 4); value_domain = REAL; set = rand(1, 2, 3); }
+             ~s { color = #V[(sub(mlt(frc(add(C, 1)), 2), 1).x, sub(mlt(frc(add(C, 1)), 2), 1).y, add(-0.75, mlt(0.5, add(stp(0, C.x), mlt(2, stp(0, C.y))).x)))]; }`],
       ];
       const view = "^v { light = 0; fill = 1; background = (0, 0, 1); }\n#img { dim = (48, 48); value_domain = UNIT; run = ^v; }";
-      const draw = async (source) => {
+      const draw = async (source, shown = "^v") => {
          const all = (img) => Array.from({ length: 48 * 48 }, (_, i) => img.at(i % 48, Math.floor(i / 48)).map((v) => Math.round(v * 255)).join());
-         const { fields, rejected } = await runSketch(`${source}\n${view}`, {
+         const { fields, rejected } = await runSketch(`${source}\n${view.replace("run = ^v", `run = ${shown}`)}`, {
             ticks: 4, read: ["img"], until: (f) => f.img && all(f.img).some((p) => p !== "0,0,255"),
          });
          if (rejected.img || rejected.s) throw new Error((rejected.img ?? rejected.s)[0]);
          return all(fields.img);
       };
-      for (const [label, a, b] of pairs) {
+      for (const [label, a, b, shown] of pairs) {
          try {
-            const [got, want] = [await draw(a), await draw(b)];
+            const [got, want] = [await draw(a, shown), await draw(b, shown)];
             const wrong = got.filter((p, i) => p !== want[i]).length;
             // The diagonals of the quads differ, so a pixel on the edge may too.
             check(want.some((p) => p !== "0,0,255") && wrong <= 12, label, `${wrong} pixels differ`);

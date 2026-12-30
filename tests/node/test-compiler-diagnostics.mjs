@@ -144,7 +144,7 @@ function compiles(source) {
     "#": { value_domain: "SIGNED", coord_domain: "UNIT" },
     "~": {
       color: "C", position: "(1,1,0)", rotation: "0.1", scale: "2", displace: "C", rotation_unit: "UNIT", coord_domain: "UNIT",
-      i_position: "C", i_rotation: "0.1", i_scale: "2", i_pivot: "C", i_geometry: "(1,0,-0.4)", i_resolution: "(0,2,0)",
+      i_position: "C", i_rotation: "0.1", i_scale: "2", i_pivot: "C", i_texture: "<webcam>", i_geometry: "(1,0,-0.4)", i_resolution: "(0,2,0)",
     },
     "^": { position: "(0,0,1)", projection: "(0.1,10,0)", background: "(1,0,0)", light_direction: "(1,0,0)" },
   };
@@ -183,6 +183,26 @@ assert.ok(compiles(`#A { dim = (4, 4, 3); run = pick(idx(C).z, (1), (2), (3)); }
 assert.ok(compiles(`#A { run = crd(idx(C)); }`), "crd() accepted");
 assert.ok(compiles(`~A { rot = -HALF_PI; }`), "unary minus accepted before math constants");
 assert.deepEqual(errorCodes(`#A { run = -notAThing; }`), ["UNKNOWN_IDENTIFIER"]);
+
+// The names of a reducer's or a lattice's body have no value outside of it.
+for (const [expr, codes] of [
+  ["V", ["MISPLACED_IDENTIFIER"]],
+  ["add(P.x, 1)", ["MISPLACED_IDENTIFIER"]],
+  ["(U, I, D)", Array(3).fill("MISPLACED_IDENTIFIER")],
+  ["#A.SUM(-1, 1){ P }", ["MISPLACED_IDENTIFIER"]],
+  ["LATT[V]{ R }", ["MISPLACED_IDENTIFIER"]],
+  ["#A.SUM(-1, 1){ add(V, U, I) }", []],
+  ["LATT[C]{ add(P, D, R) }", []],
+  ["LATT[C]{ #A.SUM(-1, 1){ mlt(V, P) } }", []],
+  ["#A.SUM(-1, 1){ LATT[U]{ mlt(V, P) } }", []],
+]) {
+  assert.deepEqual(errorCodes(`#A { run = ${expr}; }`), codes, expr);
+}
+assert.deepEqual(errorCodes(`~s { color = R; }`), ["MISPLACED_IDENTIFIER"]);
+for (const [value, codes] of [["#A", []], ["#A.x", []], ["<webcam>", []], ["#", ["NOT_A_PICTURE"]], ["#A(1, 0)", ["NOT_A_PICTURE"]], ["mlt(#A, 2)", ["NOT_A_PICTURE"]]]) {
+  assert.deepEqual(errorCodes(`#A { run = 1; } ~s { i_texture = ${value}; }`), codes, value);
+}
+for (const word of ["SUM", "CUBE", "SURFACE"]) assert.deepEqual(errorCodes(`#A { run = ${word}; }`), ["UNKNOWN_IDENTIFIER"], word);
 
 // Wrong-entity prop rejected (coordDom is a field prop, not a viewport prop).
 assert.deepEqual(errorCodes(`^V { coordDom = SIGNED; }`), ["UNKNOWN_PROPERTY"]);

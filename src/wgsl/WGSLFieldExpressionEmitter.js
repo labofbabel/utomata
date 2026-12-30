@@ -51,7 +51,8 @@
 //   - Build binding layouts (orchestrator's job).
 //   - Emit reducer/lattice helper function bodies (reducer emitter's job).
 
-import { streamNameOf } from "../lang/streams.js";
+import { streamNameOf, viewportKey } from "../lang/streams.js";
+import { poseValueWGSL } from "../render/viewportValues.js";
 import { lift, liftWGSL } from "../lang/lift.js";
 import {
    getFunctionTable,
@@ -333,6 +334,7 @@ export class WGSLFieldExpressionEmitter {
          case "call": return this._emitCall(node, role);
          case "lookup": return this._emitLookup(node, role);
          case "viewportLookup": return this._emitViewportLookup(node, role);
+         case "viewportValue": return this._emitViewportValue(node, role);
          case "reducer": return this._emitReducer(node, role);
          case "lattice": return this._emitLattice(node);
          case "fieldParam": return this._emitFieldParam(node, role);
@@ -1225,6 +1227,11 @@ textureLoad(
       const value = node.map === "depth" ? `vec3<f32>(${sample}.r)` : `${sample}.rgb`;
       const converted = this.emitViewportTextureToCurrentValue(this._applyVec3Swizzle(value, node.swizzle));
       return this._valueVec3ToCoordSpace(converted, role);
+   }
+
+   _emitViewportValue(node, role) {
+      const value = poseValueWGSL(viewportKey(node.viewportName), node.prop);
+      return this._applyVec3Swizzle(this._emitCounter(value, role), node.swizzle);
    }
 
    /**

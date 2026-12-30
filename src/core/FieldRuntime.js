@@ -121,6 +121,7 @@ export class FieldRuntime {
     this._steppedThisTick = false;
     this._plan = null;
 
+    field.utomata.encodeViewportPoses?.(encoder, [kernel.dependencies ?? []]);
     const ok = this._encodeKernelOnce(encoder, {
       phase: FIELD_PHASE_SET,
       step: 0,

@@ -128,6 +128,22 @@ camera that the code puts further away stays there when touched, instead of
 jumping to 100. The speed of `"FLY"` follows the distance to the target, and is
 the same as before at the default distance.
 
+**Where the camera is**
+
+Fields and formations can read `^cam.position`, `^cam.look`, `^cam.up` and
+`^cam.projection`, by the names of the properties. They follow a camera that is
+moved by hand, by an expression or by a uniform:
+`i_scale = lrg(3, dst(#A, ^cam.position));` hides what is far away. A field that
+moves the camera and reads it gets the place of the step before, in the same way
+every run.
+
+**A picture on each instance**
+
+`i_texture = #A;` (short: `i_tex`) shows a field, or `<webcam>`, on every
+instance. It is laid flat over the shape from the front: exact on a `QUAD`, and
+drawn out along the sides of a solid. `color` tints it. Of a 3D field, each
+instance shows a layer of its own.
+
 **A grid on any viewport**
 
 `getViewport("cam").setGridType("xz")` works for the viewports of a program too,
@@ -182,6 +198,9 @@ Sketches with one light look the same.
   skipped without a word. The trigger's other actions still run.
 - `eps`, `i_geometry` and `i_resolution` take plain numbers only, and now give a
   warning for anything else. The default was used without a word.
+- `V`, `U` and `I` outside a reducer, and `P`, `D` and `R` outside a `LATT`, are
+  errors, as are words such as `SUM` or `CUBE` used as a value. They compiled, and
+  the field stayed black.
 - Comments work inside a trigger. An action after a `;` in a comment, as in
   `// stop(#A); set(#A);`, used to run.
 

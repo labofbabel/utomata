@@ -59,7 +59,7 @@ const SHORT = {
       color: ["color", "col"], displace: ["displace", "disp"], position: ["position", "pos"],
       rotation: ["rotation", "rot"], scale: ["scale", "scl"], rotationUnit: ["rotation_unit", "rot_unit"],
       coordDom: ["coord_domain", "coord_dom"], iPos: ["i_position", "i_pos"], iRot: ["i_rotation", "i_rot"],
-      iScl: ["i_scale", "i_scl"], iPiv: ["i_pivot", "i_piv"], iGeo: ["i_geometry", "i_geo"], iRes: ["i_resolution", "i_res"],
+      iScl: ["i_scale", "i_scl"], iPiv: ["i_pivot", "i_piv"], iTex: ["i_texture", "i_tex"], iGeo: ["i_geometry", "i_geo"], iRes: ["i_resolution", "i_res"],
    },
    viewport: {
       position: ["position", "pos"], projection: ["projection", "proj"],
@@ -204,8 +204,9 @@ assert.equal(UTO_DEFAULTS.field.bound, "WRAP", "field default bound present");
 assert.ok(!("bounds" in UTO_DEFAULTS.field), "field default `bounds` removed (unified on bound)");
 assert.ok(!("domain" in UTO_DEFAULTS.field), "field default `domain` removed (split into stateDom/coordDom)");
 
-// Every exported expr slot has a string default in UTO_DEFAULTS.formation.
-for (const slot of FORMATION_EXPR_SLOTS) {
+// Every exported expr slot has a string default in UTO_DEFAULTS.formation. A picture has none.
+assert.equal(UTO_DEFAULTS.formation.iTex, null);
+for (const slot of FORMATION_EXPR_SLOTS.filter((s) => s !== "iTex")) {
    assert.equal(
       typeof UTO_DEFAULTS.formation[slot], "string",
       `formation expr default ${slot} must be a DSL string`

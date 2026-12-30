@@ -39,7 +39,7 @@ import { Formation } from "./Formation.js";
 import { Field } from './Field.js';
 import { Scheduler } from './Scheduler.js';
 import { openCamera, openMicrophone } from "./inputDevices.js";
-import { streamNameOf } from "../lang/streams.js";
+import { streamNameOf, viewportNameOf } from "../lang/streams.js";
 import { DataStream, STREAM_KIND } from './DataStream.js';
 import { VUtomata } from '../render/VUtomata.js';
 import { VUport } from '../render/VUport.js';
@@ -1631,6 +1631,11 @@ export class UtomataOrchestrator {
     const stream = streamNameOf(name);
     if (stream !== null) return this.streams.get(stream) ?? (this._emptyStream ??= new DataStream(this, "empty"));
 
+    const viewport = viewportNameOf(name);
+    if (viewport !== null) {
+      return (this.viewports.get(viewport) ?? this.viewports.get(DEFAULT_VIEWPORT_NAME))?.pose ?? null;
+    }
+
     // Direct
     const direct = this.fields?.get(name);
     if (direct) return direct;
@@ -1818,6 +1823,15 @@ export class UtomataOrchestrator {
       `[Utomata] getViewportForLookup: missing '^${requestedName}' and no ^${DEFAULT_VIEWPORT_NAME} viewport.`
     );
     return null;
+  }
+
+  /** Bring the camera values these programs read up to date. `reads`: lists of dependencies. */
+  encodeViewportPoses(encoder, reads) {
+    const poses = new Set();
+    for (const key of reads.flat()) {
+      if (viewportNameOf(key) !== null) poses.add(this.getFieldForLookup(key));
+    }
+    for (const pose of poses) pose?.encode(encoder);
   }
 
   // Create a viewport if it is missing; merge props into it.

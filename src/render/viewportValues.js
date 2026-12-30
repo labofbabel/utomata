@@ -29,6 +29,12 @@ export const VIEWPORT_VALUES = Object.freeze([
    ...LIGHTS.flatMap(({ direction, color }) => [[direction, "shading", direction], [color, "shading", color]]),
 ]);
 
+/** The values expressions read, ^cam.position: the first of VIEWPORT_VALUES, in its order. */
+export const POSE_VALUES = Object.freeze(["position", "target", "up", "projection"]);
+
+/** WGSL: one of POSE_VALUES of the viewport with this key, see ViewportPose.js. */
+export const poseValueWGSL = (key, prop) => `textureLoad(${key}Tex, vec2<i32>(${POSE_VALUES.indexOf(prop)}, 0), 0).rgb`;
+
 /** The rows of `mat(a, b, …)`; any other value is one row, and so is none. */
 export function lightRows(ast) {
    return ast?.type === "call" && ast.name === "mat" ? ast.args : [ast ?? null];

@@ -18,6 +18,7 @@ import { DebugOverlay, isGridType } from "./DebugOverlay.js";
 import { FormationLabelQuad } from "./FormationLabelQuad.js";
 
 import { ViewportProgram } from "./ViewportProgram.js";
+import { ViewportPose } from "./ViewportPose.js";
 import { COLOR, hasOutput, perOutput } from "./viewportOutputs.js";
 import { LIGHTS, VIEWPORT_VALUES, plainValue } from "./viewportValues.js";
 import { CAMERA_VEC4S, LIGHTS_AT, seedHalves } from "../wgsl/cameraWGSL.js";
@@ -78,6 +79,7 @@ export class VUport {
 
     // Expressions, computed on the GPU at each render.
     this.program = new ViewportProgram(this, (values) => this._receiveValues(values));
+    this.pose = new ViewportPose(this);
     this._overrides = new Set();    // properties set by hand since the last reset
     this._lastValues = new Map();   // property → the last value its expression had
 
@@ -449,6 +451,7 @@ export class VUport {
 
   destroy() {
     this.program.destroy();
+    this.pose.destroy();
     for (const buf of this._cameraAll ?? []) { try { buf.destroy(); } catch { } }
     this._cameraAll = [];
     this._cameraFree = [];
@@ -629,6 +632,20 @@ export class VUport {
       const value = plainValue(uniforms[prop], getUniform);
       if (value) this.spec[group][key] = value;
     }
+  }
+
+  /**
+   * Bring every value up to date. Those of expressions are computed into
+   * `buffer`, which is null if there are none; `waiting` if they cannot run yet.
+   */
+  encodeValues(encoder, aspect = 1) {
+    this._applyUniformSources();
+    this._normalizeCamera();
+    this._normalizeShading();
+    const isLive = (prop) => !this._overrides.has(prop);
+    const buffer = this.program.encode(encoder, { spec: this.spec, aspect, isLive });
+    const { asts } = this.program.program ?? {};
+    return { buffer, waiting: !buffer && Object.keys(asts ?? {}).some(isLive) };
   }
 
   /** Values that ViewportProgram computed, for controllers and readouts. */
@@ -962,9 +979,7 @@ export class VUport {
 
     const depthTexture = this._depthFor(encoder, width, height);
 
-    this._applyUniformSources();
-    this._normalizeCamera();
-    this._normalizeShading();
+    const { buffer: computed } = this.encodeValues(encoder, width / height);
     this._emitMoveByCode();
 
     // ---------------------------------------------------------------------------
@@ -980,11 +995,9 @@ export class VUport {
     // the formations' camera bind-group caches hit instead of rebuilding.
     // ---------------------------------------------------------------------------
 
-    const computed = this.program.encode(encoder, {
-      spec: this.spec,
-      aspect: width / height,
-      isLive: (prop) => !this._overrides.has(prop),
-    });
+    const formations = this.utomata.listFormations();
+    this.utomata.encodeViewportPoses?.(encoder, formations.map((f) => f?.program?.fieldDeps ?? []));
+
     const renderCameraBuffer = computed ?? this._leaseCameraBuffer(encoder);
 
     const sh = this.spec?.shading || this._makeDefaultSpec().shading;
@@ -1058,8 +1071,6 @@ export class VUport {
     if (clear && asts && (asts.background || (asts.projection && hasOutput(outputs, "depth")))) {
       this.program.drawBackground(pass, computed, { colorFormat: attachmentFormat, depthFormat: this.depthFormat, outputs });
     }
-
-    const formations = this.utomata.listFormations();
 
     for (const f of formations) {
       if (!f) continue;

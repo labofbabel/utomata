@@ -8,6 +8,7 @@
 
 import { sourceLabel, streamKey, streamNameOf } from "../lang/streams.js";
 import {
+  viewportReadOf,
   isReducerOp,
   isReducerShape,
   reducerArity,
@@ -17,12 +18,10 @@ import {
   getLatticeTags,
   latticeTagDefaults,
 } from '../lang/lexiconQueries.js';
-import { UTO_VIEWPORT_READS } from '../lang/UtoLexicon.js';
 
 // <name>, an input stream. Spaces are allowed inside.
 const STREAM_RE = /<\s*([A-Za-z_][A-Za-z0-9_]*)\s*>/y;
 
-const isViewportRead = (word) => Object.hasOwn(UTO_VIEWPORT_READS, word ?? "");
 
 export class ScalarNode {
   constructor(value) { this.type = 'scalar'; this.value = value; this.swizzle = null; }
@@ -67,6 +66,16 @@ export class ViewportLookupNode {
     this.mode = mode;                 // "rel" | "abs"
     this.coords = coords;             // [dx, dy] or [u, v] or null
     this.swizzle = null;              // filled later by swizzle parser
+  }
+}
+
+/** One value of a viewport's camera: ^cam.position */
+export class ViewportValueNode {
+  constructor(viewportName, prop) {
+    this.type = 'viewportValue';
+    this.viewportName = viewportName;
+    this.prop = prop;                 // 'position' | 'target' | 'up' | 'projection'
+    this.swizzle = null;
   }
 }
 
@@ -725,9 +734,11 @@ export class UtoAST {
       message:
         !node.map && /^([xyzw]*w[xyzw]*|[rgba]*a[rgba]*)$/.test(suffix)
           ? `${name}.${suffix}: depth is ${name}.depth, the distance from the camera itself instead of a part of near to far.`
-          : isViewportRead(suffix) && node.coords
-            ? `${name}: write ${name}.${suffix}(…), the coordinates last.`
-            : `${name} has no .${suffix}. Use .depth, .normal or up to three of x, y, z or r, g, b.`,
+          : viewportReadOf(suffix) && node.coords
+            ? viewportReadOf(suffix).map
+              ? `${name}: write ${name}.${suffix}(…), the coordinates last.`
+              : `${name}.${suffix} is one value for the whole viewport: write it without coordinates.`
+            : `${name} has no .${suffix}. Use .depth, .normal, .position, .look, .up, .projection or up to three of x, y, z or r, g, b.`,
       from: range.from,
       to: range.to,
     });
@@ -1026,13 +1037,29 @@ export class UtoAST {
   // Viewport lookup: the picture, or what is behind it, at the current cell.
   //   ^view  ^view(dx, dy)  ^view[x, y]        colour
   //   ^view.depth, ^view.normal                likewise
+  //   ^view.position, .look, .up, .projection  one value of its camera
   // A viewport is drawn at the size of the field that reads it, so an offset
   // counts that field's cells.
   _parseViewportLookup(viewportName) {
     let map = null;
-    if (this._peek()?.type === '.' && isViewportRead(this._peek(1)?.value)) {
+    const read = this._peek()?.type === '.' ? viewportReadOf(this._peek(1)?.value) : null;
+    if (read) {
       this._next();
-      map = this._next().value;
+      const word = this._next();
+      if (!read.map) {
+        const open = this._peek()?.type;
+        if (open === '(' || open === '[') {
+          this._parseLookupCoordList(open, open === '(' ? ')' : ']');
+          this._addError({
+            code: "VIEWPORT_VALUE_COORDS",
+            message: `^${viewportName}.${word.value} is one value for the whole viewport: write it without coordinates.`,
+            from: word.from,
+            to: this._peek(-1)?.to ?? word.to,
+          });
+        }
+        return new ViewportValueNode(viewportName, read.prop);
+      }
+      map = read.prop;
     }
 
     const open = this._peek()?.type;
@@ -1389,6 +1416,7 @@ export class UtoAST {
       case 'scalar':
       case 'identifier':
       case 'fieldParam':
+      case 'viewportValue':
         return;
 
       case 'unary':

@@ -17,6 +17,7 @@
 import { UtoAST } from "./UtoAST.js";
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from "../lang/UtoDefaults.js";
 import { enumDefault } from "../lang/lexiconQueries.js";
+import { viewportKey } from "../lang/streams.js";
 
 const EXPR_SLOTS = new Set(FORMATION_EXPR_SLOTS);
 
@@ -189,6 +190,10 @@ function analyzeFormationAST({ ast }) {
         }
         break;
       }
+
+      case "viewportValue":
+        fieldDeps.add(viewportKey(node.viewportName));
+        break;
 
       case "fieldParam": {
         const target = node.fieldName;

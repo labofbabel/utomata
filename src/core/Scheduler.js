@@ -500,6 +500,8 @@ export class Scheduler {
 
     for (const field of fields) field.planStep?.(tick);
 
+    this.utomata.encodeViewportPoses?.(encoder, fields.map((f) => f.dependencies ?? []));
+
     // Encode all first.
     let steppedCount = 0;
     for (const field of fields) {

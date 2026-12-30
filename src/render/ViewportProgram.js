@@ -18,7 +18,8 @@ import { WGSLViewportBackend, OUTPUT_VEC4S, INPUT_VEC4S } from "../wgsl/WGSLView
 import { VIEWPORT_VALUES } from "./viewportValues.js";
 import { constantView, resolveSources, viewOfKind } from "../core/depTextures.js";
 
-const VALUES_OFFSET = CAMERA_VEC4S * 16;
+/** Where the values start in the buffer encode() returns, one vec4 each. */
+export const VALUES_OFFSET = CAMERA_VEC4S * 16;
 const VALUES_BYTES = VIEWPORT_VALUES.length * 16;
 
 export class ViewportProgram {

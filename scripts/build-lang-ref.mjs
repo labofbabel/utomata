@@ -292,7 +292,7 @@ push("A field reads a viewport as a picture of the field's own size.");
 blank();
 table(["Form", "Gives"], [
    [code("^cam"), "colour"],
-   ...byCat("viewportRead").map((s) => [code(`^cam.${s.dsl[0]}`), s.note]),
+   ...byCat("viewportRead").filter((s) => s.meta.map).map((s) => [code(`^cam.${s.dsl[0]}`), s.note]),
 ]);
 blank();
 push("Each takes coordinates like a field: `^cam.depth(1, 0)` is one cell to the right, `^cam.depth[0, 0]` a fixed place. The picture ends at its edge, whatever the field's `bound`. Depth has the same value in `x`, `y` and `z`. A field keeps values within its `value_domain`: store distances with `REAL` and normals with `SIGNED` or `REAL`.");
@@ -300,6 +300,12 @@ blank();
 push("```uto");
 push("#photo { run = mix(^cam, (0.8, 0.8, 0.9), clp(div(^cam.depth, 5), 0, 1)); }   // haze");
 push("```");
+blank();
+push("Fields and formations also read where its camera is, one value for the whole viewport:");
+blank();
+table(["Form", "Gives"], byCat("viewportRead").filter((s) => !s.meta.map).map((s) => [s.dsl.map((d) => code(`^cam.${d}`)).join(", "), s.note]));
+blank();
+push("In a field it is the camera of the picture `^cam` has in the same step, so a field that moves the camera reads the place of the step before. In a formation it is the camera as the picture is drawn. A viewport cannot read another viewport.");
 blank();
 push("### Lights");
 blank();

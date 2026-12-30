@@ -22,7 +22,7 @@
 // belongs in the lexicon instead.
 // =============================================================================
 
-import { UTO, normalizeEnum, resolveFieldMode } from "./UtoLexicon.js";
+import { UTO, UTO_VIEWPORT_READS, normalizeEnum, resolveFieldMode } from "./UtoLexicon.js";
 
 const REDUCERS = UTO.grammar.reducers;
 const LATTICE = UTO.grammar.lattice;
@@ -302,6 +302,12 @@ export function getLatticeTags() {
 export function latticeTagDefaults() {
    return Object.fromEntries(Object.entries(LATTICE.tags).map(([group, t]) => [group, t.default]));
 }
+
+const VIEWPORT_READ_WORDS = new Map(Object.entries(UTO_VIEWPORT_READS)
+   .flatMap(([prop, { dsl, map }]) => dsl.map((word) => [word, { prop, map: Boolean(map) }])));
+
+/** What `^cam.<word>` reads: { prop, map }, or null. See UTO_VIEWPORT_READS. */
+export const viewportReadOf = (word) => VIEWPORT_READ_WORDS.get(word) ?? null;
 
 /** What a viewport lookup reads: "cam", "cam.depth" or "cam.normal". */
 export const viewportRead = (node) => (node.map ? `${node.viewportName}.${node.map}` : node.viewportName);

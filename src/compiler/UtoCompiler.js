@@ -53,7 +53,7 @@ import { sizeDims, sizeIs3D } from '../core/fieldDims.js';
 // (identifiers, enum spellings, trigger verbs) comes straight from the
 // lexicon / lexiconQueries so the compiler carries none of it.
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from '../lang/UtoDefaults.js'
-import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME, acceptsArgCount, argCountText } from '../lang/UtoLexicon.js'
+import { UTO_BUILTINS, UTO_CONSTANTS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME, acceptsArgCount, argCountText } from '../lang/UtoLexicon.js'
 import { lift } from '../lang/lift.js'
 import { sourceLabel, streamNameOf } from '../lang/streams.js'
 import { lightRows } from '../render/viewportValues.js'
@@ -98,6 +98,26 @@ const VIEWPORT_CELL_BUILTINS = new Set([
    ...BODY_LOCALS.reducer,
    ...BODY_LOCALS.lattice,
 ]);
+
+// The bare names an expression can use as a value.
+const VALUE_NAMES = new Set([...Object.values(UTO_BUILTINS).flatMap((b) => b.dsl), ...Object.keys(UTO_CONSTANTS)]);
+
+// Where each of BODY_LOCALS has a value, for the message when it is used elsewhere.
+const LOCAL_HOMES = new Map([
+   ...BODY_LOCALS.reducer.map((name) => [name, `a reducer, as in #A.SUM(-1, 1){ ${name} }`]),
+   ...BODY_LOCALS.lattice.map((name) => [name, `a lattice, as in LATT[C]{ ${name} }`]),
+]);
+
+/** Call `fn(node, locals)` for every node; `locals` are the BODY_LOCALS in reach there. */
+function walkWithLocals(node, fn, locals = new Set()) {
+   if (!node || typeof node !== "object") return;
+   if (Array.isArray(node)) { for (const n of node) walkWithLocals(n, fn, locals); return; }
+   if (typeof node.type === "string") fn(node, locals);
+   for (const [key, child] of Object.entries(node)) {
+      const inBody = key === "body" && (node.type === "reducer" || node.type === "lattice");
+      walkWithLocals(child, fn, inBody ? new Set([...locals, ...BODY_LOCALS[node.type]]) : locals);
+   }
+}
 
 // These run with any number of arguments (missing ones get a default).
 const LOOSE_ARITY = new Set(["rand", "srand"]);
@@ -1418,7 +1438,7 @@ export class UtoCompiler {
    /**
     * Semantic pass over the compiledProgram: validate that all call targets are
     * known DSL/WGSL functions and that bare identifiers resolve. The valid set
-    * is keyed off WGSL_FUNCTIONS / UTO_IDENTIFIERS — the same registry the
+    * is keyed off WGSL_FUNCTIONS / UTO_BUILTINS — the same registry the
     * backend emits from — so the compiler and backend agree on what's valid.
     *
     * This emits non-blocking `semantic` diagnostics by design. Utomata is
@@ -1597,7 +1617,7 @@ export class UtoCompiler {
                   if (fedStreams && !isBuiltinStream(stream) && !fedStreams.includes(stream)) seenStreams.add(stream);
                }
                else if (fieldName != null && !fields.has(fieldName)) seenFields.add(fieldName);
-            } else if (node.type === "viewportLookup") {
+            } else if (node.type === "viewportLookup" || node.type === "viewportValue") {
                const viewportName = node.viewportName;
                // ^default is infrastructure: always present at runtime but
                // never declared in source (unlike #default, which IS injected
@@ -1759,12 +1779,12 @@ export class UtoCompiler {
       const displayProp = this._authoredPropName("viewport", name, propName);
       const problems = new Set();
 
-      const check = (node, locals) => {
+      walkWithLocals(ast, (node, locals) => {
          const field = sourceLabel(node.fieldName);
          if (node.type === "identifier") {
             const cell = VIEWPORT_CELL_BUILTINS.has(node.name) ? !locals.has(node.name) : false;
             if (cell) problems.add(`${node.name} belongs to a cell or a loop, and a viewport has neither`);
-         } else if (node.type === "viewportLookup") {
+         } else if (node.type === "viewportLookup" || node.type === "viewportValue") {
             problems.add("a viewport cannot read a viewport");
          } else if (["lookup", "reducer", "fieldParam"].includes(node.type) && !node.fieldName) {
             problems.add("a viewport has no cells of its own; name a field, e.g. #A[0, 0]");
@@ -1775,17 +1795,7 @@ export class UtoCompiler {
          } else if (node.type === "call" && (node.name === "idx" || node.name === "crd")) {
             problems.add(`${node.name}() counts the cells of the field it runs in, and a viewport has none`);
          }
-      };
-      const visit = (node, locals) => {
-         if (!node || typeof node !== "object") return;
-         if (Array.isArray(node)) { for (const n of node) visit(n, locals); return; }
-         if (typeof node.type === "string") check(node, locals);
-         for (const [key, child] of Object.entries(node)) {
-            const inBody = key === "body" && (node.type === "reducer" || node.type === "lattice");
-            visit(child, inBody ? new Set([...locals, ...BODY_LOCALS[node.type]]) : locals);
-         }
-      };
-      visit(ast, new Set());
+      });
 
       return [...problems].map((message) => UtoSourceError.semantic({
          stage: "resolve",
@@ -1880,8 +1890,7 @@ export class UtoCompiler {
             // really appear, but if they do we don't treat them as variables.
             if (name.startsWith("&")) return;
 
-            // Built-in identifiers (cell, coord, etc.)
-            if (UTO_IDENTIFIERS.has(name)) return;
+            if (VALUE_NAMES.has(name)) return;
 
             // If you later add real local variables / parameters,
             // you can extend this with a context-specific "allowedNames" set.
@@ -1911,6 +1920,24 @@ export class UtoCompiler {
                extra: { identifier: name },
             }));
          }
+      });
+
+      // A viewport says it in its own words, see _checkViewportExpression.
+      if (ctx.entityKind !== "viewport") walkWithLocals(ast, (node, locals) => {
+         const home = node.type === "identifier" && !locals.has(node.name) && LOCAL_HOMES.get(node.name);
+         if (!home) return;
+         const from = ctx.blockStart + (node.range?.from ?? 0);
+         out.push(UtoSourceError.semantic({
+            stage: "identifier-check",
+            entityKind: ctx.entityKind,
+            name: ctx.entityName,
+            propName: displayProp,
+            code: "MISPLACED_IDENTIFIER",
+            message: `${node.name} only has a value inside ${home}: ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+            from,
+            to: ctx.blockStart + (node.range?.to ?? node.name.length),
+            extra: { identifier: node.name },
+         }));
       });
 
       return out;
@@ -2270,6 +2297,19 @@ export class UtoCompiler {
                   propName,
                   baseStart: p.start
                });
+            } else if (propName === "iTex" && !(ast.type === "lookup" && ast.fieldName && !ast.coords)) {
+               formationHasError = true;
+               const displayProp = this._authoredPropName("formation", name, propName);
+               errors.push(UtoSourceError.semantic({
+                  stage: "resolve",
+                  entityKind: "formation",
+                  name,
+                  propName: displayProp,
+                  code: "NOT_A_PICTURE",
+                  message: `formation ${name}: ${displayProp} takes the name of a field or stream, such as #A or <webcam>. To change the picture, change the field.`,
+                  from: p.start,
+                  to: p.end,
+               }));
             } else {
                const badRefs = scanSymbolRefs(expr, {
                   entityKind: "formation",
@@ -3092,7 +3132,7 @@ export class UtoCompiler {
 
    // Instance-only formation props (internal names). Authoring any of these —
    // or `shape` (-> primitive) — implies an instance formation.
-   static _INSTANCE_PROPS = ["iPos", "iRot", "iScl", "iPiv", "iGeo", "iRes", "primitive"];
+   static _INSTANCE_PROPS = ["iPos", "iRot", "iScl", "iPiv", "iTex", "iGeo", "iRes", "primitive"];
 
    _readFormationType(def) {
       const raw = def.props?.type?.src ?? def.type ?? null;

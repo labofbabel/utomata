@@ -16,7 +16,7 @@
 //   We DO NOT re-parse in that case.
 // - When called from legacy JS APIs (no ASTs), we fall back to UtoAST.parse.
 
-import { streamNameOf } from "../lang/streams.js";
+import { streamNameOf, viewportKey } from "../lang/streams.js";
 import { UtoAST } from "./UtoAST.js";
 import { enumDefault, viewportRead } from "../lang/lexiconQueries.js";
 
@@ -191,6 +191,10 @@ export function analyzeASTs(fieldName, asts) {
       case "viewportLookup":
         // "cam", "cam.depth" or "cam.normal": each is a texture of its own.
         viewDepNames.add(viewportRead(node));
+        break;
+
+      case "viewportValue":
+        depNames.add(viewportKey(node.viewportName));
         break;
 
       case "fieldParam": {

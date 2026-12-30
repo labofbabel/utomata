@@ -150,7 +150,7 @@ function fieldReads() {
 
 function viewportReads() {
    return Object.entries(UTO.viewportReads).map(([internal, r]) =>
-      rec(internal, r.dsl, "viewportRead", r.note, r.tags, { kind: r.kind })
+      rec(internal, r.dsl, "viewportRead", r.note, r.tags, { kind: r.kind, map: Boolean(r.map) })
    );
 }
 

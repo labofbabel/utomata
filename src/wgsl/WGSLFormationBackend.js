@@ -39,6 +39,8 @@ import {
 } from "../lang/lexiconQueries.js";
 
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
+import { viewportKey } from "../lang/streams.js";
+import { poseValueWGSL } from "../render/viewportValues.js";
 import { DEFAULT_FIELD_NAME } from "../lang/UtoLexicon.js";
 
 import { LattEmitter, LATT_SYMBOLS } from "./lattice/LattEmitter.js";
@@ -454,6 +456,15 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
          { stage: "vertex", uvExpr: "cellUV", uvwExpr: cellUVWExpr }
       );
 
+      // Read for each pixel, where the slots above are read once per vertex.
+      const texture = slots.iTex?.ast ?? null;
+      const layered = texture !== null && this._depIs3D(texture.fieldName);
+      const textureExprWGSL = texture && this._emitVec3Expr(texture, {
+         stage: "fragment",
+         uvExpr: "in.picture",
+         uvwExpr: layered ? "vec3<f32>(in.picture, in.layer)" : undefined,
+      });
+
       const code = this._wrapAsInstanceShader({
          instanceSize: [sx, sy, sz],
          primitive,
@@ -465,6 +476,8 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
          instSclExprWGSL,
          instPivExprWGSL,
          instColorExprWGSL,
+         textureExprWGSL,
+         layerTexture: layered ? `${texture.fieldName}Tex` : null,
          fieldDeps: this.fieldDeps,
       });
 
@@ -552,7 +565,8 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
             node.type === "lookup" ||
             node.type === "fieldParam" ||
             node.type === "reducer" ||
-            node.type === "viewportLookup"
+            node.type === "viewportLookup" ||
+            node.type === "viewportValue"
          ) {
             throw new Error(`label ${slotName} uses external dependency node '${node.type}'`);
          }
@@ -830,6 +844,9 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
 
          case "fieldParam":
             return this._emitFieldParam(node);
+
+         case "viewportValue":
+            return this._applyVec3Swizzle(poseValueWGSL(viewportKey(node.viewportName), node.prop), node.swizzle);
 
          case "lattice":
             return this._emitLattice(node, fullCtx);
@@ -1608,6 +1625,8 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
       instSclExprWGSL,
       instPivExprWGSL,
       instColorExprWGSL,
+      textureExprWGSL,
+      layerTexture,
       fieldDeps,
    }) {
 
@@ -1727,7 +1746,7 @@ struct VSOut {
   @location(0) uv       : vec2<f32>,
   @location(1) color    : vec3<f32>,
   @location(2) worldPos : vec3<f32>,
-  @location(3) worldNrm : vec3<f32>,
+  @location(3) worldNrm : vec3<f32>,${textureExprWGSL ? "\n  @location(4) picture : vec2<f32>," : ""}${layerTexture ? "\n  @location(5) @interpolate(flat) layer : f32," : ""}
 };
 
 @vertex
@@ -1795,7 +1814,12 @@ fn vs(
   out.uv       = uvIn;
   out.color    = rgb;
   out.worldPos = worldPos4.xyz;
-  out.worldNrm = worldNrm;
+  out.worldNrm = worldNrm;${textureExprWGSL ? `
+  // The shape spans -0.5 to 0.5: its x and y are the place in the picture.
+  out.picture = localPos.xy + 0.5;` : ""}${layerTexture ? `
+  // One layer for each instance, over and over.
+  let layers = textureDimensions(${layerTexture}).z;
+  out.layer = (f32(instIndex % layers) + 0.5) / f32(layers);` : ""}
   return out;
 }
 
@@ -1821,7 +1845,7 @@ fn shade(in : VSOut, isFront : bool) -> Shaded {
     N = -N;
   }
 
-  return Shaded(in.color * uto_lighting(N), N);
+  return Shaded(${textureExprWGSL ? `in.color * ${textureExprWGSL}` : "in.color"} * uto_lighting(N), N);
 }
 
 ${FRAGMENT_ENTRIES_WGSL}

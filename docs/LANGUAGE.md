@@ -214,6 +214,7 @@ Evaluated for every element, on every step.
 | `i_rotation` | `(0.0, 0.0, 0.0)` | per-instance rotation expression *(short: `i_rot`)* |
 | `i_scale` | `(1.0, 1.0, 1.0)` | per-instance scale expression *(short: `i_scl`)* |
 | `i_pivot` | `(0.0, 0.0, 0.0)` | per-instance pivot point (rotation/scale centre, in primitive-local space) *(short: `i_piv`)* |
+| `i_texture` |  | a field or input stream shown on each instance as a picture, laid flat over it from the front and multiplied by color; its name only, e.g. #A *(short: `i_tex`)* |
 
 ### Formation modes
 
@@ -342,6 +343,17 @@ Each takes coordinates like a field: `^cam.depth(1, 0)` is one cell to the right
 ```uto
 #photo { run = mix(^cam, (0.8, 0.8, 0.9), clp(div(^cam.depth, 5), 0, 1)); }   // haze
 ```
+
+Fields and formations also read where its camera is, one value for the whole viewport:
+
+| Form | Gives |
+| --- | --- |
+| `^cam.position`, `^cam.pos` | where the camera is, also after it was moved by hand |
+| `^cam.look` | the point the camera looks at, also after it was moved by hand |
+| `^cam.up` | the camera's up direction, of length 1 |
+| `^cam.projection`, `^cam.proj` | the camera's (near, far, fov) |
+
+In a field it is the camera of the picture `^cam` has in the same step, so a field that moves the camera reads the place of the step before. In a formation it is the camera as the picture is drawn. A viewport cannot read another viewport.
 
 ### Lights
 

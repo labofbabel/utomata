@@ -98,6 +98,7 @@ const FORMATION_EXPR_DEFAULTS = {
    iRot:     "(0.0, 0.0, 0.0)",
    iScl:     "(1.0, 1.0, 1.0)",
    iPiv:     "(0.0, 0.0, 0.0)",
+   iTex:     null,                       // no picture
 };
 
 // Which formation keys are expression slots (vs plain config). Consumed by

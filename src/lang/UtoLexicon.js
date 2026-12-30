@@ -560,6 +560,7 @@ export const UTO_SCHEMA = deepFreeze({
       iRot:         { kind: "expr", dsl: ["i_rotation", "i_rot"], note: "per-instance rotation expression", tags: ["instance"] },
       iScl:         { kind: "expr", dsl: ["i_scale", "i_scl"], note: "per-instance scale expression", tags: ["instance"] },
       iPiv:         { kind: "expr", dsl: ["i_pivot", "i_piv"], note: "per-instance pivot point (rotation/scale centre, in primitive-local space)", tags: ["instance"] },
+      iTex:         { kind: "expr", dsl: ["i_texture", "i_tex"], note: "a field or input stream shown on each instance as a picture, laid flat over it from the front and multiplied by color; its name only, e.g. #A", tags: ["instance"] },
       iGeo:         { kind: "vec", dsl: ["i_geometry", "i_geo"], note: "custom instance geometry form [profile, bias, silhouette], plain numbers only; overrides shape", tags: ["instance"] },
       iRes:         { kind: "vec", dsl: ["i_resolution", "i_res"], note: "custom instance geometry resolution [rings, segments, twist], plain numbers only; overrides shape", tags: ["instance"] },
       rotationUnit: { kind: "enum", dsl: ["rotation_unit", "rot_unit"], enum: "rotationUnit", note: "how rotation values are interpreted" },
@@ -601,10 +602,16 @@ export const UTO_FIELD_READS = deepFreeze({
 });
 
 
-// What a field reads of a viewport besides its colour: ^cam.depth, ^cam.normal.
+// What an expression reads of a viewport besides its colour. `map`: one value for
+// each pixel, as the colour is, and only for fields. The rest is one value for the
+// whole viewport, for fields and formations, by the name of the property it reads.
 export const UTO_VIEWPORT_READS = deepFreeze({
-   depth:  { dsl: ["depth"],  kind: "vec", note: "distance from the camera along its view, in world units; the far plane where nothing is drawn" },
-   normal: { dsl: ["normal"], kind: "vec", note: "direction the surface faces, in the world, on the side that is lit; 0 where nothing is drawn" },
+   depth:  { dsl: ["depth"],  kind: "vec", map: true, note: "distance from the camera along its view, in world units; the far plane where nothing is drawn" },
+   normal: { dsl: ["normal"], kind: "vec", map: true, note: "direction the surface faces, in the world, on the side that is lit; 0 where nothing is drawn" },
+   position:   { dsl: ["position", "pos"],    kind: "vec", note: "where the camera is, also after it was moved by hand" },
+   target:     { dsl: ["look"],               kind: "vec", note: "the point the camera looks at, also after it was moved by hand" },
+   up:         { dsl: ["up"],                 kind: "vec", note: "the camera's up direction, of length 1" },
+   projection: { dsl: ["projection", "proj"], kind: "vec", note: "the camera's (near, far, fov)" },
 });
 
 
