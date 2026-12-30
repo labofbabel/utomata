@@ -98,69 +98,113 @@ export function canonicalizeProgram(source) {
 }
 
 /**
- * READABLE form: one statement per `;`, `name{` blocks with 3-space-indented
- * properties, a blank line between top-level blocks, a space after commas.
- *
- * Only the OUTERMOST `{}` are blocks. Once inside a block, a property is kept
- * on a SINGLE line until its `;` — nested braces there (e.g. a LATT body
- * `LATT[...]{ ... }`) are expression syntax, not blocks, so they stay inline.
- * Deterministic; a view only, so its exact spacing is tunable.
+ * READABLE form, what a blob unpacks to: definitions in their own order, one
+ * statement per line, lines of up to 80 columns, a blank line around blocks and
+ * between macros and uniforms. An expression that is too long opens its last
+ * brackets, one argument per line. A view only: nothing stores it, and it has
+ * the same tight form as the source.
  */
 export function formatProgram(source) {
    const toks = tokenize(source);
-   const INDENT = "   "; // three spaces (the canonical indent unit)
    let out = "";
-   let inBlock = false;    // inside a top-level block body?
-   let exprBrace = 0;      // depth of expression braces (LATT etc.) in a property
-   let lineHasContent = false;
+   let before = null;      // the kind of the last definition; "long" if it took several lines
+   let i = 0;
 
-   const nl = () => { out = out.replace(/[ ]+$/, "") + "\n"; lineHasContent = false; };
-   const pad = () => {
-      if (!lineHasContent) { out += inBlock ? INDENT : ""; lineHasContent = true; }
-   };
-   const emitInline = (t) => {
-      pad();
-      const prev = toks[k - 1];
-      if ((isWord(prev) && isWord(t)) || t === "=" || prev === "=") {
-         if (!/[ ]$/.test(out) && !/\n$/.test(out)) out += " ";
+   /** Tokens up to one of `ends` outside brackets, which is left standing. */
+   const until = (...ends) => {
+      const from = i;
+      for (let depth = 0; i < toks.length; i++) {
+         if (depth <= 0 && ends.includes(toks[i])) break;
+         if (toks[i] in CLOSING) depth++;
+         else if (CLOSERS.has(toks[i])) depth--;
       }
-      out += t;
+      return toks.slice(from, i);
+   };
+   /** A statement on a line of its own. A property or macro has a name before "=". */
+   const statement = (part, indent, named) => {
+      const eq = named ? part.indexOf("=") : -1;
+      const name = eq > 0 ? `${flat(group(part.slice(0, eq)))} = ` : "";
+      const end = toks[i] === ";" ? ";" : "";
+      if (end) i++;
+      const value = layOut(group(part.slice(eq > 0 ? eq + 1 : 0)), indent, LINE_WIDTH - indent.length - name.length - 1);
+      return `${(indent + name + value).trimEnd()}${end}\n`;
    };
 
-   let k = 0;
-   for (; k < toks.length; k++) {
-      const t = toks[k];
-      if (t === "{" && !inBlock && exprBrace === 0) {
-         // top-level block open: `name{`
-         pad();
-         out = out.replace(/[ ]+$/, "") + "{";
-         nl();
-         inBlock = true;
-      } else if (t === "}" && inBlock && exprBrace === 0) {
-         // block close
-         if (lineHasContent) nl();
-         out += "}";
-         nl();
-         out += "\n"; // blank line between top-level blocks
-         inBlock = false;
-      } else if (t === "{") {
-         // expression brace (LATT body etc.) — inline, stays on the line
-         emitInline(t);
-         exprBrace++;
-      } else if (t === "}") {
-         if (exprBrace > 0) exprBrace--;
-         emitInline(t);
-      } else if (t === ";") {
-         out = out.replace(/[ ]+$/, "") + ";";
-         nl();
-      } else if (t === ",") {
-         out = out.replace(/[ ]+$/, "") + ", ";
+   while (i < toks.length) {
+      const sigil = toks[i];
+      const isBlock = sigil !== "&" && sigil !== "$";
+      const head = isBlock ? until("{", ";") : until(";");
+      let text;
+      if (isBlock && toks[i] === "{") {
+         i++;
+         const conditions = sigil === "@";
+         text = `${conditions ? spaceOperators(flat(group(head))) : flat(group(head))} {\n`;
+         while (i < toks.length && toks[i] !== "}") text += statement(until(";", "}"), INDENT, !conditions);
+         text += toks[i] === "}" ? "}\n" : "";
+         i++;
       } else {
-         emitInline(t);
+         text = statement(head, "", true);
       }
+      const kind = isBlock || text.indexOf("\n") < text.length - 1 ? "long" : sigil;
+      if (before && (kind === "long" || kind !== before)) out += "\n";
+      out += text;
+      before = kind;
    }
-   return out.replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\n+$/, "\n");
+   return out;
 }
+
+const INDENT = "   ";
+const LINE_WIDTH = 80;
+const CLOSING = { "(": ")", "[": "]", "{": "}" };
+const CLOSERS = new Set(Object.values(CLOSING));
+
+/** Tokens → texts and bracket groups { open, close, items }, an item being such a list. */
+function group(toks) {
+   let i = 0;
+   const list = (close) => {
+      const parts = [];
+      while (i < toks.length && toks[i] !== close && !(close && toks[i] === ",")) {
+         const t = toks[i++];
+         if (t in CLOSING) {
+            const g = { open: t, close: CLOSING[t], items: [] };
+            while (i < toks.length && toks[i] !== g.close) {
+               g.items.push(list(g.close));
+               if (toks[i] === ",") i++;
+            }
+            if (toks[i - 1] === ",") g.items.push([]);
+            if (i++ >= toks.length) g.close = "";   // never closed
+            parts.push(g);
+         } else {
+            const glue = isWord(t) && isWord(toks[i - 2]) && parts.length ? " " : "";
+            parts.push(glue + t + (t === "," || t === ";" ? " " : ""));
+         }
+      }
+      return parts;
+   };
+   return list(null);
+}
+
+/** On one line. */
+const flat = (parts) => parts.map((p) => {
+   if (typeof p === "string") return p;
+   const inside = p.items.map(flat).join(", ");
+   return p.open === "{" && inside ? `{ ${inside} }`.slice(0, p.close ? undefined : -2) : p.open + inside + p.close;
+}).join("");
+
+/** On one line if that fits `room`, or with the last brackets opened, and earlier ones if need be. */
+function layOut(parts, indent, room) {
+   const line = flat(parts);
+   const at = parts.findLastIndex((p) => typeof p !== "string" && p.items.length);
+   if (line.length <= room || at === -1) return line;
+
+   const { open, close, items } = parts[at];
+   const inner = indent + INDENT;
+   return `${layOut(parts.slice(0, at), indent, room - 1)}${open}\n${
+      items.map((item) => inner + layOut(item, inner, LINE_WIDTH - inner.length - 1)).join(",\n")
+   }\n${indent}${close}${flat(parts.slice(at + 1))}`;
+}
+
+const spaceOperators = (text) => text.replace(/==|!=|<=|>=|&&|\|\||[<>%]/g, " $& ");
 
 /** SHA-256 hex of the TIGHT program — the content identity. */
 export async function hashProgram(source) {

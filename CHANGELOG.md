@@ -76,6 +76,13 @@ no colour.
 `^cam`, `^cam.depth` and `^cam.normal` take coordinates: `^cam.depth(1, 0)` is
 the next cell, `^cam.depth[0, 0]` the middle of the picture.
 
+**Capsules unpack to code you can read**
+
+A program from a capsule, or from JSON, is laid out over lines of up to 80
+columns, with one argument per line where an expression is long, and blank lines
+around blocks. The body of a `LATT` or a reducer in a macro used to be broken up
+as if it were a block. Capsules themselves are the same, byte for byte.
+
 **Up to four lights**
 
 `mat` lists the lights of a viewport, one row for each:

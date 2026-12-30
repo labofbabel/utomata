@@ -383,7 +383,8 @@ u.compile(source, { set: true });
 `encodeBlob` returns `null` until something has compiled clean
 (`hasExportableProgram()`), and encodes the last valid program if the live one
 has errors. `encodeBlobBytes` returns bytes instead. `settings` is opaque to
-the engine. Without an instance, use the `encodeSketch` / `decodeSketch`
+the engine. Comments, tabs and layout are not kept: the program comes back in
+its own order, laid out afresh. Without an instance, use the `encodeSketch` / `decodeSketch`
 exports.
 
 ## Programs as JSON

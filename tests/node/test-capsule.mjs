@@ -55,34 +55,61 @@ ok(bytes[0] === CAPSULE_VERSION, "capsule bytes start with the version");
 bytes[0] = 99;
 await assert.rejects(() => decodeBytes(bytes), /unsupported capsule version/, "unknown version rejected");
 
-// --- frozen fixtures: exact tight + readable forms are stable ---
-// If either must change, the format changed — bump CAPSULE_VERSION and keep a
-// v1 decoder; do not silently edit these.
+// --- fixtures ---
+// The tight form is frozen: if it must change, the format changed — bump
+// CAPSULE_VERSION and keep a v1 decoder. The readable form is only a view.
 const SRC = `// c\n#A{ dim=(2,2,1);\n set = C; } // x\n<!-- tab: t -->\n&v = add(1, 2);`;
 ok(canonicalizeProgram(SRC) === `#A{dim=(2,2,1);set=C;}&v=add(1,2);`, "frozen TIGHT form stable");
 ok(formatProgram(SRC) ===
-   `#A{\n   dim = (2, 2, 1);\n   set = C;\n}\n\n&v = add(1, 2);\n`, "frozen READABLE form stable");
+   `#A {\n   dim = (2, 2, 1);\n   set = C;\n}\n\n&v = add(1, 2);\n`, "readable form");
 
 // --- trigger predicates: keep comparison operators intact ---
 {
    const trigger = "@save(#A.step % 10 == 0){ emit(#A, frames); }";
    const pretty = formatProgram(trigger);
-   ok(pretty.includes("#A.step%10==0"), "trigger equality operator stays intact");
+   ok(pretty === "@save(#A.step % 10 == 0) {\n   emit(#A, frames);\n}\n", "trigger conditions are spaced out");
    ok(!pretty.includes("= ="), "trigger equality is not split by assignment spacing");
    ok(canonicalizeProgram(pretty) === canonicalizeProgram(trigger), "trigger format round-trips to tight");
 }
 
-// --- LATT: braces inside a property are expression syntax, not blocks ---
-// The whole property must stay on ONE line up to its `;`; only the field
-// block's own `{ }` structure the output.
+// --- braces in an expression are not blocks, in a property or in a macro ---
 {
-   const latt = "#boats{ run = (LATT[mlt(C.x,0.1)]{ dot(nrm(D), R) }, LATT[mlt(C.x,0.2)]{ dot(nrm(D), R) }, 0); dom = UNIT; }";
-   const pretty = formatProgram(latt);
-   const runLine = pretty.split("\n").find((l) => l.includes("run ="));
-   ok(runLine.trim().endsWith(";"), "LATT property is a single line ending in ;");
-   ok(runLine.includes("}, LATT") && runLine.includes("}, 0);"), "LATT braces + commas stay inline");
-   ok((pretty.match(/\n/g) || []).length <= 6, "no spurious newlines from LATT braces");
-   ok(canonicalizeProgram(pretty) === canonicalizeProgram(latt), "LATT format still round-trips to tight");
+   const source = "&k=mlt(#A.SUM[(-1,-1),(1,1)]{V},2);#A{run=(LATT[C]{dot(R,D)},&k,0);}";
+   ok(formatProgram(source) === `&k = mlt(#A.SUM[(-1, -1), (1, 1)]{ V }, 2);
+
+#A {
+   run = (LATT[C]{ dot(R, D) }, &k, 0);
+}
+`, "short bodies stay on their line");
+}
+
+// --- long expressions open their last brackets, one argument per line ---
+{
+   const source = "&a=1;&b=2;$u=3;&height=add(LATT[mlt(C,4)]{dot(R,D)},mlt(LATT[mlt(C,8)]{dot(R,D)},0.5),0.25);"
+      + "&count=#positions.SUM[(-1,-1),(1,1)]{mlt(lrg(&distance,&radius),fof(&distance,&radius))};";
+   ok(formatProgram(source) === `&a = 1;
+&b = 2;
+
+$u = 3;
+
+&height = add(
+   LATT[mlt(C, 4)]{ dot(R, D) },
+   mlt(LATT[mlt(C, 8)]{ dot(R, D) }, 0.5),
+   0.25
+);
+
+&count = #positions.SUM[(-1, -1), (1, 1)]{
+   mlt(lrg(&distance, &radius), fof(&distance, &radius))
+};
+`, "long expressions are laid out over lines");
+}
+
+// --- the readable form is the same program, whatever it is given ---
+for (const source of ["", "#A{", "#A{run=(1", "&a=(1;2);", "&a=1,2;", "&p=dim=(2,2);#A{&p;run=1;}", "};;", "#A{run=1}",
+   "@a(#A[0,0].x>-1){emit(#A,k);end();}", "foo", "&a=)(;", "#A{run=(1,,2,);}", "&a=[](){};", "#A{run=<cam>;};"]) {
+   const pretty = formatProgram(source);
+   ok(canonicalizeProgram(pretty) === canonicalizeProgram(source), `${source}: nothing lost`);
+   ok(formatProgram(pretty) === pretty, `${source}: stable`);
 }
 
 console.log(`Capsule format invariants passed (${checks} checks)`);

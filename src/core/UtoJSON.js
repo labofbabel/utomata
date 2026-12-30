@@ -297,10 +297,10 @@ function splice(src, from, to, text) {
 const indentOf = (text) => /\n([ \t]+)[A-Za-z_][A-Za-z0-9_]*\s*=/.exec(text)?.[1] ?? "   ";
 
 /** A value as it goes into the source: as given, or spaced out if it was tight. */
-function layout(value) {
+function layout(value, inBlock = true) {
    if (/\s/.test(value.trim()) && !value.includes("//") && !value.includes("<!--")) return value.trim();
-   const line = formatProgram(`#x{x=${canonicalizeProgram(value)};}`);
-   return line.slice(line.indexOf("=") + 1, line.lastIndexOf(";")).trim();
+   const text = formatProgram(inBlock ? `#x{x=${canonicalizeProgram(value)};}` : `&x=${canonicalizeProgram(value)};`);
+   return text.slice(text.indexOf("=") + 1, text.lastIndexOf(";")).trim();
 }
 
 function setValue(source, key, name, value) {
@@ -308,7 +308,7 @@ function setValue(source, key, name, value) {
    const def = lastDef(defs, key);
    const part = name === null ? def.value : def.parts.findLast((p) => p.name === name);
    if (tighten(value, name) === tighten(part.text, name)) return src;
-   if (name !== "do") return splice(src, part.from, part.to, layout(value));
+   if (name !== "do") return splice(src, part.from, part.to, layout(value, name !== null));
 
    const lines = statements(value).map((s) => `${layout(s)};`);
    const before = src.slice(src.lastIndexOf("\n", part.from - 1) + 1, part.from);
@@ -335,7 +335,7 @@ function addProperty(source, key, name, value) {
 function addDefinition(source, key, def) {
    const { src, text, defs } = readProgram(source);
    let body;
-   if (isValueKey(key)) body = `${key} = ${layout(def)};`;
+   if (isValueKey(key)) body = `${key} = ${layout(def, false)};`;
    else {
       const [head, lines] = key[0] === "@"
          ? [`${key}(${layout(def.when)})`, statements(def.do).map((s) => `${layout(s)};`)]
