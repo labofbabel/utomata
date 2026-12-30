@@ -202,6 +202,8 @@ push("The complete formal vocabulary of Utomata, organised by the construct each
 blank();
 
 // ===== Constructs =====
+push("A value is three numbers. A shorter one repeats its last: `a`, `(a)` and `(a, a)` are `(a, a, a)`, and `(a, b)` is `(a, b, b)`. This holds for every value and coordinate. `dim` is the exception: a missing axis is 1 cell.");
+push("");
 push("## Constructs");
 blank();
 push("Top-level named forms. Each is written as its marker followed by a name you choose — `#heat`, `~mesh`, `$speed`.");
@@ -372,6 +374,14 @@ blank();
 table(["Name", "Description"], byCat("constant").map((s) => [
    code(s.internal), s.note + ((s.tags ?? []).includes("legacy") ? " *(legacy)*" : ""),
 ]));
+
+// ===== Input streams =====
+blank();
+push("## Input streams");
+blank();
+push("Read like a field: `<webcam>`, `<webcam>(1, 0)`, `<webcam>[0, 0]`, `<webcam>.AVG[-1, 1]`, `<webcam>.dim`. These are built in, and are 0 while they are off. A page can feed others under names of its own.");
+blank();
+table(["Name", "Description"], byCat("stream").map((s) => [code(s.dsl[0]), s.note]));
 
 // =============================================================================
 // write + report

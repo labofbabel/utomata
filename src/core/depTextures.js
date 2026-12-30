@@ -13,6 +13,7 @@
 // When the field changes kind, its readers recompile; until then the texture
 // no longer fits the old shader and must not be bound to it.
 
+import { streamNameOf } from "../lang/streams.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 
 /**
@@ -38,7 +39,8 @@ export function resolveSources(utomata, program) {
       const dims = source?.dim ?? source?.size;
       out.dependencyModes[name] = source?.getMode?.() ?? defaults.mode;
       out.dependencyScales[name] = source?.getScale?.() ?? defaults.scale;
-      out.dependencyDims[name] = [...(Array.isArray(dims) ? dims : defaults.dim)];
+      // The size of a stream is unknown (0): it changes when its camera starts.
+      out.dependencyDims[name] = streamNameOf(name) !== null ? [0, 0, 1] : [...(Array.isArray(dims) ? dims : defaults.dim)];
       out.dependencyCoordDoms[name] = source?.coordDom ?? defaults.coordDom;
       out.dependencyStateDoms[name] = source?.stateDom ?? defaults.stateDom;
       out.dependencyBounds[name] = source?.bound ?? defaults.bound;

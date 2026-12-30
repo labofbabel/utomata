@@ -190,37 +190,30 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
    assert.equal(stats.destroyed, stats.buffers, "buffers freed after a failure");
 }
 
-// --- the compiler checks coordinates against the field's axes --------------------
+// --- the compiler gives coordinates one number for each axis of the field --------
 {
-   const compile = (dim, call) => new UtoCompiler().compileUtoProgram(`#A {\n  dim = ${dim};\n  run = C;\n}\n@t(step == 1) {\n  ${call}\n}\n`, null);
-   const coordErrors = (r) => r.errors.filter((e) => e.code === "EMIT_COORDS").map((e) => e.message);
-
-   for (const [dim, call] of [
-      ["(8, 8, 4)", "emit(#A[0.5, 0.5, 0.5]);"],
-      ["(8, 8, 1)", "emit(#A[0.5, 0.5]);"],
-      ["(8, 1, 1)", "emit(#A[0.5]);"],
-      ["(8, 1, 1)", "emit(#A[0.5, 0]);"],
-      ["(8, 8, 4)", "emit(#A);"],
-   ]) {
-      assert.deepEqual(coordErrors(compile(dim, call)), [], `${dim} ${call}`);
-   }
-   for (const [dim, call, msg] of [
-      ["(8, 8, 4)", "emit(#A[0.5, 0.5]);", /#A is 3D, so its coordinates are \[x, y, z\]/],
-      ["(8, 8, 1)", "emit(#A[0.5, 0.5, 0.5]);", /#A is 2D, so its coordinates are \[x, y\]/],
-      ["(8, 8, 1)", "emit(#A[0.5]);", /#A is 2D/],
-      ["(8, 1, 1)", "emit(#A[0.5, 0.5, 0.5]);", /#A is a single row, so its coordinates are \[x\]/],
-   ]) {
-      const errs = coordErrors(compile(dim, call));
-      assert.equal(errs.length, 1, `${dim} ${call}`);
-      assert.match(errs[0], msg);
-   }
+   const coordsOf = (dim, at) => {
+      const { compiledProgram, errors } = new UtoCompiler().compileUtoProgram(`#A {\n  dim = ${dim};\n  run = C;\n}\n@t(step == 1) {\n  emit(#A${at});\n}\n`, null);
+      assert.deepEqual(errors, [], `${dim} ${at}`);
+      return compiledProgram.triggers.t.actions[0].coords;
+   };
+   for (const [dim, at, want] of [
+      ["(8, 8, 4)", "[0.1, 0.2, 0.3]", { x: 0.1, y: 0.2, z: 0.3 }],
+      ["(8, 8, 4)", "[0.1, 0.2]", { x: 0.1, y: 0.2, z: 0.2 }],
+      ["(8, 8, 4)", "[0.1]", { x: 0.1, y: 0.1, z: 0.1 }],
+      ["(8, 8)", "[0.1, 0.2, 0.3]", { x: 0.1, y: 0.2 }],
+      ["(8, 8)", "[0.1]", { x: 0.1, y: 0.1 }],
+      ["8", "[0.1, 0.2]", { x: 0.1 }],
+      ["(8, 8, 4)", "", null],
+   ]) assert.deepEqual(coordsOf(dim, at), want, `${dim} ${at}`);
 
    const p = new TriggerParser();
    p.setValidFields(["#A"]);
    p.setValidProperties(getTriggerPredicateProps());
    p.setValidActions(getTriggerActionNames());
-   const bad = p.parse("@t(#A[0.5].x > 0.5){ halt(); }");
-   assert.ok([...bad.errors, ...(bad.triggers[0]?.errors ?? [])].some((e) => /two coordinates/.test(String(e.message ?? e))), "cell predicates stay [x, y]");
+   assert.deepEqual(p.parse("@t(#A[0.5].x > 0.5){ halt(); }").triggers[0].predicate.coords, { x: 0.5, y: 0.5 });
+   const bad = p.parse("@t(#A[0, 0, 0].x > 0.5){ halt(); }");
+   assert.ok([...bad.errors, ...(bad.triggers[0]?.errors ?? [])].some((e) => /two coordinates/.test(String(e.message ?? e))), "a condition reads a flat field");
 }
 
 console.log("Log readback: one wait, batched triggers, coordinates by axis, volume planes, RAW field units, GPU errors and buffer cleanup passed");

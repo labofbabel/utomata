@@ -6,6 +6,8 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
+import { liftWGSL } from "../lang/lift.js";
+
 // WGSLRegistry_f32.js
 // Float-mode WGSL lowering registry for Utomata.
 //
@@ -293,18 +295,13 @@ export const WGSL_FUNCTIONS_FLOAT = {
   // ---- Vector ops -------------------------------------------------
   //
   //   vec(a)        -> a (already vec3)
-  //   vec(a, b)     -> vec3<f32>(a.x, b.x, 0.0)
+  //   vec(a, b)     -> vec3<f32>(a.x, b.x, b.x)
   //   vec(a, b, c)  -> vec3<f32>(a.x, b.x, c.x)
   vec: (_node, a) => {
     if (a.length === 1) {
       return vec3f(a[0]);
     }
-    if (a.length === 2) {
-      return `vec3<f32>(${scalarf(a[0])}, ${scalarf(a[1])}, 0.0)`;
-    }
-    if (a.length === 3) {
-      return `vec3<f32>(${scalarf(a[0])}, ${scalarf(a[1])}, ${scalarf(a[2])})`;
-    }
+    if (a.length === 2 || a.length === 3) return liftWGSL(a.map(scalarf), "f32");
     throw new Error(
       `[WGSLRegistry_f32] vec() expected 1, 2, or 3 args, got ${a.length}`
     );

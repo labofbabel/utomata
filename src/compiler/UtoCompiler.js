@@ -54,6 +54,8 @@ import { sizeDims, sizeIs3D } from '../core/fieldDims.js';
 // lexicon / lexiconQueries so the compiler carries none of it.
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from '../lang/UtoDefaults.js'
 import { UTO_IDENTIFIERS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME, acceptsArgCount, argCountText } from '../lang/UtoLexicon.js'
+import { lift } from '../lang/lift.js'
+import { sourceLabel, streamNameOf } from '../lang/streams.js'
 import { lightRows } from '../render/viewportValues.js'
 import {
    builtinsForScope,
@@ -63,16 +65,17 @@ import {
    enumAcceptedNames,
    enumDisplayName,
    getTriggerActionNames,
+   isBuiltinStream,
    getTriggerPredicateProps,
    propAcceptedNames,
    resolvePropName,
 } from '../lang/lexiconQueries.js'
 
 
-/** `(1, 2, 3)` with one to three plain numbers, or one without brackets if `bare`; else null. */
-function staticNumbers(src, { bare = false } = {}) {
+/** `(1, 2, 3)` with one to three plain numbers, or one without brackets; else null. */
+function staticNumbers(src) {
    const text = src.trim();
-   const inside = text.match(/^\(([^()]*)\)$/)?.[1] ?? (bare ? text : "");
+   const inside = text.match(/^\(([^()]*)\)$/)?.[1] ?? (text.includes(",") ? "" : text);
    const parts = inside.split(",").map((s) => (s.trim() ? Number(s) : NaN));
    return parts.length <= 3 && parts.every(Number.isFinite) ? parts : null;
 }
@@ -103,23 +106,16 @@ const DEFAULT_FIELD_EXPR = "vec(0)";
 
 
 
-/**
- * The error for a emit() action whose coordinates don't match its field's
- * axes, or null. A single row also accepts [x, y], as it always has.
- */
-function emitCoordsError(action, fields) {
-   if (action?.verb !== "emit" || !action.coords) return null;
-   const name = String(action.field).replace(/^#/, "");
-   const size = fields?.[name]?.size?.value;
-   if (!size) return null;
+/** Give an emit() action's coordinates one number for each axis of its field. */
+function liftEmitCoords(action, fields) {
+   if (action?.verb !== "emit" || !action.coords) return;
+   const size = fields?.[String(action.field).replace(/^#/, "")]?.size?.value;
+   if (!size) return;
 
-   const given = action.coords.z !== undefined ? 3 : action.coords.y !== undefined ? 2 : 1;
-   const dims = sizeDims(size);
-   if (given === dims || (dims === 1 && given === 2)) return null;
-
-   const shape = { 1: "[x]", 2: "[x, y]", 3: "[x, y, z]" }[dims];
-   const kind = { 1: "a single row", 2: "2D", 3: "3D" }[dims];
-   return `emit(#${name}[...]): #${name} is ${kind}, so its coordinates are ${shape}`;
+   const { x, y, z } = action.coords;
+   const at = lift([x, y, z].filter((n) => n !== undefined));
+   // The reader takes one coordinate per axis the field has.
+   action.coords = Object.fromEntries(["x", "y", "z"].slice(0, sizeDims(size)).map((axis, i) => [axis, at[i]]));
 }
 
 export class UtoCompiler {
@@ -257,7 +253,7 @@ export class UtoCompiler {
          errors.push(...funcErrors);
       }
 
-      const authoringWarnings = this._checkAuthoringWarnings(nextProgram, textModel);
+      const authoringWarnings = this._checkAuthoringWarnings(nextProgram, textModel, utomata?.getStreamNames?.());
       if (authoringWarnings.length) {
          errors.push(...authoringWarnings);
       }
@@ -1543,7 +1539,7 @@ export class UtoCompiler {
       return warnings;
    }
 
-   _checkAuthoringWarnings(compiledProgram, textModel) {
+   _checkAuthoringWarnings(compiledProgram, textModel, fedStreams = null) {
       const warnings = [];
       const fields = new Set(Object.keys(textModel.fields || {}));
       const viewports = new Set(Object.keys(textModel.viewports || {}));
@@ -1582,20 +1578,25 @@ export class UtoCompiler {
          }));
       };
 
+      const streams = new Set();
       const warnMissingRefs = ({ entityKind, entityName, propName, rec }) => {
          if (!rec?.ast) return;
 
          const displayProp = this._authoredPropName(entityKind, entityName, propName);
          const seenFields = new Set();
+         const seenStreams = new Set();
          const seenViewports = new Set();
 
          UtoAST.walk(rec.ast, (node) => {
             if (node.type === "lookup" || node.type === "fieldParam" || node.type === "reducer") {
                const fieldName = node.fieldName;
-               // `<name>` (node.stream) is a data-stream reference, not a field —
-               // it resolves to a registered stream at bind time, so it is never
-               // a "missing field".
-               if (fieldName != null && !node.stream && !fields.has(fieldName)) seenFields.add(fieldName);
+               const stream = streamNameOf(fieldName);
+               if (stream !== null) {
+                  streams.add(stream);
+                  // The page says itself when it has no camera or microphone.
+                  if (fedStreams && !isBuiltinStream(stream) && !fedStreams.includes(stream)) seenStreams.add(stream);
+               }
+               else if (fieldName != null && !fields.has(fieldName)) seenFields.add(fieldName);
             } else if (node.type === "viewportLookup") {
                const viewportName = node.viewportName;
                // ^default is infrastructure: always present at runtime but
@@ -1621,6 +1622,20 @@ export class UtoCompiler {
                from: rec.start,
                to: rec.end,
                extra: { field: fieldName },
+            }));
+         }
+
+         for (const stream of seenStreams) {
+            warnings.push(UtoSourceError.warning({
+               stage: "authoring",
+               entityKind,
+               name: entityName,
+               propName: displayProp,
+               code: "MISSING_STREAM",
+               message: `${entityKind} ${entityName}.${displayProp}: nothing feeds <${stream}>, so it reads 0.`,
+               from: rec.start,
+               to: rec.end,
+               extra: { stream },
             }));
          }
 
@@ -1665,7 +1680,7 @@ export class UtoCompiler {
       // Read once, when the block is compiled: these take no expression.
       const warnNotNumbers = ({ entityKind, entityName, propName, rec, fallback }) => {
          const example = `(${fallback.map((n) => +n.toFixed(4)).join(", ")})`;
-         if (!rec?.src?.trim() || staticNumbers(rec.src, { bare: propName === "eps" })) return;
+         if (!rec?.src?.trim() || staticNumbers(rec.src)) return;
          const displayProp = this._authoredPropName(entityKind, entityName, propName);
          warnings.push(UtoSourceError.warning({
             stage: "authoring",
@@ -1732,6 +1747,7 @@ export class UtoCompiler {
          }
       }
 
+      compiledProgram.streams = [...streams];
       return warnings;
    }
 
@@ -1744,7 +1760,7 @@ export class UtoCompiler {
       const problems = new Set();
 
       const check = (node, locals) => {
-         const field = node.fieldName ? `#${node.fieldName}` : "#";
+         const field = sourceLabel(node.fieldName);
          if (node.type === "identifier") {
             const cell = VIEWPORT_CELL_BUILTINS.has(node.name) ? !locals.has(node.name) : false;
             if (cell) problems.add(`${node.name} belongs to a cell or a loop, and a viewport has neither`);
@@ -2473,23 +2489,7 @@ export class UtoCompiler {
                continue;
             }
 
-            // emit(#F[...]) coordinates: one per axis of #F. A volume needs
-            // [x, y, z]; a flat field [x, y]; a single row [x] (or [x, y]).
-            const coordError = (node.actions || [])
-               .map((a) => emitCoordsError(a, compiledBlocks.fields))
-               .find(Boolean);
-            if (coordError) {
-               errors.push(UtoSourceError.semantic({
-                  stage: "trigger",
-                  entityKind: "trigger",
-                  name,
-                  code: "EMIT_COORDS",
-                  message: coordError,
-                  from: tr.start,
-                  to: tr.end
-               }));
-               continue;
-            }
+            for (const action of node.actions || []) liftEmitCoords(action, compiledBlocks.fields);
 
             compiledBlocks.triggers[name] = {
                ...node,
@@ -2635,7 +2635,7 @@ export class UtoCompiler {
    /**
     * Parse uniform literal:
     *   - (x,y,z) → [x,y,z]
-    *   - (x)     → [x,x,x]
+    *   - x, (x)  → [x,x,x]
     *   - (x,y)   → [x,y,y]
     */
    static _parseUniformLiteral(expr, ctx) {
@@ -2655,31 +2655,8 @@ export class UtoCompiler {
          return null;
       };
 
-      const parenMatch = trimmed.match(/^\(([^)]*)\)\s*$/);
-      if (!parenMatch) {
-         return fail(`${entityKind} ${name} must be a numeric tuple like (x,y,z)`);
-      }
-
-      const parts = parenMatch[1]
-         .split(",")
-         .map(s => s.trim())
-         .filter(Boolean);
-
-      if (parts.length < 1 || parts.length > 3) {
-         return fail(`${entityKind} ${name}: tuple must have 1, 2, or 3 components`);
-      }
-
-      const nums = parts.map(p => Number(p));
-
-      if (nums.some(n => !Number.isFinite(n))) {
-         return fail(`${entityKind} ${name}: tuple must contain only numbers`);
-      }
-
-      return [
-         nums[0],
-         nums[1] ?? nums[0],
-         nums[2] ?? nums[1] ?? nums[0],
-      ];
+      const parts = staticNumbers(trimmed);
+      return parts ? lift(parts) : fail(`${entityKind} ${name} takes one to three plain numbers, such as 0.5 or (1, 0, 0)`);
    }
 
    /**
@@ -3037,27 +3014,15 @@ export class UtoCompiler {
     * Per-channel comparison tolerance for eql/lrg/sml. A vec3 (no scalar type):
     *   eps = (0.001)             -> splat (0.001, 0.001, 0.001)
     *   eps = (0.001, 0.001, 0.1) -> per channel
-    * A bare numeric is accepted and splat too. Channels are clamped to >= 0;
-    * unspecified channels (in a 2-tuple) keep the default tolerance.
+    * Channels are clamped to >= 0.
     */
    _readFieldEps(def) {
       const fallback = UTO_DEFAULTS.field.eps;
       const src = (typeof def.props?.eps?.src === "string") ? def.props.eps.src.trim() : "";
       if (!src) return [...fallback];
 
-      const parts = staticNumbers(src, { bare: true });
-      if (!parts) return [...fallback];
-
-      const clamp = (n) => Math.max(0, n);
-      if (parts.length === 1) {
-         const v = clamp(parts[0]);
-         return [v, v, v];
-      }
-      return [
-         clamp(parts[0] ?? fallback[0]),
-         clamp(parts[1] ?? fallback[1]),
-         Number.isFinite(parts[2]) ? clamp(parts[2]) : fallback[2],
-      ];
+      const parts = staticNumbers(src);
+      return parts ? lift(parts).map((n) => Math.max(0, n)) : [...fallback];
    }
 
    _readFieldCoordDom(def) {
@@ -3191,7 +3156,7 @@ export class UtoCompiler {
       // — which mirrors the QUAD preset, hence "reverts to default quad".)
       const src = (typeof prop?.src === "string") ? prop.src.trim() : "";
       const parts = staticNumbers(src);
-      if (parts) return [0, 1, 2].map((i) => parts[i] ?? fallback[i] ?? 0);
+      if (parts) return lift(parts);
 
       // Back-compat: honour a pre-parsed AST vector if one is ever supplied.
       const node = prop?.ast;

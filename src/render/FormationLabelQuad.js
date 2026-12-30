@@ -10,6 +10,7 @@
 // Formation name labels: one camera-facing quad of bitmap glyphs per
 // formation, drawn when a viewport's labels are enabled.
 
+import { lift } from "../lang/lift.js";
 import { WGSLFormationBackend } from "../wgsl/WGSLFormationBackend.js";
 import { seedHalves } from "../wgsl/cameraWGSL.js";
 
@@ -667,23 +668,8 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
       }
       if (ast.type !== "vector" || !Array.isArray(ast.elements)) return null;
 
-      const out = [];
-      let last = fallback[0] ?? 0;
-      const length = ast.elements.length;
-      for (let i = 0; i < 3; i++) {
-         const el = ast.elements[i];
-         if (!el) {
-            out.push(length === 1 ? last : (fallback[i] ?? 0));
-            continue;
-         }
-
-         const n = this._evalScalarLiteral(el);
-         if (n == null) return null;
-         last = n;
-         out.push(n);
-      }
-
-      return out;
+      const parts = ast.elements.map((el) => this._evalScalarLiteral(el));
+      return parts.length > 0 && parts.every((n) => n != null) ? lift(parts) : null;
    }
 
    _evalScalarLiteral(ast) {

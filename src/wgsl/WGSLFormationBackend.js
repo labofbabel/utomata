@@ -24,6 +24,7 @@
 // Imports from WGSLRegistry_f32.js directly: formations are float-only
 // and never need the int registry's helpers.
 
+import { lift, liftWGSL } from "../lang/lift.js";
 import { CAMERA_WGSL, LIGHTING_WGSL, FRAGMENT_OUTPUT_WGSL, FRAGMENT_ENTRIES_WGSL, useSeed } from "./cameraWGSL.js";
 import {
    WGSL_FUNCTIONS_FLOAT,
@@ -744,18 +745,12 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
             x: `(${coord}).x`,
             y: `(${coord}).y`,
             z: `(${coord}).z`,
-            hasZ: true,
             source: "vector",
          };
       }
 
-      return {
-         x: scalarf(this._emitTypedArg(node.coords[0], ctx)),
-         y: scalarf(this._emitTypedArg(node.coords[1], ctx)),
-         z: node.coords[2] ? scalarf(this._emitTypedArg(node.coords[2], ctx)) : null,
-         hasZ: Boolean(node.coords[2]),
-         source: "components",
-      };
+      const [x, y, z] = lift(node.coords.map((c) => scalarf(this._emitTypedArg(c, ctx))));
+      return { x, y, z, source: "components" };
    }
 
    /**
@@ -864,22 +859,13 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
    _emitVector(node, ctx) {
       const elems = node.elements.map(e => scalarf(this._emitTypedArg(e, ctx)));
 
-      let x, y, z;
-      if (elems.length === 1) {
-         x = y = z = elems[0];
-      } else if (elems.length === 2) {
-         x = elems[0];
-         y = elems[1];
-         z = "0.0";
-      } else if (elems.length === 3) {
-         [x, y, z] = elems;
-      } else {
+      if (elems.length < 1 || elems.length > 3) {
          throw new Error(
             `[WGSLFormationBackend] vec() expected 1-3 elements, got ${elems.length}.`
          );
       }
 
-      const expr = `vec3<f32>(${x}, ${y}, ${z})`;
+      const expr = liftWGSL(elems, "f32");
       return this._applyVec3Swizzle(expr, node.swizzle);
    }
 
@@ -1242,13 +1228,9 @@ var<uniform> utoParams : UtoParameters;
          const uy = this._coordDomToUnit(coords.y);
 
          // 3D dep: honor z — the section is an authored coordinate (a constant
-         // plane, a sine through the volume, a field-driven z…). An omitted z
-         // is the element's own z, as in a field's absolute lookup.
+         // plane, a sine through the volume, a field-driven z…).
          if (is3D) {
-            const uz = coords.hasZ
-               ? this._coordDomToUnit(coords.z)
-               : (ctx.uvwExpr ? `${ctx.uvwExpr}.z` : FLAT_UNIT_Z);
-            return sample3D(ux, uy, uz);
+            return sample3D(ux, uy, this._coordDomToUnit(coords.z));
          }
 
          // 2D dep: z dropped (no third axis).
@@ -1285,7 +1267,7 @@ var<uniform> utoParams : UtoParameters;
                const rx = `(${xy}.x + round(${coords.x}) * ${lit(steps.x)})`;
                const ry = `(${xy}.y + round(${coords.y}) * ${lit(steps.y)})`;
                const zAnchor = uvw ? `${uvw}.z` : FLAT_UNIT_Z;
-               const rz = coords.hasZ && steps.z != null
+               const rz = steps.z != null
                   ? `(${zAnchor} + round(${coords.z}) * ${lit(steps.z)})`
                   : zAnchor;
 
@@ -1310,9 +1292,7 @@ var<uniform> utoParams : UtoParameters;
             // z anchor mirrors the bare lookup (this element's layer, or the
             // middle plane without a z lane); dz then steps texels of A.
             const zAnchor = uvw ? `${uvw}.z` : FLAT_UNIT_Z;
-            const rz = coords.hasZ
-               ? `(${zAnchor} + round(${coords.z}) / ${texDim("z")})`
-               : zAnchor;
+            const rz = `(${zAnchor} + round(${coords.z}) / ${texDim("z")})`;
 
             return sample3D(rx, ry, rz);
          }

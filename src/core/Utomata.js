@@ -575,14 +575,29 @@ export class Utomata {
   setStreamSource(name, source, opts) { return this._core.setStreamSource(name, source, opts); }
 
   /**
-   * Open a camera into a live stream read as `<name>`. Async; asks the
-   * viewer for permission. The stream exists as soon as this is called, so
-   * compiling right after it binds. Resolves to { name, width, height,
+   * Turn on the camera, read as `<webcam>`. Asks the viewer for permission.
+   * opts: { deviceId, width, height, facingMode }. Resolves to { width, height,
    * deviceId, video }; rejects with the browser's error (e.g. NotAllowedError).
-   * opts: { deviceId, width, height, facingMode }. deleteStream(name) or
-   * destroy() releases the camera. Needs https:// or localhost.
+   * Needs https:// or localhost. Before or after compiling.
    */
-  openWebcam(name, opts) { return this._core.openWebcam(name, opts); }
+  openWebcam(opts) { return this._core.openInput("webcam", opts); }
+
+  /** Turn the camera off; `<webcam>` then reads 0. Returns true if it was on. */
+  closeWebcam() { return this._core.closeInput("webcam"); }
+
+  /**
+   * Turn on the microphone, read as `<mic>`: a row of cells with x how strong
+   * each frequency is (0 to 1), y the waveform (-1 to 1) and z how loud it is
+   * as a whole. Asks for permission. opts: { deviceId }. Resolves to { cells,
+   * sampleRate, deviceId }. Silent until the page was clicked once.
+   */
+  openMic(opts) { return this._core.openInput("mic", opts); }
+
+  /** Turn the microphone off; `<mic>` then reads 0. Returns true if it was on. */
+  closeMic() { return this._core.closeInput("mic"); }
+
+  /** The streams the running program reads, such as ["webcam"]. */
+  getUsedStreams() { return this._core.getUsedStreams(); }
 
   // ===========================================================================
   // Formations (registry)

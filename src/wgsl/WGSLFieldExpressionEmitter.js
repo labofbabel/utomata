@@ -51,6 +51,8 @@
 //   - Build binding layouts (orchestrator's job).
 //   - Emit reducer/lattice helper function bodies (reducer emitter's job).
 
+import { streamNameOf } from "../lang/streams.js";
+import { lift, liftWGSL } from "../lang/lift.js";
 import {
    getFunctionTable,
    vec3f,
@@ -607,6 +609,10 @@ export class WGSLFieldExpressionEmitter {
       }
 
       if (prop === "dim") {
+         if (streamNameOf(target) !== null) {   // a camera has its size only once it is on
+            const size = `textureDimensions(${target}Tex)`;
+            return this._applyVec3Swizzle(this._emitCounter(`vec3<f32>(vec2<f32>(${size}), 1.0)`, role), node.swizzle);
+         }
          if (!isSelf) {
             const dim = this.program.dependencyDims?.[target] || [0, 0, 0];
             const [x, y, z] = [dim[0] ?? 0, dim[1] ?? 0, dim[2] ?? 1]
@@ -635,28 +641,14 @@ export class WGSLFieldExpressionEmitter {
       // or a vec3 expression. No regex; the typed arg tells us.
       const elems = node.elements.map(e => scalarf(this._emitTypedArg(e, role)));
 
-      // Pad/truncate to exactly three elements. Two-arg vec(x,y) puts 0 in z.
-      let x, y, z;
-      if (elems.length === 1) {
-         x = y = z = elems[0];
-      } else if (elems.length === 2) {
-         x = elems[0];
-         y = elems[1];
-         z = (role === EXPR_ROLE.VALUE && this.profile.isInt) ? "0" : "0.0";
-      } else if (elems.length === 3) {
-         [x, y, z] = elems;
-      } else {
+      if (elems.length < 1 || elems.length > 3) {
          throw new Error(
             `[WGSLFieldExpressionEmitter] vec() expected 1-3 elements, got ${elems.length}.`
          );
       }
 
-      const vecType =
-         (role === EXPR_ROLE.COORD || role === EXPR_ROLE.META)
-            ? "vec3<f32>"
-            : this.profile.valueVec3Type();
-
-      const expr = `${vecType}(${x}, ${y}, ${z})`;
+      const type = (role === EXPR_ROLE.VALUE && this.profile.isInt) ? "i32" : "f32";
+      const expr = liftWGSL(elems, type);
       return this._applyVec3Swizzle(expr, node.swizzle);
    }
 
@@ -887,18 +879,12 @@ export class WGSLFieldExpressionEmitter {
             x: `(${coord}).x`,
             y: `(${coord}).y`,
             z: `(${coord}).z`,
-            hasZ: true,
             source: "vector",
          };
       }
 
-      return {
-         x: this.emitCoordScalarExpr(node.coords[0]),
-         y: this.emitCoordScalarExpr(node.coords[1]),
-         z: node.coords[2] ? this.emitCoordScalarExpr(node.coords[2]) : null,
-         hasZ: Boolean(node.coords[2]),
-         source: "components",
-      };
+      const [x, y, z] = lift(node.coords.map((c) => this.emitCoordScalarExpr(c)));
+      return { x, y, z, source: "components" };
    }
 
    _emitLookup(node, role = EXPR_ROLE.VALUE) {
@@ -1001,17 +987,15 @@ textureLoad(
          const coords = this._emitLookupCoordExprs(node);
 
          if (node.mode === "rel") {
-            const dz = coords.hasZ ? coords.z : "0.0";   // 2D window stays in-plane
             const relIx = this.profile.wrapTexel(`(i32(ix) + i32(round(${coords.x})))`, `dims.x`);
             const relIy = this.profile.wrapTexel(`(i32(iy) + i32(round(${coords.y})))`, `dims.y`);
-            const relIz = this.profile.wrapTexel(`(i32(iz) + i32(round(${dz})))`, `dims.z`);
+            const relIz = this.profile.wrapTexel(`(i32(iz) + i32(round(${coords.z})))`, `dims.z`);
             return finish(`${this.loadTexel(texName, `vec3<i32>(${relIx}, ${relIy}, ${relIz})`, this.profile.bound)}.rgb`);
          }
 
          if (node.mode === "abs") {
-            const z = coords.hasZ ? coords.z : "cell.z";  // default: current layer
             const texCoord = this.profile.emitTexCoord3FromDomainCoordIn({
-               x: coords.x, y: coords.y, z,
+               x: coords.x, y: coords.y, z: coords.z,
                dims: "dims",
                coordDom: this.profile.coordDom,
                bound: this.profile.bound,
@@ -1051,12 +1035,10 @@ textureLoad(
             }
 
             // ABSOLUTE: explicit domain coords (the first-class cross-volume
-            // case, e.g. #cube[x, y, computedZ]). z defaults to the current
-            // layer (cell.z) when omitted. Dep coordDom/bound, like 2D abs.
+            // case, e.g. #cube[x, y, computedZ]). Dep coordDom/bound, like 2D abs.
             if (node.mode === "abs") {
-               const z = coords.hasZ ? coords.z : "cell.z";
                const texCoord = this.profile.emitTexCoord3FromDomainCoordIn({
-                  x: coords.x, y: coords.y, z, dims: dimsName,
+                  x: coords.x, y: coords.y, z: coords.z, dims: dimsName,
                   coordDom: depPolicy.coordDom, bound: depPolicy.bound,
                });
                return finish(`${this.loadTexel(texName, texCoord, depPolicy.bound)}.rgb`);
@@ -1066,8 +1048,6 @@ textureLoad(
             // volume. A flat executing field's z is its one layer's centre,
             // so its base is the volume's middle plane.
             if (node.mode === "rel") {
-               const dz = coords.hasZ ? coords.z : "0.0";
-
                if (this.profile.sample === FIELD_SAMPLE.SOURCE) {
                   // Offset in the dep's own grid from the mapped position.
                   const sx = `i32(floor((f32(ix) + 0.5) / f32(dims.x) * f32(${dimsName}.x)))`;
@@ -1077,7 +1057,7 @@ textureLoad(
                      : `i32(floor(0.5 * f32(${dimsName}.z)))`;
                   const ax = this.profile.wrapTexelWith(`((${sx}) + i32(round(${coords.x})))`, `${dimsName}.x`, depPolicy.bound);
                   const ay = this.profile.wrapTexelWith(`((${sy}) + i32(round(${coords.y})))`, `${dimsName}.y`, depPolicy.bound);
-                  const az = this.profile.wrapTexelWith(`((${sz}) + i32(round(${dz})))`, `${dimsName}.z`, depPolicy.bound);
+                  const az = this.profile.wrapTexelWith(`((${sz}) + i32(round(${coords.z})))`, `${dimsName}.z`, depPolicy.bound);
                   return finish(`${this.loadTexel(texName, `vec3<i32>(${ax}, ${ay}, ${az})`, depPolicy.bound)}.rgb`);
                }
 
@@ -1088,7 +1068,7 @@ textureLoad(
                const relIx = this.profile.wrapTexel(`(i32(ix) + i32(round(${coords.x})))`, `dims.x`);
                const relIy = this.profile.wrapTexel(`(i32(iy) + i32(round(${coords.y})))`, `dims.y`);
                const relIz = this.profile.is3D
-                  ? this.profile.wrapTexel(`(i32(iz) + i32(round(${dz})))`, `dims.z`)
+                  ? this.profile.wrapTexel(`(i32(iz) + i32(round(${coords.z})))`, `dims.z`)
                   : "0";
                const relCell = this.profile.emitCellCoord3({
                   ix: `u32(${relIx})`, iy: `u32(${relIy})`, iz: `u32(${relIz})`, dims: "dims",

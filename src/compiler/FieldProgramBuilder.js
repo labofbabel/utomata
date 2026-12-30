@@ -16,6 +16,7 @@
 //   We DO NOT re-parse in that case.
 // - When called from legacy JS APIs (no ASTs), we fall back to UtoAST.parse.
 
+import { streamNameOf } from "../lang/streams.js";
 import { UtoAST } from "./UtoAST.js";
 import { enumDefault, viewportRead } from "../lang/lexiconQueries.js";
 
@@ -198,8 +199,9 @@ export function analyzeASTs(fieldName, asts) {
         const target = node.fieldName || fieldName;
 
         if (target !== fieldName) {
-          // Its step comes with each dispatch (sim.steps, in this order).
-          fieldParamDepNames.add(target);
+          // A stream's size is read from its texture. The step of a field comes
+          // with each dispatch (sim.steps, in this order).
+          (streamNameOf(target) === null ? fieldParamDepNames : depNames).add(target);
         }
         // For self (#.dim/#.step) we can derive from dims + sim.step.
         break;

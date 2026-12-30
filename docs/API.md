@@ -227,31 +227,43 @@ a no-op.
 
 ## Live inputs
 
-A sketch reads a named input stream as `<name>`. Register the stream
-before compiling so the reference binds; until data arrives it samples black.
+A sketch reads an input stream as `<name>`, in every way it can read a field.
+Two are built in: `<webcam>` and `<mic>`. They read 0 until the page turns them
+on, before or after compiling.
 
 ```js
-u.setStream("webcam", { kind: "webcam" });
 u.compile(SOURCE, { set: true });
-const cam = await u.openWebcam("webcam");   // permission prompt; { width, height, deviceId, video }
-u.setStreamSource("webcam", null);          // release the camera, keep the last frame
+if (u.getUsedStreams().includes("webcam")) {
+  button.onclick = () => u.openWebcam();   // permission prompt
+}
+u.closeWebcam();                           // camera off; <webcam> reads 0
 ```
 
-- `openWebcam(name, { deviceId, width, height, facingMode })` opens a camera
-  and rejects with the browser's own error (`NotAllowedError`,
-  `NotFoundError`, …). Cameras need `https://` or `localhost`.
+- `openWebcam({ deviceId, width, height, facingMode })` resolves to
+  `{ width, height, deviceId, video }`.
+- `openMic({ deviceId })` resolves to `{ cells, sampleRate, deviceId }`. `<mic>`
+  is a row of 512 cells: `x` is how strong each frequency is (0 to 1, low to
+  high), `y` the waveform (−1 to 1), `z` how loud it is as a whole. Browsers keep
+  it silent until the page was clicked once.
+- Both reject with the browser's own error (`NotAllowedError`, `NotFoundError`,
+  …), and need `https://` or `localhost`. A page in an iframe also needs
+  `allow="camera; microphone"`.
+- `closeWebcam()`, `closeMic()` and `destroy()` release the device.
+- `getUsedStreams()` lists the streams the running program reads.
+
+Under names of its own, a page can feed other streams:
+
 - `setStreamSource(name, videoOrCanvas)` keeps any `<video>` or canvas you
   already have live. The engine uploads each new frame at the start of its own
   `tick()`, so the page runs no loop of its own. A `<video>` re-uploads only
-  when its frame changes.
-- `setStreamData(name, source)` feeds one frame (an `ImageBitmap`, a video
-  source, or a `Float32Array`); `loadStreamImage(name, url)` fetches and
-  decodes an image.
+  when its frame changes. `null` detaches it and keeps the last frame.
+- `setStreamData(name, source)` feeds one frame (an `ImageBitmap` or a video
+  source) or a row of numbers (a `Float32Array`, four for each cell);
+  `loadStreamImage(name, url)` fetches and decodes an image.
 - `getStream`, `hasStream`, `listStreams`, `getStreamNames`, `updateStream`,
   `deleteStream` manage the registry.
 
-The engine stops only the cameras it opened: `setStreamSource(name, null)`,
-`deleteStream(name)`, a replacing `setStream(name)` or `destroy()` does that.
+A name that nothing feeds reads 0, and `compile()` warns about it.
 
 `setInputNextHandler(fn)` registers an awaitable handler for DSL `next()`, so
 a host can swap inputs and recompile before the batch run continues.

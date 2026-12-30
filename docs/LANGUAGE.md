@@ -4,6 +4,8 @@
 
 The complete formal vocabulary of Utomata, organised by the construct each symbol belongs to. Syntax and usage are covered in the prose guides.
 
+A value is three numbers. A shorter one repeats its last: `a`, `(a)` and `(a, a)` are `(a, a, a)`, and `(a, b)` is `(a, b, b)`. This holds for every value and coordinate. `dim` is the exception: a missing axis is 1 cell.
+
 ## Constructs
 
 Top-level named forms. Each is written as its marker followed by a name you choose — `#heat`, `~mesh`, `$speed`.
@@ -384,7 +386,7 @@ Actions a trigger may dispatch when its condition is met.
 | `run(#field)` | immediate | resume a stopped field (clears its pause; does not itself advance it) |
 | `stop(#field)` | immediate | stop a field from advancing |
 | `step(#field)` | immediate | advance a field exactly one step on the next tick, even while stopped or off its rate beat; does not resume it |
-| `emit(…)` | drain | emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z] (one coordinate per axis of the field); with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead |
+| `emit(…)` | drain | emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z]; with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead |
 | `flush(…)` | drain | commit pending output rows and await writes; continue the run |
 | `end(…)` | drain | await output finalization and finish the batch; later actions do not run |
 | `next(…)` | drain | advance the next host-defined input configuration; next(name) advances only that binding |
@@ -483,3 +485,12 @@ Reserved value identifiers, available as bare names in any expression.
 | `TAU` | τ = 2π ≈ 6.28319 (one full turn) |
 | `TWO_PI` | synonym of TAU *(legacy)* |
 | `HALF_PI` | π/2 ≈ 1.5708 |
+
+## Input streams
+
+Read like a field: `<webcam>`, `<webcam>(1, 0)`, `<webcam>[0, 0]`, `<webcam>.AVG[-1, 1]`, `<webcam>.dim`. These are built in, and are 0 while they are off. A page can feed others under names of its own.
+
+| Name | Description |
+| --- | --- |
+| `<webcam>` | the camera |
+| `<mic>` | the microphone, as a row of cells: `x`, how strong each frequency is (0 to 1, low to high); `y`, the waveform (−1 to 1); `z`, how loud it is as a whole (0 to 1) |

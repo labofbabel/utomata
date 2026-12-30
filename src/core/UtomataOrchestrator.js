@@ -38,6 +38,8 @@ import { UtoCompiler } from "../compiler/UtoCompiler.js";
 import { Formation } from "./Formation.js";
 import { Field } from './Field.js';
 import { Scheduler } from './Scheduler.js';
+import { openCamera, openMicrophone } from "./inputDevices.js";
+import { streamNameOf } from "../lang/streams.js";
 import { DataStream, STREAM_KIND } from './DataStream.js';
 import { VUtomata } from '../render/VUtomata.js';
 import { VUport } from '../render/VUport.js';
@@ -156,6 +158,7 @@ export class UtomataOrchestrator {
     // resources sampled like field deps. A lib-level resource map, separate
     // from the user-declared `fields` map. See DataStream.
     this.streams = new Map();
+    this._opening = new Map();   // built-in inputs waiting for permission
 
     this.uniforms = new Map();
     this._uniformNextIndex = 0;
@@ -1421,8 +1424,7 @@ export class UtomataOrchestrator {
   //
   // CRUD mirrors the field/formation/viewport surface (set/get/update/list/
   // delete) plus a data-feed (setStreamData) that mirrors the reader's output
-  // channels. Streams are runtime resources that persist across compiles; the
-  // compiler (later phase) resolves `<name>` to a registered stream.
+  // channels. Streams are runtime resources that persist across compiles.
 
   /**
    * Enable or disable input streams (image/webcam/OSC). When disabled, stream
@@ -1467,10 +1469,8 @@ export class UtomataOrchestrator {
   }
 
   /**
-   * Registered stream names (map keys). Consumed by the compiler to
-   * recognize a `<name>` reference as a valid stream dependency and suppress
-   * the field MISSING_FIELD_REFERENCE warning, and by hosts to know
-   * which `<id>` tokens are data-streams vs value inputs.
+   * Registered stream names. The compiler warns about a `<name>` that is not
+   * among them.
    */
   getStreamNames() {
     return Array.from(this.streams.keys());
@@ -1509,7 +1509,7 @@ export class UtomataOrchestrator {
       return false;
     }
     let stream = this.streams.get(name);
-    if (!stream) stream = this.setStream(name, opts);
+    if (!stream) stream = this.setStream(name, { ...(source instanceof Float32Array && { kind: STREAM_KIND.OSC }), ...opts });
     if (!stream) return false;
     const ok = stream.setData(source, opts);
     if (ok) this._emitSystemEvent?.("stream.data", { name, dims: stream.getDims() });
@@ -1552,80 +1552,43 @@ export class UtomataOrchestrator {
     if (!stream && !source) return null;
     if (!stream) stream = this.setStream(name, { kind: STREAM_KIND.WEBCAM, ...opts });
     if (!stream) return null;
-    stream.setSource(source, opts._media ?? null);
+    stream.setSource(source);
     this._emitSystemEvent?.("stream.source", { name, live: !!source });
     return stream;
   }
 
   /**
-   * Open a camera into a WEBCAM stream and keep it live. The stream is
-   * registered synchronously (before the first await), so a compile issued
-   * right after this call already binds it; it samples black until the first
-   * frame. Resolves to { name, width, height, deviceId, video }. Rejects with
-   * the browser's own error (NotAllowedError, NotFoundError, …) so the page can
-   * tell the viewer why; the stream then stays registered and black.
-   * The camera is released by deleteStream(name), a replacing setStream, or
-   * destroy().
-   * @param {string} name
-   * @param {{ deviceId?: string, width?: number, height?: number,
-   *           facingMode?: string }} [opts]
+   * Turn on a built-in input: "webcam" or "mic". Resolves to what the device
+   * says about itself; rejects with the browser's own error.
    */
-  async openWebcam(name, opts = {}) {
-    if (!name) throw new Error("openWebcam: a stream name is required.");
-    if (!this._inputEnabled) {
-      this._warnDisabled("Input streams", "_inputWarned");
-      throw new Error("openWebcam: input streams are disabled (setInputEnabled(false)).");
-    }
-    const md = globalThis.navigator?.mediaDevices;
-    if (typeof md?.getUserMedia !== "function" || typeof document === "undefined") {
-      throw new Error(
-        "openWebcam: no camera API here. It needs a page (not a worker or Node) " +
-        "served over https:// or from localhost."
-      );
-    }
+  async openInput(name, opts = {}) {
+    const call = name === "mic" ? "openMic" : "openWebcam";
+    if (!opts || typeof opts !== "object") throw new TypeError(`${call}() takes options, such as { deviceId }. A sketch reads it as <${name}>.`);
+    if (!this._inputEnabled) throw new Error(`${call}: input streams are disabled (setInputEnabled(false)).`);
 
-    // Reuse a stream registered before compile (keeps its texture and every
-    // bind group built on it); otherwise register one now.
-    let stream = this.streams.get(name);
-    if (!stream) stream = this.setStream(name, { kind: STREAM_KIND.WEBCAM });
-    else if (stream.kind !== STREAM_KIND.WEBCAM) stream = this.updateStream(name, { kind: STREAM_KIND.WEBCAM });
-
-    const video = {};
-    if (opts.deviceId) video.deviceId = { exact: opts.deviceId };
-    if (opts.facingMode) video.facingMode = opts.facingMode;
-    if (opts.width) video.width = { ideal: opts.width };
-    if (opts.height) video.height = { ideal: opts.height };
-
-    const media = await md.getUserMedia({
-      audio: false,
-      video: Object.keys(video).length ? video : true,
-    });
-
-    // The stream may have been replaced or deleted while the prompt was up.
-    if (this._destroyed || this.streams.get(name) !== stream) {
+    const turn = {};
+    this._opening.set(name, turn);
+    const { media, source, info } = await (name === "mic" ? openMicrophone(opts) : openCamera(opts));
+    // It may have been closed, or opened again, while the prompt was up.
+    if (this._destroyed || this._opening.get(name) !== turn) {
       media.getTracks().forEach((t) => t.stop());
-      throw new Error(`openWebcam("${name}"): the stream was removed before the camera opened.`);
+      source.close?.();
+      throw new Error(`${call}: it was closed before it opened.`);
     }
+    this.setStream(name, { kind: name }).setSource(source, media);
+    this._emitSystemEvent?.("stream.source", { name, live: true });
+    return info;
+  }
 
-    const el = document.createElement("video");
-    el.muted = true;
-    el.playsInline = true;
-    el.setAttribute("playsinline", "");
-    el.srcObject = media;
-    // Not awaited: play() settles only once a frame arrives, and a camera
-    // that is slow to deliver must not hang this call. pumpLive() waits for
-    // readyState >= 2 on its own.
-    el.play()?.catch?.(() => { });
+  /** Turn a built-in input off; it then reads 0. Returns true if it was on. */
+  closeInput(name) {
+    this._opening.delete(name);
+    return this.deleteStream(name);
+  }
 
-    this.setStreamSource(name, el, { _media: media });
-    const s = media.getVideoTracks()[0]?.getSettings?.() || {};
-    return {
-      name,
-      width: s.width || el.videoWidth || 0,
-      height: s.height || el.videoHeight || 0,
-      deviceId: s.deviceId || null,
-      video: el,
-    };
+  /** The streams the running program reads. */
+  getUsedStreams() {
+    return [...(this.compiler?._goodProgram?.streams ?? [])];
   }
 
   // Utomata.js
@@ -1635,16 +1598,14 @@ export class UtomataOrchestrator {
       return this.fields?.get(DEFAULT_FIELD_NAME) ?? null;
     }
 
+    // An input stream has the shape of a read-only field. One that nothing
+    // feeds yet is empty, and reads 0.
+    const stream = streamNameOf(name);
+    if (stream !== null) return this.streams.get(stream) ?? (this._emptyStream ??= new DataStream(this, "empty"));
+
     // Direct
     const direct = this.fields?.get(name);
     if (direct) return direct;
-
-    // Input streams resolve as read-only, field-shaped deps (so the kernel's
-    // compile-time dependency metadata — mode/dims/etc. — is taken from the
-    // stream, and the runtime binds the stream's texture). Keeps the two
-    // resolution paths (compile vs bind) consistent.
-    const stream = this.streams?.get(name);
-    if (stream) return stream;
 
     // Fallback
     const def = this.fields?.get(DEFAULT_FIELD_NAME);

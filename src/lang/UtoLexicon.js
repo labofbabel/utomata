@@ -345,6 +345,13 @@ export const UTO_OPERATORS = deepFreeze({
 });
 
 
+// The input streams that are built in. Others are fed by the page, under a name
+// of its own.
+export const UTO_STREAMS = deepFreeze({
+   webcam: { note: "the camera" },
+   mic: { note: "the microphone, as a row of cells: `x`, how strong each frequency is (0 to 1, low to high); `y`, the waveform (−1 to 1); `z`, how loud it is as a whole (0 to 1)" },
+});
+
 // =============================================================================
 // 4. CONSTANTS  (category: reserved value identifiers)
 // =============================================================================
@@ -624,7 +631,7 @@ export const UTO_TRIGGERS = deepFreeze({
       run:   { phase: "immediate", target: "field", note: "resume a stopped field (clears its pause; does not itself advance it)" },
       stop:  { phase: "immediate", target: "field", note: "stop a field from advancing" },
       step:  { phase: "immediate", target: "field", note: "advance a field exactly one step on the next tick, even while stopped or off its rate beat; does not resume it" },
-      emit:  { phase: "drain", note: "emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z] (one coordinate per axis of the field); with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead" },
+      emit:  { phase: "drain", note: "emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z]; with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead" },
       flush: { phase: "drain", note: "commit pending output rows and await writes; continue the run" },
       end:   { phase: "drain", note: "await output finalization and finish the batch; later actions do not run" },
       next:  { phase: "drain", note: "advance the next host-defined input configuration; next(name) advances only that binding" },
@@ -810,6 +817,7 @@ export const UTO = deepFreeze({
    enums: UTO_ENUMS,
    operators: UTO_OPERATORS,
    constants: UTO_CONSTANTS,
+   streams: UTO_STREAMS,
    builtins: UTO_BUILTINS,
    grammar: UTO_GRAMMAR,
    schema: UTO_SCHEMA,

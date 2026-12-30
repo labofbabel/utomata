@@ -22,7 +22,8 @@
 //   IMAGE  — a still image (PNG, etc). setData(ImageBitmap|...) uploads once.   [implemented]
 //   WEBCAM — a live video source. setSource(video) and the engine re-uploads    [implemented: Utomata.openWebcam /
 //            each new frame from its own tick.                                  setStreamSource]
-//   OSC    — a 1-D data line (audio / FFT). setData(Float32Array) writes texels. [stub: provisional]
+//   MIC    — a row of cells with what a microphone hears: Utomata.openMic.
+//   OSC    — a row of numbers. setData(Float32Array) writes texels.             [provisional]
 //
 // The texture format/usage are chosen per kind. `version` bumps on every
 // (re)allocation or upload so bind-group caches downstream can invalidate.
@@ -31,6 +32,7 @@
 export const STREAM_KIND = Object.freeze({
    IMAGE: "image",
    WEBCAM: "webcam",
+   MIC: "mic",
    OSC: "osc",
 });
 
@@ -40,6 +42,9 @@ const IMAGE_USAGE = () =>
    GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
 const RAW_USAGE = () =>
    GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING;
+
+/** Kinds that hold numbers, not a picture. */
+const isRaw = (kind) => kind === STREAM_KIND.OSC || kind === STREAM_KIND.MIC;
 
 export class DataStream {
    /**
@@ -61,7 +66,7 @@ export class DataStream {
       this.kind = opts.kind || STREAM_KIND.IMAGE;
       this.format =
          opts.format ||
-         (this.kind === STREAM_KIND.OSC ? "rgba32float" : "rgba8unorm");
+         (isRaw(this.kind) ? "rgba32float" : "rgba8unorm");
 
       const s = Array.isArray(opts.size) ? opts.size : [1, 1, 1];
       this.size = [Math.max(1, s[0] | 0), Math.max(1, s[1] | 0), Math.max(1, s[2] | 0)];
@@ -78,9 +83,10 @@ export class DataStream {
       // than garbage.
       this.ready = false;
 
-      // Live source (setSource): a <video>, canvas or other image-like source
-      // the engine re-uploads once per frame from its own tick(). _media is a
-      // MediaStream the ENGINE opened (openWebcam) — stopped on destroy; a
+      // Live source (setSource): a <video>, canvas or other image-like source,
+      // or a microphone ({ read(): Float32Array }), that
+      // the engine uploads once per frame from its own tick(). _media is a
+      // MediaStream the ENGINE opened (openInput) — stopped on destroy; a
       // source the page passed in is never stopped here, it belongs to the page.
       this.source = null;
       this._media = null;
@@ -100,7 +106,10 @@ export class DataStream {
     * engine opened and therefore owns (stopped on detach/destroy).
     */
    setSource(source, media = null) {
-      if (this._media && this._media !== media) stopMedia(this._media);
+      if (this._media && this._media !== media) {
+         stopMedia(this._media);
+         this.source?.close?.();
+      }
       this.source = source || null;
       this._media = source ? media : null;
       this._sourceTime = -1;
@@ -114,6 +123,7 @@ export class DataStream {
    pumpLive() {
       const src = this.source;
       if (!src) return false;
+      if (typeof src.read === "function") return this._uploadRaw(src.read());
       if (typeof src.readyState === "number") {
          if (src.readyState < 2) return false;            // HAVE_CURRENT_DATA
          if (src.currentTime === this._sourceTime) return false;
@@ -127,7 +137,7 @@ export class DataStream {
    // -------------------------------------------------------------------------
 
    _usage() {
-      return this.kind === STREAM_KIND.OSC ? RAW_USAGE() : IMAGE_USAGE();
+      return isRaw(this.kind) ? RAW_USAGE() : IMAGE_USAGE();
    }
 
    _allocate(size) {
@@ -176,6 +186,7 @@ export class DataStream {
          case STREAM_KIND.IMAGE:
          case STREAM_KIND.WEBCAM:
             return this._uploadExternalImage(source, opts);
+         case STREAM_KIND.MIC:
          case STREAM_KIND.OSC:
             return this._uploadRaw(source, opts);
          default:
@@ -222,12 +233,12 @@ export class DataStream {
       return true;
    }
 
-   // OSC / raw 1-D upload (STUB — provisional). `data` is a Float32Array with 4
+   // MIC / OSC: `data` is a Float32Array with 4
    // floats per texel (rgba). Lays it out as a width×1 texture.
    _uploadRaw(data, opts = {}) {
       if (!this.device || !this.queue) return false;
       if (!(data instanceof Float32Array)) {
-         console.warn(`[DataStream] ${this.name}: OSC setData expects a Float32Array (rgba per texel).`);
+         console.warn(`[DataStream] ${this.name}: setData expects a Float32Array (rgba per texel).`);
          return false;
       }
       // One row of rgba texels, written straight to the stream's texture.
@@ -266,7 +277,7 @@ export class DataStream {
   // These let field kernels and formations read a stream as they read a field:
   // a read-only f32 texture, sampled at whatever size it has.
 
-  // Compile-time dependency metadata (read by FieldKernel when a `#name` dep
+  // Compile-time dependency metadata (read by FieldKernel when a `<name>` dep
    // resolves to this stream). Streams are float-sampleable; their texels are
    // the source dims. The rest (coordDom/stateDom/bound) take field defaults.
    getMode() {
@@ -277,7 +288,7 @@ export class DataStream {
    getHeight() { return this.size[1]; }
    get dim() { return [...this.size]; }
 
-   /** Streams are 2D today (OSC is width×1); never the 3D path. */
+   /** Streams are flat (MIC and OSC are one row). */
    _is3D() {
       return false;
    }
@@ -294,7 +305,11 @@ export class DataStream {
    /** Reconfigure (kind/format/size). Reallocates if the texture shape changes. */
    update(opts = {}) {
       let realloc = false;
-      if (opts.kind && opts.kind !== this.kind) { this.kind = opts.kind; realloc = true; }
+      if (opts.kind && opts.kind !== this.kind) {
+         this.kind = opts.kind;
+         this.format = isRaw(this.kind) ? "rgba32float" : "rgba8unorm";
+         realloc = true;
+      }
       if (opts.format && opts.format !== this.format) { this.format = opts.format; realloc = true; }
       const s = Array.isArray(opts.size) ? opts.size : null;
       if (s && (s[0] !== this.size[0] || s[1] !== this.size[1] || (s[2] ?? 1) !== this.size[2])) {

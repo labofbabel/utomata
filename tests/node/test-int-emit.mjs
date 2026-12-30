@@ -734,7 +734,7 @@ const vec3ast = (a, b, c) => ({ type: "vector", elements: [scalar(a), scalar(b),
    assert.ok(c.includes("_reduce_0(ix, iy, iz, dims)"), "3D reducer call passes iz");
    console.log("ok  3D: self relative BOX reducer (3D convolution)");
 
-   // A 2D-authored window on a 3D field stays in-plane (z extent 0).
+   // A window of two numbers repeats the last one for z.
    const flat = {
       set: { ast: scalar(0) },
       run: { ast: {
@@ -745,8 +745,8 @@ const vec3ast = (a, b, c) => ({ type: "vector", elements: [scalar(a), scalar(b),
       } },
    };
    const kf = emit(flat, { mode: "FLOAT", depth: 8 });
-   assert.ok(kf.code.includes("let rz0 = i32(round(((vec3<f32>(-1.0, -1.0, 0.0)).z)))"), "2D window -> z extent 0");
-   console.log("ok  3D: 2D window on a 3D field stays in-plane");
+   assert.ok(kf.code.includes("let rz0 = i32(round(((vec2<f32>(-1.0, -1.0).xyy).z)))"), "(-1, -1) -> (-1, -1, -1)");
+   console.log("ok  3D: a window of two numbers");
 
    // 3D RAD: a scalar radius splats to all three axes -> a sphere.
    {

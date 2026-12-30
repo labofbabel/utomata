@@ -272,8 +272,10 @@ for (const body of [
     assert.deepEqual(codes(`#A { eps = ${eps}; run = 1; }`), ["warning INVALID_NUMBER_VALUE eps"], eps);
   }
   for (const prop of ["i_geometry", "i_resolution"]) {
-    assert.deepEqual(codes(`~s { type = INSTANCE; ${prop} = (1, 0, -0.5); }`), [], prop);
-    for (const value of ["#A[0, 0]", "(1, add(1, 1), 0)", "3", "($a, 1, 1)"]) {
+    for (const value of ["(1, 0, -0.5)", "(1, 0)", "(3)", "3"]) {
+      assert.deepEqual(codes(`~s { type = INSTANCE; ${prop} = ${value}; }`), [], `${prop} = ${value}`);
+    }
+    for (const value of ["#A[0, 0]", "(1, add(1, 1), 0)", "1, 0", "($a, 1, 1)"]) {
       assert.deepEqual(codes(`#A { run = 1; }\n~s { type = INSTANCE; ${prop} = ${value}; }`),
         [`warning INVALID_NUMBER_VALUE ${prop}`], `${prop} = ${value}`);
     }
@@ -552,6 +554,17 @@ function fieldDef(source, name = "A") {
   // In a trigger, < and > compare.
   const { errors: none } = new UtoCompiler().compileUtoProgram("#A { dim = (8, 8); run = 0; } @a(#A[0, 0].x < 1) { stop(#A); } @b(#A[0, 0].x > 1) { stop(#A); }");
   assert.deepEqual(none, []);
+}
+
+// A uniform: one to three plain numbers, with brackets or, if there is one, without.
+{
+  const value = (text) => {
+    const { compiledProgram, errors } = new UtoCompiler().compileUtoProgram(`$u = ${text}; #A { dim = 4; run = $u; }`);
+    return compiledProgram?.uniforms?.u?.value ?? errors[0].message;
+  };
+  for (const text of ["0.5", "(0.5)", "(0.5, 0.5)", "(0.5, 0.5, 0.5)"]) assert.deepEqual(value(text), [0.5, 0.5, 0.5], text);
+  assert.deepEqual(value("(-1, 2)"), [-1, 2, 2]);
+  for (const text of ["1, 2", "sin(1)", "(1, 2, 3, 4)", "C"]) assert.match(String(value(text)), /takes one to three plain numbers/, text);
 }
 
 console.log("Compiler diagnostic metadata tests passed");

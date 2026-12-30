@@ -30,6 +30,7 @@
 
 
 
+import { streamNameOf } from "../lang/streams.js";
 import {
    enumConstants,
    getReducerOps,
@@ -168,12 +169,18 @@ export class WGSLFieldReducerEmitter {
     * `dims` is the grid the window walks: the running field's, or the
     * source's when sampling SOURCE from another field. Sizes are known at
     * emission; a size change recompiles the kernel (and its dependents).
-    * Unknown dims collapse nothing.
+    * Unknown dims collapse nothing. A stream's are read as it runs (_windowExtent).
     */
    _singleCellAxes(dims) {
       const d = Array.isArray(dims) ? dims : [];
       const one = (v) => v != null && Number(v) === 1;
       return { x: one(d[0]), y: one(d[1]), z: d.length > 0 && one(d[2] ?? 1) };
+   }
+
+   /** How far a window reaches along an axis: nowhere if the grid has one cell there. */
+   _windowExtent(g, axis, extent) {
+      if (g.one[axis]) return "0";
+      return g.isStream ? `select(${extent}, 0, ${g.dimsName}.${axis} == 1)` : extent;
    }
 
    // ------------------------------------------------------------
@@ -278,6 +285,7 @@ ${targetDimsDecl}${bodyTexDimsDecls ? bodyTexDimsDecls + "\n" : ""}${loopSrc.pre
 
       return {
          isSelf, texName, runIs3D, srcIs3D, walkSrc,
+         isStream: walkSrc && streamNameOf(targetName) !== null,
          dimsName: isSelf ? "dims" : `${texName}Dims`,
          walkIs3D: walkSrc ? srcIs3D : runIs3D,
          one: this._singleCellAxes(walkSrc ? this.program.dependencyDims?.[targetName] : this.program.size),
@@ -392,7 +400,7 @@ ${combineLine}`;
 
       let loop;
       if (args.shape === "BOX") {
-         const bound = (axis, arg) => g.one[axis] ? "0" : `i32(round(${arg}))`;
+         const bound = (axis, arg) => this._windowExtent(g, axis, `i32(round(${arg}))`);
          loop = `
   let rx0 = ${bound("x", args.x0)};
   let ry0 = ${bound("y", args.y0)};${z ? `\n  let rz0 = ${bound("z", args.z0)};` : ""}
@@ -418,8 +426,8 @@ ${inner}
          loop = `
   let rad_x = max(${args.rx}, 0.0);
   let rad_y = max(${args.ry}, 0.0);${z ? `\n  let rad_z = max(${args.rz}, 0.0);` : ""}
-  let ri_x = ${g.one.x ? "0" : "i32(rad_x)"};
-  let ri_y = ${g.one.y ? "0" : "i32(rad_y)"};${z ? "\n  let ri_z = i32(rad_z);" : ""}
+  let ri_x = ${this._windowExtent(g, "x", "i32(rad_x)")};
+  let ri_y = ${this._windowExtent(g, "y", "i32(rad_y)")};${z ? "\n  let ri_z = i32(rad_z);" : ""}
   var sampleCount : ${countType} = ${countType}(0);
 ${z ? "\n  for (var rz: i32 = -ri_z; rz <= ri_z; rz = rz + 1) {" : ""}
   for (var ry: i32 = -ri_y; ry <= ri_y; ry = ry + 1) {

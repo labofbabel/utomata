@@ -6,6 +6,8 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
+import { liftWGSL } from "../lang/lift.js";
+
 // WGSLRegistry_i32.js
 // Int-mode WGSL lowering registry for Utomata.
 //
@@ -306,18 +308,13 @@ export const WGSL_FUNCTIONS_INT = {
   // ---- Vector ops -------------------------------------------------
   //
   //   vec(a)        -> a (already vec3)
-  //   vec(a, b)     -> vec3<i32>(a.x, b.x, 0)
+  //   vec(a, b)     -> vec3<i32>(a.x, b.x, b.x)
   //   vec(a, b, c)  -> vec3<i32>(a.x, b.x, c.x)
   vec: (_node, a) => {
     if (a.length === 1) {
       return vec3i(a[0]);
     }
-    if (a.length === 2) {
-      return `vec3<i32>(${scalari(a[0])}, ${scalari(a[1])}, 0)`;
-    }
-    if (a.length === 3) {
-      return `vec3<i32>(${scalari(a[0])}, ${scalari(a[1])}, ${scalari(a[2])})`;
-    }
+    if (a.length === 2 || a.length === 3) return liftWGSL(a.map(scalari), "i32");
     throw new Error(
       `[WGSLRegistry_i32] vec() expected 1, 2, or 3 args, got ${a.length}`
     );

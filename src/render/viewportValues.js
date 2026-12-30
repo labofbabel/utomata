@@ -6,6 +6,8 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
+import { lift } from "../lang/lift.js";
+
 // viewportValues.js: the properties of a viewport, and the values of those
 // that need no GPU. Everything else is computed by ViewportProgram.js.
 
@@ -71,9 +73,8 @@ export function plainValue(node, getUniform) {
    }
    if (node.type === "unary") return plainValue(node.operand, getUniform)?.map((n) => -n) ?? null;
    if (node.type === "vector") {
-      const [x, y, z] = node.elements.map((el) => plainValue(el, getUniform)?.[0]);
-      const out = node.elements.length === 1 ? [x, x, x] : [x, y, z ?? (node.elements.length === 2 ? 0 : z)];
-      return out.every(Number.isFinite) ? out : null;
+      const parts = node.elements.map((el) => plainValue(el, getUniform)?.[0]);
+      return parts.length <= 3 && parts.every(Number.isFinite) ? lift(parts) : null;
    }
    const value = getUniform(node.name.slice(1));
    if (!Array.isArray(value)) return null;

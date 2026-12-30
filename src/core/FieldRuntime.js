@@ -453,21 +453,7 @@ export class FieldRuntime {
   }
 
   _getDependencyField(depName) {
-    const uto = this.field.utomata;
-    if (typeof uto.getFieldForLookup === "function") {
-      const field = uto.getFieldForLookup(depName);
-      if (field) return field;
-    }
-    // Fall back to an input stream of the same name. A DataStream is field-
-    // shaped (getTextureView / getMode / _is3D), so a `#name`
-    // dependency that resolves to a stream binds its texture on the normal
-    // dep path — "a stream is a read-only field you feed". This is what lets a
-    // field sample an image/webcam/OSC stream through the existing pipeline.
-    if (typeof uto.getStream === "function") {
-      const stream = uto.getStream(depName);
-      if (stream) return stream;
-    }
-    return null;
+    return this.field.utomata.getFieldForLookup?.(depName) ?? null;
   }
 
   // ---------------------------------------------------------------------------

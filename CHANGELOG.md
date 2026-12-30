@@ -39,15 +39,57 @@ anything that can change how an existing sketch looks. Newest first.
 - `LATT` in a formation follows the project seed, as in a field. It always gave
   the pattern of seed 0.
 - A viewport property with one number, as in `background = 0.5`, uses it for all
-  three channels. It used to be ignored. With two, the third is 0, as in every
-  other expression; it used to repeat the second.
+  three channels. It used to be ignored.
 
-**`INPUT(name)` is now `<name>`**
+**One to three numbers mean the same everywhere**
 
-An input stream is written `<webcam>`: `run = mix(#, <webcam>, 0.1);`.
-`INPUT()` is an error that says so. For a text that is replaced before
-compiling, use a macro with a value of its own, `&size = 64;`, which
-`patchProgram(source, { "&size": "128" })` changes.
+A value is three numbers, and a shorter one repeats its last:
+
+| Written | Means |
+| --- | --- |
+| `a`, `(a)`, `(a, a)` | `(a, a, a)` |
+| `(a, b)` | `(a, b, b)` |
+
+- In an expression, `(a, b)` used to be `(a, b, 0)`. This matters where z counts:
+  for a distance in a flat field, where `C.z` is 0, write
+  `dst(C, (0.5, 0.2, 0))`. The z of a flat field's coordinates is ignored, so
+  `#(1, 0)` and `#.SUM((-1, -1), (1, 1))` read the same cells as before.
+- In a 3D field, `#(1, 2)` and `#[x, y]` stayed in the cell's own layer. They are
+  now `(1, 2, 2)` and `(x, y, y)`.
+- A uniform can be a plain number: `$speed = 0.5;`. So can `i_geometry` and
+  `i_resolution`, which take a missing number from the one before, as does `eps`.
+- `emit(#A[0])` and a trigger's `#A[0].x` follow the rule too. The compile error
+  `EMIT_COORDS` is gone.
+- `dim` is the exception, because a missing axis there is 1 cell: `64` is
+  `(64, 1, 1)`.
+
+**Input streams: `<webcam>`, `<mic>`**
+
+An input stream is written `<name>` and is read like a field, in fields,
+formations and viewports:
+
+| Written | Reads |
+| --- | --- |
+| `<webcam>` | the whole picture, spread over the field |
+| `<webcam>(1, 0)` | one pixel to the right |
+| `<webcam>[0, 0]` | the middle |
+| `<webcam>.AVG[-1, 1]` | the average of it all |
+| `<webcam>.x`, `<webcam>.dim` | a channel, its size in pixels |
+
+- `<webcam>` and `<mic>` are built in. The page turns them on with
+  `u.openWebcam()` and `u.openMic()`, before or after compiling, and off with
+  `closeWebcam()` and `closeMic()`. `u.getUsedStreams()` tells what a sketch
+  reads.
+- `<mic>` is a row of cells: `x` is how strong each frequency is, `y` the
+  waveform, `z` how loud it is as a whole.
+- A stream that is off, or that nothing feeds, reads 0. It used to read
+  `#default`, which is white.
+- `<cam>` and `#cam` are two different things. A field could stand in for a
+  stream of the same name.
+- `openWebcam(name, options)` is now `openWebcam(options)`.
+- `INPUT(name)` is gone; the error says to write `<name>`. For a text that is
+  replaced before compiling, use a macro with a value of its own, `&size = 64;`,
+  which `patchProgram(source, { "&size": "128" })` changes.
 
 **Expressions in viewports**
 

@@ -56,6 +56,11 @@ export function getConstantNames() {
    return Object.keys(UTO.constants);
 }
 
+/** Whether `<name>` is an input the engine has built in. */
+export function isBuiltinStream(name) {
+   return Object.hasOwn(UTO.streams, name);
+}
+
 
 // ---- Kernel symbol bindings (DSL builtin -> WGSL identifier) -----------------
 // The single translation point between the DSL's contextual identifiers and the

@@ -230,8 +230,9 @@ class TriggerParser {
                c.skipUntil(')');
                return null;
             }
-            if (coords.y === undefined || coords.z !== undefined) {
-               errors.push(`Cell predicates take two coordinates, e.g. ${ref.field}[0.5, 0.5].x > 0.5`);
+            coords.y ??= coords.x;
+            if (coords.z !== undefined) {
+               errors.push(`Cell predicates take one or two coordinates, e.g. ${ref.field}[0.5, 0.5].x > 0.5`);
                c.skipUntil(')');
                return null;
             }
@@ -658,8 +659,8 @@ class TriggerParser {
       return { verb: "emit", field: ref.field, coords, channel, ...selection };
    }
 
-   // [x], [x, y] or [x, y, z] sample coords: one number per axis of the
-   // field (the compiler checks the count against the field's size).
+   // [x], [x, y] or [x, y, z] sample coords (the compiler fits them to the
+   // field's axes).
    // Returns { x, y?, z? } or undefined on parse error.
    #parseSampleCoords(c, errors) {
       if (!c.consume('[')) return undefined;

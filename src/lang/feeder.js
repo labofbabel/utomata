@@ -124,6 +124,10 @@ function constants() {
    );
 }
 
+function streams() {
+   return Object.entries(UTO.streams).map(([name, s]) => rec(name, [`<${name}>`], "stream", s.note, [], {}));
+}
+
 function builtins() {
    return Object.entries(UTO.builtins).map(([backend, b]) =>
       rec(backend, b.dsl, "builtin", b.note, b.tags, {
@@ -240,6 +244,7 @@ export class Feeder {
          ...enumValues(),
          ...operators(),
          ...constants(),
+         ...streams(),
          ...builtins(),
          ...properties(),
          ...fieldReads(),

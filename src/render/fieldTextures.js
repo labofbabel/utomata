@@ -9,6 +9,7 @@
 // The field textures a formation samples (@group(2)), shared by surfaces and
 // instances.
 
+import { streamNameOf } from "../lang/streams.js";
 import { viewKeyFor } from "../core/viewKey.js";
 import { viewOfKind, constantView } from "../core/depTextures.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
@@ -34,7 +35,7 @@ export function resolveFieldDeps(formation) {
 export function canDrawCommitted(formation) {
    const { pipeline, utomata, bindingLayout } = formation;
    if (!pipeline) return false;
-   const find = (name) => utomata.fields?.get(name) ?? utomata.streams?.get(name);
+   const find = (name) => utomata.fields?.get(name) ?? (streamNameOf(name) !== null && utomata.getFieldForLookup(name));
    return (bindingLayout?.textureDeps ?? []).every((dep) => {
       const source = find(dep);
       return source && viewOfKind(source, bindingLayout.textureDepKinds[dep]);

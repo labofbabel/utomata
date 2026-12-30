@@ -21,6 +21,7 @@
 // uniform, `step` or a lookup, is an f32 and enters as it is.
 // =============================================================================
 
+import { lift } from "../../lang/lift.js";
 import { vec3f } from "../WGSLRegistry_f32.js";
 
 export const LATT_COORD_WGSL = `
@@ -201,8 +202,7 @@ export function emitExactCoord(node, leaf) {
       if (n.type === "unary") return exact(`_fx_neg(${fx(walk(n.operand))})`);
       if (n.type === "vector") {
          const parts = n.elements.map((e) => fx(walk(e)));
-         if (parts.length === 1) return exact(`_fx_xxx(${parts[0]})`);
-         return exact(`_fx_vec(${parts[0]}, ${parts[1]}, ${parts[2] ?? "_fx(vec3<f32>(0.0))"})`);
+         return exact(parts.length === 1 ? `_fx_xxx(${parts[0]})` : `_fx_vec(${lift(parts).join(", ")})`);
       }
       return exact(fx(n.args.map(walk).reduce(ops[n.name])));
    };

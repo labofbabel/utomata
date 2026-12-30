@@ -6,6 +6,7 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
+import { sourceLabel, streamKey, streamNameOf } from "../lang/streams.js";
 import {
   isReducerOp,
   isReducerShape,
@@ -55,11 +56,6 @@ export class FieldLookupNode {
     this.mode = mode;           // "self", "rel", "abs"
     this.coords = coords;       // [dx, dy] or [u, v] or null
     this.swizzle = null;
-    // True when written as `<name>` — a data-stream reference. It still lowers
-    // exactly like a field lookup (the stream binds on the field-dep path), but
-    // the flag lets the compiler skip the "field not defined" warning since the
-    // name resolves to a registered stream, not a field.
-    this.stream = false;
   }
 }
 
@@ -670,6 +666,15 @@ export class UtoAST {
         (suffix === 'dim' || suffix === 'step')
       ) {
         const fieldName = node.fieldName; // null for '#'
+        if (suffix === 'step' && streamNameOf(fieldName) !== null) {
+          this._addError({
+            code: "STREAM_STEP",
+            message: `${sourceLabel(fieldName)} has no step: it changes with its source, not with the clock.`,
+            from: node.range?.from ?? swizzleRange.from,
+            to: swizzleRange.to,
+          });
+          return this._makeErrorNode(identTok, "STREAM_STEP");
+        }
         const paramNode = new FieldParamNode(fieldName, suffix);
         paramNode.range = {
           from: node.range?.from ?? swizzleRange.from,
@@ -859,6 +864,11 @@ export class UtoAST {
       this._next();
     }
 
+    return this._parseSource(fieldName, hashTok);
+  }
+
+  // What follows '#', '#A' or '<name>': a reducer, coordinates or nothing.
+  _parseSource(fieldName, hashTok) {
     const tok = this._peek();
 
     // New reducer syntax: #A.SUM[...]{} / #A.SUM@[...]{}.
@@ -908,15 +918,11 @@ export class UtoAST {
     return this._parseLookup(fieldName);
   }
 
-  // <name>: an input stream. It lowers to a bare lookup flagged `stream`, which
-  // spreads the whole picture over the field that reads it, and rides the
-  // field-dep pipeline (dep capture, binding, sampling). The name resolves to a
-  // registered stream at bind time.
+  // <name>, an input stream, is read like a field.
   _parseStreamThing() {
     const tok = this._expect('STREAM');
-    const node = new FieldLookupNode(tok.value, "rel", null);
-    node.stream = true;
-    node.range = { from: tok.from, to: tok.to };
+    const node = this._parseSource(streamKey(tok.value), tok);
+    node.range ??= { from: tok.from, to: this._peek(-1)?.to ?? tok.to };
     return node;
   }
 
