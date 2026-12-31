@@ -37,6 +37,7 @@ export class ViewportProgram {
       this.built = null;         // { program, key, pipeline, layout, sources }, the last that compiled
       this.promise = null;       // the build under way
       this._tried = null;        // key of the last build, so that a failed one is not repeated
+      this._error = null;        // why it failed
       this._free = [];           // { input, output } buffers, one pair per drawing under way
       this._all = [];
       this._reading = false;
@@ -66,7 +67,16 @@ export class ViewportProgram {
          .finally(() => {
             this.promise = null;
             this.ensure();   // something changed meanwhile
+            this.utomata.programState?.buildEnded();
          });
+   }
+
+   /** For ProgramState: which expressions are in use. */
+   state() {
+      if (!this.program) return { state: "current" };
+      if (this.promise || !this._tried) return { state: "compiling" };
+      if (this.built?.program === this.program && this.built.key === this._tried) return { state: "current" };
+      return { state: this.built ? "previous" : "none", builds: this._error ? [this._error] : [] };
    }
 
    async _build(program, key, sources, uniformBindings) {
@@ -93,14 +103,15 @@ export class ViewportProgram {
 
    _report(message) {
       if (this._destroyed) return;
-      this.utomata?._emitSystemEvent?.("wgsl.diagnostic", {
-         kind: "utomata-lowering",
+      this._error = {
+         kind: /shader|program_source|Metal|error:/i.test(message) ? "webgpu-validation" : "utomata-lowering",
          severity: "error",
          phase: "viewport expressions",
          viewport: this.vuport.name,
          source: { blockType: "viewport", viewport: this.vuport.name },
          message,
-      }, { source: `VUport:${this.vuport.name}` });
+      };
+      this.utomata?._emitSystemEvent?.("wgsl.diagnostic", this._error, { source: `VUport:${this.vuport.name}` });
    }
 
    /**

@@ -79,6 +79,7 @@ export class FormationPipelineStager {
 
       this._pipelinePromise = this._run(device, pipelineKey, hooks).finally(() => {
          this._pipelinePromise = null;
+         this.utomata?.programState?.buildEnded();
       });
    }
 

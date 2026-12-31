@@ -10,7 +10,7 @@
 // is on, whatever moves #A and in whatever order the fields are written.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "#A.step in other fields";
 
@@ -38,7 +38,7 @@ export default async function steps(report) {
    const engine = async (source, options = {}) => {
       const u = new Utomata({ device, ...options });
       await u.init();
-      const found = u.compile(source, { set: true }).errors;
+      const found = problems(u.compile(source, { set: true })).filter((m) => m.severity === "error");
       if (found.length) check("compiles", false, found[0].message);
       await u.whenCompiled();
       u.setOutput("read", { format: "RAW", onData() {} });

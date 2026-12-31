@@ -340,7 +340,7 @@ for (const body of [
 {
   const codes = (source) => {
     const result = compile(source);
-    assert.equal(result.ok, true, source);
+    assert.equal(result.failed, false, source);
     return result.errors.map((e) => `${e.kind} ${e.code} ${e.propName}`);
   };
   for (const eps of ["0.01", "(0.01)", "(0.1, 0.2)", "(0.1, 0.2, 1e-3)"]) {
@@ -374,7 +374,7 @@ for (const body of [
   const result = compile(`#A { mode = F13; run = ^missingView; }
 ~B { shape = CUB; rot_unit = UNI; col = #somefieldthatdoesnotexist; }`);
   const diagnostics = result.errors || [];
-  assert.equal(result.ok, true);
+  assert.equal(result.failed, false);
   assert.deepEqual(diagnostics.map((e) => e.code), [
     "INVALID_ENUM_VALUE",
     "MISSING_VIEWPORT_REFERENCE",

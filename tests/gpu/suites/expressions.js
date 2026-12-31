@@ -10,7 +10,7 @@
 // picture must be the one the same numbers give when written out, at once.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "Viewport expressions: exact pictures, drags, edits";
 
@@ -88,15 +88,15 @@ export default async function expressions(report) {
       await w.runBatch({ ticks: TICKS });
       const [a, b] = [await shot(u), await shot(w)];
       // Rounding may move an edge pixel; the pictures are otherwise the same.
-      check(label, u.result.errors.length === 0 && pixelsApart(a, b) <= 12 && apart(b, plain) > 8,
-         `${pixelsApart(a, b)} of ${a.length} differ; ${u.result.errors[0]?.message ?? ""}`);
+      check(label, problems(u.result).length === 0 && pixelsApart(a, b) <= 12 && apart(b, plain) > 8,
+         `${pixelsApart(a, b)} of ${a.length} differ; ${problems(u.result)[0]?.message ?? ""}`);
       u.destroy();
       w.destroy();
    }
 
    for (const source of NOT_ALLOWED) {
       const u = await engine(`${SCENE}^v { ${source} }`);
-      check(`an error: ${source}`, u.result.errors.length === 1, u.result.errors.map((e) => e.message).join(" | "));
+      check(`an error: ${source}`, problems(u.result).length === 1, problems(u.result).map((e) => e.message).join(" | "));
       u.destroy();
    }
 

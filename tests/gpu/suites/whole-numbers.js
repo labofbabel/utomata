@@ -11,7 +11,7 @@
 // numbers. A GPU division can fall just short, and mod(41, 41) was 41.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "Whole numbers: mod, dom_idx, dom_phs";
 
@@ -40,7 +40,7 @@ export default async function wholeNumbers(report) {
    u.setOutput("read", { format: "RAW", onData() {} });
 
    const values = async (expression) => {
-      const found = u.compile(`#A { dim = (${N}, ${N}); value_domain = REAL; run = ${expression}; }`, { set: true }).errors;
+      const found = problems(u.compile(`#A { dim = (${N}, ${N}); value_domain = REAL; run = ${expression}; }`, { set: true }));
       if (found.length) throw new Error(found[0].message);
       await u.whenCompiled();
       await u.runBatch({ ticks: 2 });

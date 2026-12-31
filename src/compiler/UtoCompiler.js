@@ -57,6 +57,7 @@ import { UTO_BUILTINS, UTO_CONSTANTS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME,
 import { lift } from '../lang/lift.js'
 import { sourceLabel, streamNameOf } from '../lang/streams.js'
 import { lightRows } from '../render/viewportValues.js'
+import { SourceRepair, blockId, macroProblem, secondStatement } from './SourceRepair.js'
 import {
    builtinsForScope,
    normalizeEnum,
@@ -151,6 +152,10 @@ export class UtoCompiler {
        * @type {CompiledProgram|null}
        */
       this._pendingProgram = null;
+
+      // The text each block last worked with, and their order. See SourceRepair.
+      this._goodSource = { texts: new Map(), order: [], stray: new Set() };
+      this._pendingSource = null;
    }
 
    /**
@@ -160,21 +165,21 @@ export class UtoCompiler {
     * @returns {CompileResult}
     *
     * Semantics:
-    *   - `ok === false` only for catastrophic/internal failures.
-    *   - User syntax/semantic errors are reported in `errors[]`,
-    *     but `ok` stays true. Blocks with errors simply do not
-    *     enter the new "good" compiled program.
+    *   - Problems are in `errors[]`. Blocks with errors do not enter the
+    *     new "good" compiled program.
+    *   - `failed` only when the compiler itself broke down.
     */
 
    compileUtoProgram(sourceText, utomata) {
       const rawSource = sourceText || "";
       const sourceIndex = UtoSourceIndex.fromSource(rawSource);
-      this._sourceIndex = sourceIndex;
+
+      // --- Phase -1: a mistake stays in its block ------------------------------
+      const { repair, macroResult, problems } = this._repair(rawSource, sourceIndex);
+      const { held } = repair;
+      this._sourceIndex = repair.index;
 
       // --- Phase 0: macro expansion (pure text) --------------------------------
-      // Macro definitions are collected from the source index so incomplete
-      // macro blocks cannot swallow following top-level blocks.
-      const macroResult = UtoMacroPreprocessor.expand(rawSource, sourceIndex);
       const source = macroResult.expandedSource;
       const indexMap = macroResult.indexMap;
       const macroErrors = macroResult.errors || [];
@@ -202,10 +207,15 @@ export class UtoCompiler {
          }));
       }
 
-      const { sizes } = macroResult;
+      const refused = new Set(errors.filter((e) => e.entityKind === "macro").map((e) => e.name));
+      this._refusedMacros = refused;
+      const sizes = macroResult.sizes
+         .map((size) => ({ ...size, ...repair.locate(size.from) }))
+         .filter(({ id }) => !id)
+         .map(({ id, position, ...size }) => ({ ...size, from: position }));
       for (const { entityKind, name, from, pasted } of sizes) {
          if (pasted < LARGE_BLOCK) continue;
-         errors.push(UtoSourceError.warning({
+         errors.push(UtoSourceError.note({
             stage: "macro",
             entityKind,
             name,
@@ -231,14 +241,15 @@ export class UtoCompiler {
          }));
 
          const result = {
-            ok: false,
-            error: msg,
+            failed: true,
             // the host should always see the *raw* text
             source: rawSource,
             sourceIndex,
             sizes,
             textModel: UtoCompiler._makeEmptyTextModel(source),
             compiledProgram: prevGood,
+            compiledNames: new Set(),
+            held,
             errors,
             updates: [],
             deletions: [],
@@ -247,6 +258,7 @@ export class UtoCompiler {
 
          // map parser error positions back through macro indexMap
          this._remapErrorsInPlace(errors, indexMap);
+         this._placeErrors(errors, repair, problems);
          UtoSourceError.attachSourceIndex(errors, sourceIndex);
 
          return result;
@@ -260,11 +272,11 @@ export class UtoCompiler {
          errors.push(...textModel.errors);
       }
 
-      errors.push(...this._checkDuplicateDefinitions(sourceIndex));
+      errors.push(...this._checkDuplicateDefinitions(repair.index));
 
       // --- Phase 2: compile changed blocks → ASTs, numeric checks --------------
       const { compiledBlocks, errors: astErrors } =
-         this._compileBlocksToAST(textModel, prevGood, utomata?.deviceLimits ?? null);
+         this._compileBlocks(textModel, prevGood, utomata?.deviceLimits ?? null);
 
 
       if (astErrors && astErrors.length) {
@@ -273,7 +285,7 @@ export class UtoCompiler {
 
       // --- Phase 3: merge into nextProgram + diff ------------------------------
       const { nextProgram, updates, deletions } =
-         this._buildDiff(prevGood, textModel, compiledBlocks);
+         this._buildDiff(prevGood, textModel, compiledBlocks, UtoCompiler._brokenAfterPasting(textModel));
 
       // NOTE: the diff baseline (`_goodProgram`) is NOT advanced here. The
       // orchestrator decides whether this compile is safe to apply to runtime
@@ -284,6 +296,7 @@ export class UtoCompiler {
       // the source changed again. Instead we stage the candidate and let the
       // orchestrator commit it via `commitProgram()` only once it has applied.
       this._pendingProgram = nextProgram;
+      this._pendingSource = this._workingSource(rawSource, sourceIndex, repair, compiledBlocks, refused);
 
       // --- Phase 3b: semantic check for unknown functions ----------------------
       const funcErrors = this._checkUnknownFunctions(nextProgram, textModel);
@@ -343,6 +356,7 @@ export class UtoCompiler {
 
       // --- Phase 5: remap error positions expanded → raw -----------------------
       this._remapErrorsInPlace(errors, indexMap);
+      this._placeErrors(errors, repair, problems);
       UtoSourceError.attachSourceIndex(errors, sourceIndex);
 
       // Lenient: only internal or fatal errors stop the compile; other bad
@@ -352,19 +366,17 @@ export class UtoCompiler {
       );
 
 
-      const primaryMessage =
-         hasFatal && errors[0]
-            ? errors[0].message || String(errors[0])
-            : null;
-
       return {
-         ok: !hasFatal,
-         error: hasFatal ? primaryMessage || "Internal compile error" : null,
+         failed: hasFatal,
          source: rawSource,           // raw text (what the author wrote)
          sourceIndex,                 // authored-source block/property index
          sizes,                       // per block: characters written, and with macros pasted in
          textModel,                   // still in expanded coordinates
          compiledProgram: nextProgram,
+         compiledNames: new Set(["uniform", "field", "formation", "viewport", "trigger"]
+            .flatMap((kind) => Object.keys(compiledBlocks[`${kind}s`] ?? {}).map((name) => `${kind}:${name}`))
+            .filter((id) => !held.has(id))),
+         held,                        // id -> { gone }: blocks that keep the text they last worked with
          errors,
          updates: runtimeUpdates,
          deletions,
@@ -401,13 +413,144 @@ export class UtoCompiler {
    commitProgram(program) {
       if (program && program === this._pendingProgram) {
          this._goodProgram = program;
+         this._goodSource = this._pendingSource ?? this._goodSource;
          this._pendingProgram = null;
+         this._pendingSource = null;
       }
    }
 
    reset() {
       this._goodProgram = UtoCompiler._makeEmptyCompiledProgram('');
       this._pendingProgram = null;
+      this._goodSource = { texts: new Map(), order: [], stray: new Set() };
+      this._pendingSource = null;
+   }
+
+
+   // ---------------------------------------------------------------------------
+   // A mistake stays in its block (see SourceRepair.js)
+   // ---------------------------------------------------------------------------
+
+   /** Find the blocks that are not whole, and compile with the text they last worked with. */
+   _repair(source, index) {
+      const problems = this._parseProgramTextModel(source).errors
+         .filter((e) => e.kind === "syntax" && e.stage === "parse");
+
+      const macros = index.blocks.filter((b) => b.entityKind === "macro");
+      const valueOf = (macro) => source.slice(macro.properties[0].from, macro.properties[0].to);
+      const macroError = (macro, message) => UtoSourceError.macro({
+         entityKind: "macro", name: macro.name, message,
+         code: message.startsWith("Missing") ? "missing-semicolon" : "BROKEN_MACRO", from: macro.from, to: macro.to,
+      });
+      for (const macro of macros) {
+         const problem = macro.structurallySound ? macroProblem(valueOf(macro)) : "Missing ';' after";
+         if (problem) problems.push(macroError(macro, `${problem} &${macro.name}`));
+      }
+
+      const attempt = () => {
+         const broken = new Set(problems.map((e) => `${e.entityKind}:${e.name}`));
+         const repair = new SourceRepair(source, index, broken, this._goodSource);
+         return { repair, problems, macroResult: UtoMacroPreprocessor.expand(repair.source, repair.index) };
+      };
+
+      let result = attempt();
+      // Pasting must not move the borders of blocks. If it does, a macro that is new
+      // is the reason.
+      if (!UtoCompiler._sameBlocks(result.repair.index, result.macroResult.expandedSource)) {
+         const known = new Set(problems.map((e) => e.name));
+         for (const macro of macros) {
+            if (known.has(macro.name) || this._goodSource.texts.get(blockId(macro)) === source.slice(macro.from, macro.to)) continue;
+            problems.push(macroError(macro, `&${macro.name} cannot be pasted into other blocks`));
+         }
+         result = attempt();
+      }
+
+      for (const { from, to } of result.repair.stray) {
+         problems.push(UtoSourceError.warning({
+            stage: "parse", entityKind: "program", code: "STRAY_TEXT",
+            message: "This text is not part of a block", from, to,
+         }));
+      }
+      return result;
+   }
+
+   static _sameBlocks(index, expanded) {
+      const list = (blocks) => blocks.filter((b) => b.entityKind !== "macro")
+         .map((b) => `${blockId(b)}${b.structurallySound ? "" : "!"}`).join();
+      return list(index.blocks) === list(UtoSourceIndex.fromSource(expanded).blocks);
+   }
+
+   /** Blocks whose text broke when macros were pasted in: they stay as they are. */
+   static _brokenAfterPasting(textModel) {
+      return new Set((textModel.errors ?? [])
+         .filter((e) => e.kind === "syntax" && e.stage === "parse" && e.name != null)
+         .map((e) => `${e.entityKind}:${e.name}`));
+   }
+
+   /** From places in the repaired text to places in the author's. */
+   _placeErrors(errors, repair, problems) {
+      const kept = errors.filter((e) => {
+         if (!Number.isFinite(e.from)) return true;
+         const from = repair.locate(e.from);
+         if (from.id && from.id === `${e.entityKind}:${e.name}`) return false;   // about its old text
+         const length = (e.to ?? e.from) - e.from;
+         e.from = from.position;
+         e.to = from.id ? from.position : repair.locate(e.from + length).position;
+         if (!from.id) e.to = from.position + length;
+         return true;
+      });
+      errors.splice(0, errors.length, ...problems, ...kept);
+   }
+
+   /** The text each block works with, once this compile is applied. */
+   _workingSource(source, index, repair, compiledBlocks, refused) {
+      const texts = new Map();
+      for (const block of index.blocks) {
+         const id = blockId(block);
+         const works = !repair.held.has(id) && (block.entityKind === "macro"
+            ? !refused.has(block.name)
+            : Boolean(compiledBlocks[`${block.entityKind}s`]?.[block.name]));
+         if (works) texts.set(id, source.slice(block.from, block.to));
+         else if (this._goodSource.texts.has(id)) texts.set(id, this._goodSource.texts.get(id));
+      }
+      for (const id of repair.held.keys()) {
+         if (this._goodSource.texts.has(id)) texts.set(id, this._goodSource.texts.get(id));
+      }
+      // While a block is missing, the text left of it stays news.
+      const gone = [...repair.held.values()].some((h) => h.gone);
+      const stray = gone ? this._goodSource.stray : new Set(repair.stray.map(({ from, to }) => source.slice(from, to)));
+      return { texts, order: [...new Set(repair.index.blocks.map(blockId))], stray };
+   }
+
+   /**
+    * Compile the blocks. Should one of them bring the compiler down, it is left out
+    * and reported, and the others are compiled without it.
+    */
+   _compileBlocks(textModel, prevGood, deviceLimits) {
+      try {
+         return this._compileBlocksToAST(textModel, prevGood, deviceLimits);
+      } catch (failure) {
+         const sections = ["uniforms", "fields", "formations", "viewports", "triggers"];
+         const model = { ...textModel, ...Object.fromEntries(sections.map((s) => [s, { ...textModel[s] }])) };
+         const errors = [];
+         for (const section of sections) {
+            for (const [name, def] of Object.entries(textModel[section] ?? {})) {
+               const alone = { ...textModel, ...Object.fromEntries(sections.map((s) => [s, {}])), uniforms: textModel.uniforms };
+               if (section === "triggers") alone.fields = model.fields;
+               alone[section] = { ...(section === "uniforms" ? {} : alone[section]), [name]: def };
+               try { this._compileBlocksToAST(alone, prevGood, deviceLimits); } catch (err) {
+                  delete model[section][name];
+                  errors.push(UtoSourceError.semantic({
+                     stage: "compile", entityKind: section.slice(0, -1), name, code: "COMPILER_FAILED",
+                     message: `The compiler could not read this block (${err?.message ?? err})`, from: def.start, to: def.end,
+                  }));
+               }
+            }
+         }
+         if (!errors.length) throw failure;
+         const result = this._compileBlocksToAST(model, prevGood, deviceLimits);
+         return { ...result, errors: [...errors, ...result.errors] };
+      }
    }
 
 
@@ -854,7 +997,8 @@ export class UtoCompiler {
       i = this._skipWhitespaceAndComments(src, len, i);
       const exprStart = i;
 
-      const { end: exprEndRaw, hasSemicolon } = this._scanUntilSemicolon(src, i, len);
+      let { end: exprEndRaw, hasSemicolon } = this._scanUntilSemicolon(src, i, len);
+      if (secondStatement(src.slice(exprStart, exprEndRaw)) >= 0) hasSemicolon = false;
       const exprEnd = exprEndRaw;
       const expr = src.slice(exprStart, exprEnd).trim();
       const defEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
@@ -1162,8 +1306,13 @@ export class UtoCompiler {
          j = this._skipWhitespaceAndComments(src, len, j);
          const exprStart = j;
 
-         const { end: exprEndRaw, hasSemicolon } =
+         let { end: exprEndRaw, hasSemicolon } =
             this._scanUntilSemicolon(src, j, bodyEnd);
+         const second = secondStatement(src.slice(exprStart, exprEndRaw));
+         if (second >= 0) {   // the ; before the next property is missing
+            hasSemicolon = false;
+            exprEndRaw = exprStart + second;
+         }
          const exprEnd = exprEndRaw;
          const expr = src.slice(exprStart, exprEnd).trim();
          const stmtEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
@@ -1347,8 +1496,13 @@ export class UtoCompiler {
          j = this._skipWhitespaceAndComments(src, len, j);
          const exprStart = j;
 
-         const { end: exprEndRaw, hasSemicolon } =
+         let { end: exprEndRaw, hasSemicolon } =
             this._scanUntilSemicolon(src, j, bodyEnd);
+         const second = secondStatement(src.slice(exprStart, exprEndRaw));
+         if (second >= 0) {   // the ; before the next property is missing
+            hasSemicolon = false;
+            exprEndRaw = exprStart + second;
+         }
          const exprEnd = exprEndRaw;
          const expr = src.slice(exprStart, exprEnd).trim();
          const stmtEnd = hasSemicolon ? exprEnd + 1 : exprEnd;
@@ -2087,7 +2241,7 @@ export class UtoCompiler {
                name: blockName,
                propName: displayProp,
                code: macro ? "UNKNOWN_MACRO" : "MALFORMED_MACRO",
-               message: macro ? `Unknown macro &${macro}` : "Incomplete macro reference '&' (expected &name)",
+               message: this._refusedMacros?.has(macro) ? `&${macro} has a mistake` : macro ? `Unknown macro &${macro}` : "Incomplete macro reference '&' (expected &name)",
                ...(macro ? { extra: { macro } } : {}),
                from: baseStart + m.index,
                to: baseStart + m.index + m[0].length
@@ -2587,12 +2741,13 @@ export class UtoCompiler {
                const place = { entityKind: "trigger", blockName: name, propName: "run", baseStart: start };
                const ast = UtoAST.parse(src);
                pushAstErrors(ast, place);
+               if (ast.errors?.length) { ruleHasError = true; return; }
                const badRefs = scanSymbolRefs(src, place);
                const unknown = this._checkUnknownFunctionsInAST(ast, {
                   entityKind: "trigger", entityName: name, blockKind: "run", blockStart: start,
                });
                errors.push(...unknown);
-               if (ast.errors?.length || badRefs || unknown.length) ruleHasError = true;
+               if (badRefs || unknown.length) ruleHasError = true;
                action.rule = { key: `${name}:${i}`, src: UtoCompiler._normSrc(src), ast, start, end: start + src.length };
             });
             if (ruleHasError) continue;   // keep last-good, as a field with an error in run does
@@ -2630,9 +2785,16 @@ export class UtoCompiler {
  * @param {ProgramTextModel} textModel
  * @param {CompiledProgram} compiledBlocks
  */
-   _buildDiff(prevGood, textModel, compiledBlocks) {
+   _buildDiff(prevGood, textModel, compiledBlocks, broken = new Set()) {
+      for (const id of broken) {
+         const [kind, name] = id.split(":");
+         delete compiledBlocks[`${kind}s`]?.[name];
+      }
+
       // Every rule that a trigger may give a field is compiled into that field.
-      for (const name of Object.keys(textModel.triggers || {})) {
+      const triggerNames = Object.keys(textModel.triggers || {});
+      for (const id of broken) if (id.startsWith("trigger:") && !triggerNames.includes(id.slice(8))) triggerNames.push(id.slice(8));
+      for (const name of triggerNames) {
          const trigger = compiledBlocks.triggers[name] ?? prevGood.triggers?.[name];
          for (const { field, rule } of trigger?.actions ?? []) {
             const def = rule && compiledBlocks.fields[field.slice(1)];
@@ -2688,7 +2850,7 @@ export class UtoCompiler {
 
          // 1) Deletions: existed in prev, no longer present in TEXT
          for (const name of prevNames) {
-            if (!newNames.has(name)) {
+            if (!newNames.has(name) && !broken.has(`${kind}:${name}`)) {
                delete nextProgram[key][name];
                deletions.push({ kind, name });
             }
@@ -2990,6 +3152,14 @@ export class UtoCompiler {
       return `uniform;${def.name || ""};${x},${y},${z}`;
    }
 
+   // Where it stands in the text doesn't count. A trigger that is set again forgets that
+   // its condition was true already, and would fire once more.
+   static _triggerSignature({ predicate, actions }) {
+      const places = new Set(["start", "end", "from", "to", "pos"]);
+      return JSON.stringify([predicate, (actions ?? []).map(({ rule, ...action }) => ({ ...action, rule: rule && [rule.key, rule.src] }))],
+         (key, value) => (places.has(key) ? undefined : value));
+   }
+
    static _defsEqual(kind, a, b) {
       if (a === b) return true;
       if (!a || !b) return false;
@@ -3006,6 +3176,9 @@ export class UtoCompiler {
 
          case "uniform":
             return UtoCompiler._uniformSignature(a) === UtoCompiler._uniformSignature(b);
+
+         case "trigger":
+            return UtoCompiler._triggerSignature(a) === UtoCompiler._triggerSignature(b);
 
          default:
             return false;

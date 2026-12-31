@@ -35,6 +35,7 @@
 
 
 import { UtoCompiler } from "../compiler/UtoCompiler.js";
+import { ProgramState } from "./ProgramState.js";
 import { Formation } from "./Formation.js";
 import { Field } from './Field.js';
 import { Scheduler } from './Scheduler.js';
@@ -182,6 +183,7 @@ export class UtomataOrchestrator {
     this._frameEventListeners = new Map();
 
     this.compiler = new UtoCompiler();
+    this.programState = new ProgramState(this);
     // Rendering
     this.renderer = null;
     this.vuRenderer = null;
@@ -504,48 +506,34 @@ export class UtomataOrchestrator {
     this._lookupWarnings?.clear();
     const res = this.compiler.compileUtoProgram(fullSourceText || "", this);
 
-    if (!res.ok) {
+    const offset = defaults.length;
+
+    if (res.failed) {
       __profCompile?.end({
         applied: false,
         blocked: true,
         reason: "compiler-failed",
       });
-      return res;
+      this.programState.take(res, { offset, applied: false });
+      return this.programState.emit();
     }
 
     const updates = Array.isArray(res.updates) ? res.updates : [];
     const deletions = Array.isArray(res.deletions) ? res.deletions : [];
-    const applyPlan = this._buildCompileApplyPlan(res, { reason, set, refresh: isRefreshCompile });
-    const rejectedBlockSet = new Set(applyPlan.rejectedBlocks || []);
 
-    res.applyPlan = applyPlan;
-
-    if (!applyPlan.applyProgram) {
-      this._emitSystemEvent?.("program.compile", {
-        reason,
-        refresh: isRefreshCompile,
-        set,
-        applied: false,
-        blocked: true,
-        blockReason: applyPlan.reason,
-        errors: Array.isArray(res.errors) ? res.errors.length : 0,
-        updates: updates.length,
-        deletions: deletions.length,
-      });
-
-      __profCompile?.end({
-        applied: false,
-        blocked: true,
-        reason: applyPlan.reason,
-        updates: updates.length,
-        deletions: deletions.length,
-      });
-
-      return res;
-    }
-
-    const acceptedUpdates = updates.filter((upd) => this._compileChangeAccepted(applyPlan, upd, rejectedBlockSet));
-    const acceptedDeletions = deletions.filter((del) => this._compileChangeAccepted(applyPlan, del, rejectedBlockSet));
+    // Blocks are independent: a mistake in one holds back only that one, which the
+    // compiler already did (SourceRepair.js). Unknown functions and names don't hold
+    // back a block either: it is applied, and the GPU keeps its last good version.
+    // One that cannot be applied is reported, and doesn't stop the others.
+    const refused = new Map();
+    const attempt = (list, act) => {
+      for (const change of list) {
+        try { act(change); } catch (err) {
+          console.error(`[Utomata.compile] ${change.kind} ${change.name}:`, err);
+          refused.set(`${change.kind}:${change.name}`, err?.message || String(err));
+        }
+      }
+    };
 
     // Only used when compile(..., { set: true }) is requested.
     // Live coding compiles should leave set=false so existing field state survives.
@@ -554,7 +542,7 @@ export class UtomataOrchestrator {
     // ------------------------------------------------------------
     // Deletions
     // ------------------------------------------------------------
-    for (const del of acceptedDeletions) {
+    attempt(deletions, (del) => {
       switch (del.kind) {
         case "uniform":
           this.deleteUniform(del.name);
@@ -580,15 +568,13 @@ export class UtomataOrchestrator {
           console.warn("[Utomata.compile] Unknown deletion kind:", del);
           break;
       }
-    }
+    });
 
     // ------------------------------------------------------------
     // Updates
     // ------------------------------------------------------------
 
-    for (const upd of acceptedUpdates) {
-      const { kind, name, def } = upd;
-
+    attempt(updates, ({ kind, name, def }) => {
       switch (kind) {
         case "uniform":
           // Compiler already parsed value: def.value is vec3 or similar.
@@ -615,10 +601,10 @@ export class UtomataOrchestrator {
           break;
 
         default:
-          console.warn("[Utomata.compile] Unknown update kind:", upd);
+          console.warn("[Utomata.compile] Unknown update kind:", kind);
           break;
       }
-    }
+    });
 
     // The compile was applied to runtime, so the compiler may now advance its
     // diff baseline to this program. Blocked compiles return earlier (above)
@@ -711,100 +697,22 @@ export class UtomataOrchestrator {
       this._baselineReady = baseline;
     }
 
-    this._emitSystemEvent?.("program.compile", {
-      reason,
-      refresh: isRefreshCompile,
-      set,
-      applied: true,
-      blocked: false,
-      fieldsTouched: [...touchedFields],
-      updates: acceptedUpdates.length,
-      deletions: acceptedDeletions.length,
-      rejectedUpdates: updates.length - acceptedUpdates.length,
-      rejectedDeletions: deletions.length - acceptedDeletions.length,
-    });
-
     // [PROFILER] close compile-burst span
     __profCompile?.end({
       applied: true,
       blocked: false,
       fieldsTouched: touchedFields.size,
-      updates: acceptedUpdates.length,
-      deletions: acceptedDeletions.length,
-      rejectedUpdates: updates.length - acceptedUpdates.length,
-      rejectedDeletions: deletions.length - acceptedDeletions.length,
+      updates: updates.length,
+      deletions: deletions.length,
+      refused: refused.size,
     });
 
-    return res;
-  }
+    // Build now what the next step or drawing would, so that the state settles
+    // also while nothing runs.
+    this.whenCompiled().catch((err) => console.error("[Utomata.compile] build failed:", err));
 
-  _buildCompileApplyPlan(res, context = {}) {
-    const errors = Array.isArray(res?.errors) ? res.errors : [];
-    const structuralErrors = errors.filter((err) => this._isGlobalStructuralCompileError(err));
-
-    // This is the runtime mutation gate. The compiler may still return a rich
-    // partial result so a host can draw diagnostics, but the orchestrator
-    // should only mutate live GPU/runtime state when the source shape is safe.
-    //
-    // Current global requirement:
-    // - no text-parse syntax/macro errors that make block boundaries or
-    //   property statements unreliable.
-    //
-    // Only structural source errors gate; semantic errors (unknown
-    // function/identifier) deliberately do NOT. Utomata is live-coded, so a bad
-    // symbol surfaces a diagnostic but the block still applies and degrades
-    // gracefully at the backend (last-good kernel / emit-zero / #default).
-    // Per-block gating is intentionally not pursued — the plumbing exists
-    // (`rejectedBlocks` keyed `${kind}:${name}`, honored by _compileChangeAccepted)
-    // but is left unused on purpose; turning it on would mean rejecting a block
-    // before it reaches the backend, which conflicts with graceful degradation
-    // and would only make sense as part of a full error-pipeline overhaul.
-    if (structuralErrors.length) {
-      return {
-        applyProgram: false,
-        reason: "structural-source-errors",
-        context,
-        globalErrors: structuralErrors,
-        rejectedBlocks: [],
-      };
-    }
-
-    return {
-      applyProgram: true,
-      reason: "accepted",
-      context,
-      globalErrors: [],
-      rejectedBlocks: [],
-    };
-  }
-
-  _isGlobalStructuralCompileError(err) {
-    if (!err) return false;
-    if (err.severity === "fatal") return true;
-
-    // Parse-stage syntax errors are produced by the compiler's text model
-    // parser before AST/backend work. They mean the authored program shape may
-    // be partial: missing braces, missing semicolons, broken trigger parens,
-    // missing property assignment operators, and related block-boundary issues.
-    if (err.kind === "syntax" && err.stage === "parse") return true;
-
-    // Macro expansion happens before the text model exists. A macro error can
-    // make the expanded source disagree with the visible source, so it is not
-    // safe to apply runtime mutations from that compile.
-    if (err.kind === "macro") return true;
-
-    return false;
-  }
-
-  _compileChangeAccepted(applyPlan, change, rejectedBlockSet = null) {
-    if (!applyPlan?.applyProgram) return false;
-    if (!rejectedBlockSet || typeof rejectedBlockSet.has !== "function") return true;
-
-    const kind = change?.kind;
-    const name = change?.name;
-    if (!kind || name == null) return true;
-
-    return !rejectedBlockSet.has(`${kind}:${name}`);
+    this.programState.take(res, { offset, applied: true, refused });
+    return this.programState.emit();
   }
 
   /**
@@ -822,16 +730,9 @@ export class UtomataOrchestrator {
    *
    * @param {{ source?: string }} [opts] source override; defaults to the last
    *        authored source seen by compile().
-   * @returns {{ ok:boolean, fromScratch:true, errors:number,
-   *             durationMs:number, result:object }}
+   * @returns {object} the state of the program, as compile() does
    */
   globalRecompile({ source } = {}) {
-    const now = () =>
-      (typeof performance !== "undefined" && typeof performance.now === "function")
-        ? performance.now()
-        : Date.now();
-    const startedAt = now();
-
     // Tolerate a stray non-string arg (e.g. an old `setAll` boolean) rather than
     // trying to compile it: fall back to the retained source.
     const src = typeof source === "string" ? source : (this._lastUserSource ?? "");
@@ -844,19 +745,7 @@ export class UtomataOrchestrator {
 
     this.scheduler?.markFieldOrderDirty?.();
 
-    const summary = {
-      ok: !!result?.ok,
-      fromScratch: true,
-      errors: Array.isArray(result?.errors) ? result.errors.length : 0,
-      durationMs: now() - startedAt,
-      result,
-    };
-
-    this._emitSystemEvent?.("program.globalRecompile", summary, {
-      source: "Utomata.globalRecompile",
-    });
-
-    return summary;
+    return result;
   }
 
 

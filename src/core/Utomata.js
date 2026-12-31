@@ -245,12 +245,23 @@ export class Utomata {
    *
    * @param {string} sourceText - DSL source. Empty string clears user-declared assets.
    * @param {{ reason?: string, set?: boolean }} [options]
-   * @returns {object} compile result `{ ok, errors?, textModel?, updates?, deletions? }`.
-   * @emits program.compile
+   * @returns {object} the state of the program, see getProgramState()
+   * @emits program.state
    * @emits field.created / field.updated / field.removed (per touched field)
    */
   compile(sourceText, options = {}) {
     return this._core.compile(sourceText, options);
+  }
+
+  /**
+   * How every block of the program is doing now: what version of it runs, and
+   * what there is to know about it. Plain data, see "The state of the program"
+   * in docs/API.md. Also what compile() and whenCompiled() return, and the
+   * payload of the `program.state` event.
+   * @returns {{ version: number, settled: boolean, blocks: object[], removed: string[], messages: object[] }}
+   */
+  getProgramState() {
+    return this._core.programState.read();
   }
 
   /**
@@ -263,7 +274,7 @@ export class Utomata {
    *
    * @param {string} [source] source override; defaults to the last source
    *        passed to compile().
-   * @returns {{ ok:boolean, fromScratch:true, errors:number, durationMs:number, result:object }}
+   * @returns {object} the state of the program, as compile() does
    */
   globalRecompile(source) {
     return this._core.globalRecompile(
@@ -795,10 +806,12 @@ export class Utomata {
    * Resolves when the program last compiled is live: everything is built, and
    * after compile(…, { set: true }) every field holds its first values, so it
    * can be read.
+   * @returns {Promise<object>} the state of the program, with what the GPU said
    */
   async whenCompiled() {
     await this._core.whenCompiled();
     while (this._core.isBaselinePending()) await this._core.whenBaselineReady();
+    return this.getProgramState();
   }
 
   /**
@@ -945,7 +958,7 @@ export class Utomata {
   /**
    * Subscribe to a system event by exact name. Returns an unsubscribe function.
    *
-   * Common names: `program.compile`, `compile.result`, `field.compile.result`,
+   * Common names: `program.state`, `compile.result`, `field.compile.result`,
    * `field.created`/`updated`/`removed`, `formation.*`, `viewport.*`,
    * `wgsl.diagnostic`, `gpu.diagnostic`, `gpu.uncapturedError`,
    * `system.stats`, `system.report`, `system.changed`,

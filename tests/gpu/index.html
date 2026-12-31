@@ -63,6 +63,9 @@ const SUITES = {
    passes: () => import("./suites/passes.js"),
    "trigger-model": () => import("./suites/trigger-model.js"),
    "whole-numbers": () => import("./suites/whole-numbers.js"),
+   edges: () => import("./suites/edges.js"),
+   repeats: () => import("./suites/repeats.js"),
+   "program-state": () => import("./suites/program-state.js"),
 };
 
 const params = new URLSearchParams(location.search);

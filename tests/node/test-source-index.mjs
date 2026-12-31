@@ -172,17 +172,10 @@ assert.equal(incompleteBlockIndex.getBlock("field", "A").structuralErrors[0].cod
 assert.equal(incompleteBlockIndex.getBlock("field", "B").structuralStatus, "complete");
 
 const incompleteBlockCompile = new UtoCompiler().compileUtoProgram(incompleteBlockSource, null);
-assert.equal(incompleteBlockCompile.textModel.fields.A.structuralStatus, "incomplete");
-assert.equal(incompleteBlockCompile.textModel.fields.A.structurallySound, false);
-assert.equal(incompleteBlockCompile.textModel.fields.A.sourceBlockId, "field:A_0");
-assert.equal(incompleteBlockCompile.textModel.fields.B.structuralStatus, "complete");
-assert.equal(incompleteBlockCompile.compiledProgram.fields.A.structuralStatus, "incomplete");
-assert.equal(incompleteBlockCompile.compiledProgram.fields.B.structuralStatus, "complete");
-const incompleteAUpdate = incompleteBlockCompile.updates.find((update) =>
-  update.kind === "field" && update.name === "A"
-);
-assert.equal(incompleteAUpdate.def.structuralStatus, "incomplete");
-assert.equal(incompleteAUpdate.def.structurallySound, false);
+// #A waits for its brace, #B doesn't.
+assert.deepEqual(Object.keys(incompleteBlockCompile.compiledProgram.fields), ["B"]);
+assert.deepEqual(incompleteBlockCompile.updates.map((update) => update.name), ["B"]);
+assert.ok(incompleteBlockCompile.errors.length && incompleteBlockCompile.errors.every((error) => error.name === "A"));
 
 // --- several definitions on one line ----------------------------------------
 {

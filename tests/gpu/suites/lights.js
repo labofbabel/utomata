@@ -10,7 +10,7 @@
 // up, pair with their directions, and take expressions like any property.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "Lights: sums, pairs, expressions, mistakes";
 
@@ -81,7 +81,7 @@ export default async function lights(report) {
    const picture = async (source) => {
       const u = new Utomata({ device });
       await u.init();
-      const { errors: found } = u.compile(source, { set: true });
+      const found = problems(u.compile(source, { set: true }));
       if (found.length) report.check(false, "compiles", found[0].message);
       await u.whenCompiled();
       await u.runBatch({ ticks: TICKS });
@@ -130,14 +130,14 @@ export default async function lights(report) {
    for (const [props, code] of MISTAKES) {
       const u = new Utomata({ device });
       await u.init();
-      const codes = u.compile(`~s { dim = (4, 4); }\n^cam { ${props} }`, { set: true }).errors.map((e) => e.code);
+      const codes = problems(u.compile(`~s { dim = (4, 4); }\n^cam { ${props} }`, { set: true })).map((e) => e.code);
       check(`${props} is an error`, codes.length === 1 && codes[0] === code, codes.join() || "none");
       u.destroy();
    }
    {
       const u = new Utomata({ device });
       await u.init();
-      const codes = u.compile("#A { run = arr(1, 1); }\n~s { color = arr(1, 1); }").errors.map((e) => e.code);
+      const codes = problems(u.compile("#A { run = arr(1, 1); }\n~s { color = arr(1, 1); }")).map((e) => e.code);
       check("arr() in a field or a formation is an error", codes.join() === "MISPLACED_ARR,MISPLACED_ARR", codes.join() || "none");
       u.destroy();
    }

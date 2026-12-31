@@ -21,6 +21,8 @@
 //      fully expanded body text (no &NAME survive).
 // -----------------------------------------------------------------------------
 
+import { withoutComments } from "./SourceRepair.js";
+
 const MACRO_DEF_RE = /&([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]*);/g;
 
 // Characters a program may have once its macros are pasted in. More would take
@@ -75,7 +77,7 @@ export class UtoMacroPreprocessor {
         }
 
         const value = block.properties?.find((prop) => prop.propName === "value");
-        macroBodies[block.name] = src.slice(value?.from ?? block.from, value?.to ?? block.to).trim();
+        macroBodies[block.name] = withoutComments(src.slice(value?.from ?? block.from, value?.to ?? block.to)).trim();
         macroDefStart[block.name] = block.from;
       }
     } else {
@@ -205,6 +207,8 @@ export class UtoMacroPreprocessor {
     while (i < len) {
       // Skip macro definition ranges entirely
       if (currentDef && i === currentDef.start) {
+        out += "\n";   // what follows on the same line stays the start of a block
+        indexMap.push(i);
         i = currentDef.end;
         defIdx++;
         currentDef = defRanges[defIdx] || null;

@@ -11,7 +11,7 @@
 // every tick both must hold the same values and steps, however the clock runs.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "Triggers against a model: random programs";
 
@@ -170,7 +170,7 @@ export default async function triggerModel(report) {
       for (const [way, go] of ways) {
          const u = new Utomata({ device, ...(way.startsWith("a clock") ? { clock: "manual" } : {}) });
          await u.init();
-         const found = u.compile(source, { set: true }).errors;
+         const found = problems(u.compile(source, { set: true }));
          await u.whenCompiled();
          u.setOutput("read", { format: "RAW", onData() {} });
          await go(u);

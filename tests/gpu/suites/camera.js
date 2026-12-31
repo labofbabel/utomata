@@ -10,7 +10,7 @@
 // it, ^cam.position: moved by numbers, by code and by hand.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice, runSketch, near, fmt } from "../harness.js";
+import { gpuDevice, runSketch, near, fmt, problems } from "../harness.js";
 
 export const title = "Reading the camera: ^cam.position";
 
@@ -183,13 +183,13 @@ export default async function camera(report) {
       ["^cam.light", "has no .light"],
    ]) {
       const u = await engine(`#B { run = ${expr}; } ${CAM}`);
-      const got = u.result.errors.map((e) => e.message);
+      const got = problems(u.result).map((e) => e.message);
       check(`an error: ${expr}`, got.length === 1 && got[0].includes(message), got.join(" | "));
       u.destroy();
    }
    {
       const u = await engine(`${CAM} ^b { position = ^cam.position; }`);
-      check("an error: a viewport that reads a viewport", u.result.errors.length === 1, u.result.errors.map((e) => e.message).join(" | "));
+      check("an error: a viewport that reads a viewport", problems(u.result).length === 1, problems(u.result).map((e) => e.message).join(" | "));
       u.destroy();
    }
 

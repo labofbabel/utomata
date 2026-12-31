@@ -25,6 +25,16 @@ anything that can change how an existing sketch looks. Newest first.
   of a calculation. Most sketches give the same values to the bit. A chaotic one
   can take another path after many steps.
 
+**JavaScript API**
+
+- `compile()` returns the state of the program (see New) in place of `{ ok, error,
+  errors, … }`. There is no `ok`: it was true with errors in the list. For the old list,
+  take the `messages` of the result and of its `blocks`. Their `from` and `to` count
+  from the start of your source now, not from defaults that the engine puts before it.
+- The events `program.compile` and `program.globalRecompile` are gone: use
+  `program.state`. `globalRecompile()` returns the same as `compile()`.
+- A change is built at once, also while the simulation is paused, so its errors show.
+
 **New**
 
 - `i_position = arr(a, b)` stretches an instance from one point to another, such as
@@ -39,12 +49,28 @@ anything that can change how an existing sketch looks. Newest first.
 - Several passes within one step. `step(#A); step(#B);` runs one after the other,
   and `#B` reads the new `#A`, so a chain of fields has no lag. `step(#A, 20)`
   makes 20 steps, up to 1000. Each counts in `#A.step`, and sees viewports as they are by then.
-- `compile()` returns `sizes`: how long each block is, as written and with its macros
-  pasted in. A block of over a million characters gives a warning, and a program of
-  over 10 million is an error. It used to hang.
+- The state of the program: what version of each block runs (`current`, `compiling`,
+  `previous` or `none`), whether the last edit changed it, and its errors, warnings
+  and notes, with line and column. `compile()` returns it, `whenCompiled()` resolves
+  with it once the GPU is done, `getProgramState()` gives it at any time, and the
+  `program.state` event brings it when something changed.
+- Macros that hold others many times: a block of over a million characters has a
+  note, and a program of over 10 million is an error. It used to hang.
 
 **Fixed**
 
+- A mistake holds back only its own block. A missing `;` or `}`, or a mistake in a
+  macro, used to hold back every change in the program until it was fixed.
+- A block stays while its first line is being edited: without its `#` or its `{` it
+  used to be deleted, and a field lost its cells and its steps. Now it runs on until
+  its text is gone or its name is another. Text outside of a block has a warning.
+- Definitions on one line, such as `$g = 1; $h = 2;`, no longer disappear while the
+  one before them is edited.
+- A missing `;` between two properties is reported as that, at its place.
+- A trigger no longer fires again because something else was edited, when its
+  condition was already true.
+- A half typed rule in a trigger, such as `run(#A, mlt(#A, ))`, no longer makes
+  `compile()` throw.
 - `pick()` takes thousands of choices. From about 250 on, the field was rejected.
 - `dom_phs`, `dom_idx`, `dom_del`, `wrp` and `fof` in an I32 field work with
   `step` and in coordinates. The field used to be rejected.

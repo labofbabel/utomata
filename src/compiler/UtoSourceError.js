@@ -58,6 +58,10 @@ export class UtoSourceError {
     return new UtoSourceError({ ...opts, kind: "warning", severity: "warning" });
   }
 
+  static note(opts = {}) {
+    return new UtoSourceError({ ...opts, kind: "note", severity: "note" });
+  }
+
   static internal(opts = {}) {
     return new UtoSourceError({ ...opts, kind: "internal", severity: opts.severity || "fatal" });
   }

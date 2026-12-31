@@ -60,8 +60,8 @@ export async function runSketch(source, { ticks = 3, read = [], until = null, se
    });
 
    const result = u.compile(source, { set: true });
-   if (result && result.ok === false) {
-      throw new Error(`compile failed: ${JSON.stringify(result.error ?? result).slice(0, 600)}`);
+   if (result.messages.some((m) => m.severity === "error")) {
+      throw new Error(`compile failed: ${JSON.stringify(result.messages).slice(0, 600)}`);
    }
    await u.whenCompiled();
    if (ticks > 0) await u.runBatch({ ticks });
@@ -88,7 +88,7 @@ export async function runSketch(source, { ticks = 3, read = [], until = null, se
    return { fields, wgsl: Object.fromEntries(emitted), rejected };
 }
 
-async function readWhole(u, name) {
+export async function readWhole(u, name) {
    const key = `__read_${name}`;
    u.setOutput(key, { format: "RAW", onData: () => {} });
    const got = await u.emit(key, `#${name}`, {});
@@ -122,3 +122,7 @@ export function createReport(onResult = () => {}) {
 
 export const near = (a, b, eps = 1e-4) => Math.abs(a - b) <= eps;
 export const fmt = (v) => (Array.isArray(v) ? v.map((n) => +n.toFixed(4)).join(", ") : String(v));
+
+/** The errors and warnings of a program, from what compile() returns. */
+export const problems = (state) => [...state.messages, ...state.blocks.flatMap((b) => b.messages)]
+   .filter((m) => m.severity !== "note");

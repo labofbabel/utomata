@@ -10,7 +10,7 @@
 // are several passes within one tick, however the clock runs.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "step() in place: passes within a tick";
 
@@ -94,7 +94,7 @@ export default async function passes(report) {
    const engine = async (source, options = {}) => {
       const u = new Utomata({ device, ...options });
       await u.init();
-      const found = u.compile(source, { set: true }).errors;
+      const found = problems(u.compile(source, { set: true }));
       if (found.length) check("compiles", false, found[0].message);
       await u.whenCompiled();
       u.setOutput("read", { format: "RAW", onData() {} });

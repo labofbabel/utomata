@@ -16,7 +16,7 @@
 
 import { createReport } from "./harness.js";
 
-const ALL = ["reducers", "bounds", "reducers-3d", "formations", "lattice", "pick", "lift", "random", "int", "textures", "live", "viewports", "control", "maps", "streams", "expressions", "camera", "triggers", "lights", "steps", "passes", "trigger-model", "whole-numbers"];
+const ALL = ["reducers", "bounds", "reducers-3d", "formations", "lattice", "pick", "lift", "random", "int", "textures", "live", "viewports", "control", "maps", "streams", "expressions", "camera", "triggers", "lights", "steps", "passes", "trigger-model", "whole-numbers", "edges", "repeats", "program-state"];
 const names = Deno.args.length ? Deno.args : ALL;
 
 const report = createReport((r) => {

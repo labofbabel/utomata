@@ -11,7 +11,7 @@
 // two points, worked out here, and with the same instance placed by hand.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice, runSketch } from "../harness.js";
+import { gpuDevice, runSketch, problems } from "../harness.js";
 
 export const title = "Edges: i_position = arr(a, b)";
 
@@ -145,7 +145,7 @@ export default async function edges({ check }) {
    {
       const u = new Utomata({ device: await gpuDevice() });
       await u.init();
-      const codes = (text) => u.compile(text).errors.map((e) => e.code).join() || "none";
+      const codes = (text) => problems(u.compile(text)).map((e) => e.code).join() || "none";
       for (const [text, want] of [
          ["~e { i_position = arr(1); }", "WRONG_ARGUMENT_COUNT"],
          ["~e { i_position = arr(0, 1, 2); }", "WRONG_ARGUMENT_COUNT"],

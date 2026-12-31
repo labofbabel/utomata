@@ -93,7 +93,7 @@ const compile = (text) => new UtoCompiler().compileUtoProgram(text, null);
 // A large block is a warning, one beyond all limits an error; neither takes long.
 {
    const large = compile(doubling(16));
-   assert.deepEqual(large.errors.map((e) => [e.code, e.severity, e.name]), [["LARGE_BLOCK", "warning", "a"]]);
+   assert.deepEqual(large.errors.map((e) => [e.code, e.severity, e.name]), [["LARGE_BLOCK", "note", "a"]]);
    const start = performance.now();
    for (const n of [24, 60]) {
       const { errors, sizes } = compile(doubling(n));

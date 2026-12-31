@@ -10,7 +10,7 @@
 // colour: ^cam.depth, ^cam.normal, and the cells around.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice } from "../harness.js";
+import { gpuDevice, problems } from "../harness.js";
 
 export const title = "Viewport depth and normals";
 
@@ -36,7 +36,7 @@ export default async function maps(report) {
       u.setOutput("read", { format: "RAW", onData() {} });
       const run = async (text) => {
          const r = u.compile(text, { set: true });
-         if (r.errors?.length) throw new Error(r.errors.map((e) => e.message ?? e).join("; "));
+         if (problems(r).length) throw new Error(problems(r).map((e) => e.message ?? e).join("; "));
          await u.whenCompiled();
          await u.runBatch({ ticks: 2 });
       };
@@ -170,7 +170,7 @@ ${field("SUM", `#D.MAX[(-1, -1), (1, 1)]{ ${DEPTH} }`)}\n&d = ${DEPTH};\n${field
          ["^cam.w", "^cam.depth"], ["^cam.xw", "^cam.depth"], ["^cam.a", "^cam.depth"], ["^cam(1, 0).depth", "^cam.depth(…)"],
          ["^cam(1, 0, 0)", "at most two"], ["^cam.xg", "no .xg"], ["^cam.dept", "no .dept"],
       ]) {
-         const message = (u.compile(`${FRONT}\n#A { run = ${run}; }`).errors ?? []).map((e) => e.message).join();
+         const message = problems(u.compile(`${FRONT}\n#A { run = ${run}; }`)).map((e) => e.message).join();
          check(`${run} is an error that helps`, message.includes(says), message);
       }
       u.destroy();

@@ -151,6 +151,7 @@ export class FieldKernel {
       .finally(() => {
         this._compilePromise = null;
         this._inFlightKernelKey = null;
+        field.utomata?.programState?.buildEnded();
 
         // [PROFILER] close full cycle. Status reflects what _markKernel* set.
         const status =

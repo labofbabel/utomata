@@ -10,7 +10,7 @@
 // 0 while nothing feeds it, and at whatever size its source has.
 
 import { Utomata } from "../../../src/index.js";
-import { gpuDevice, near } from "../harness.js";
+import { gpuDevice, near, problems } from "../harness.js";
 
 export const title = "input streams";
 
@@ -31,7 +31,7 @@ export default async function streamsSuite({ check }) {
       check(got.length === want.length && got.every((v, i) => near(v, want[i])), what, got.join(", "));
    };
    const sketch = async (source) => {
-      const { errors } = u.compile(source, { set: true });
+      const errors = problems(u.compile(source, { set: true }));
       await u.whenCompiled();
       await u.runBatch({ ticks: 2 });
       return errors.map((e) => `${e.code} ${e.message}`);
@@ -100,7 +100,7 @@ export default async function streamsSuite({ check }) {
    await expect("0 again once it is gone", "A", [0, 0, 0, 0]);
 
    // The clock is not a stream's, and a viewport has no cell of its own.
-   const errors = async (source) => (u.compile(source).errors ?? []).map((e) => e.message).join();
+   const errors = async (source) => problems(u.compile(source)).map((e) => e.message).join();
    check(/<mic> has no step/.test(await errors(`#A { run = <mic>.step; }`)), "no step");
    check(/give <mic> the cell to read, e.g. <mic>\[0, 0\]/.test(await errors("^v { background = <mic>; } ~s { color = 1; }")), "a viewport names the cell");
 

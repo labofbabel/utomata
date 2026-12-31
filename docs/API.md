@@ -83,14 +83,56 @@ u.start();                         // run the simulation and the render loop
 
 `compile()` is incremental: a recompile keeps running fields running and only
 rebuilds what changed. Without `{ set: true }`, fields keep their state, which
-is what live coding wants. Compile problems are reported, never thrown: see
-`compile.result` and `wgsl.diagnostic` under [Events](#events). A block with an
-error keeps its last good version running.
+is what live coding wants. Problems are reported, never thrown, and a block with
+an error keeps its last good version running.
 
-The result has `sizes`, the length of each block in characters: `written` in the
-source, and `pasted` with all its macros in place. A macro that holds others
-several times grows fast. From a million characters there is a warning, and a
-program of more than 10 million is an error.
+### The state of the program
+
+A program does not run or fail as a whole: each block has its own state.
+`compile()` returns them at once. `await whenCompiled()` returns them when the GPU
+is done too, and the `program.state` event brings them whenever something changed.
+
+```js
+u.onSystemEvent("program.state", ({ blocks }) => {
+  for (const { id, state, messages } of blocks) {
+    if (state === "previous") console.log(id, "still runs its last good version");
+    for (const m of messages) console.log(`${m.severity}, line ${m.line}: ${m.message}`);
+  }
+});
+```
+
+| | |
+|---|---|
+| `blocks` | the blocks in the source, in order: see below |
+| `removed` | ids of the blocks that the last `compile()` took out |
+| `messages` | what belongs to no block, such as text outside of them |
+| `settled` | false while a block is `compiling`: another event follows |
+| `version` | counts the calls of `compile()` |
+
+Each block:
+
+| | |
+|---|---|
+| `id`, `kind`, `name` | `"#cells"`, `"field"`, `"cells"` |
+| `state` | `current`: the latest version runs. `compiling`: the GPU is still working on it. `previous`: an older version runs. `none`: no version of it runs |
+| `change` | what the last `compile()` found: `added`, `changed`, `removed` or `null`. Comments and layout don't count |
+| `messages` | `{ severity, message, code?, property?, block, from, to, line, column, detail? }` |
+| `from`, `to`, `line`, `column` | where it is in the source you gave. Lines and columns start at 1 |
+| `size` | its length in characters, `written` and `pasted`, with all its macros in place |
+
+The severity of a message is `error` (something is not as written), `warning` (it
+runs, but not as you may expect) or `note` (worth knowing). It doesn't say what
+runs, `state` does: a block with an unknown property is `current` and runs without
+it. When the GPU refuses a block, `detail` has its own words.
+
+Blocks are independent. A mistake in one, such as a missing `;` or `}`, holds back
+only that one: it is `previous` until it is fixed, and changes to the others are
+applied. While something is left of a block whose first line is damaged, as in
+`cells { … }` without the `#`, it runs on with a note, and what is left has a
+warning. It goes when all of its text is gone, or when its name is changed.
+
+A macro that holds others several times grows fast. From a million characters a
+block has a note, and a program of more than 10 million is an error.
 
 For offline work, `runBatch({ ticks })` advances the simulation as fast as
 possible with no rendering, and resolves when done. DSL `emit()`, `flush()`,
@@ -179,8 +221,9 @@ Methods marked † are mostly called by `compile()`; hosts rarely need them.
 
 | Method | |
 |---|---|
-| `compile(source, { set })` | compile DSL source and apply the diff |
-| `whenCompiled()` | await the program last compiled: everything is built, and set with `{ set: true }`, so it can be read |
+| `compile(source, { set })` | compile DSL source and apply the diff. Returns [the state of the program](#the-state-of-the-program) |
+| `whenCompiled()` | await the program last compiled: everything is built, and set with `{ set: true }`, so it can be read. Resolves with the state of the program |
+| `getProgramState()` | the state of the program now |
 | `globalRecompile(source?)` | rebuild everything from scratch, as if the source were pasted fresh |
 | `play()` / `pause()` / `toggle()` | the simulation only; rendering continues |
 | `halt(reason)` / `resume(reason)` | supervisory stop; also DSL `halt()` |
@@ -451,7 +494,7 @@ patchProgram(source, {
 ## Events
 
 ```js
-const off = u.onSystemEvent("compile.result", (payload, ctx) => { … });
+const off = u.onSystemEvent("program.state", (payload, ctx) => { … });
 off();   // unsubscribe
 ```
 
@@ -471,15 +514,14 @@ to the host.
 
 | Event | Payload | Notes |
 |---|---|---|
-| `program.compile` | `{ reason, refresh, set, fieldsTouched, updates, deletions }` | once per `compile()` |
+| `program.state` | [the state of the program](#the-state-of-the-program) | with every `compile()`, and when the state of a block changes after it |
 | `field.compile.result` | `{ field, status, mode, stateDom, scale, diagnostics, code }` | `status`: `accepted`, `accepted-with-warnings`, `rejected`, `superseded`. Not repeated for an identical result |
-| `compile.result` | `{ kind: "field", target, status, … }` | the same, for one subscription across all fields |
+| `compile.result` | `{ kind: "field", target, status, … }` | the same, for one subscription across all fields. These three are about shaders, with their `code`; for what runs use `program.state` |
 | `formation.compile.result` | `{ formation, status, type, … }` | the formation counterpart |
 | `field.created` / `.updated` / `.removed` | `{ kind, name, fields, stats, field }` | followed by `fields.changed` and `system.stats` |
 | `formation.*`, `viewport.*` | the same shape | with `formations.changed` / `viewports.changed` |
 | `field.set.error` | `{ field, message, stack }` | a field's `set` failed during `compile(…, { set: true })` |
 | `system.stats` | `{ fields, formations, viewports, triggers }` | after every structural change |
-| `program.globalRecompile` | `{ ok, fromScratch, errors, durationMs, result }` | after `globalRecompile()` |
 | `stream.set` / `.updated` / `.removed` | `{ name, kind? }` | a live input was added, changed or removed |
 | `stream.data` | `{ name, dims }` | new data was written to an input |
 | `stream.source` | `{ name, live }` | an input's media source was attached or detached |

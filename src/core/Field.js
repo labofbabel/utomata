@@ -708,13 +708,14 @@ export class Field {
     const wasDemoted = this.store !== this._requestedStore;
     this.store = effective;
 
+    const message = `Field "${this.name}" asks for store = ${this._requestedStore} but uses F32: ${reason}.`;
+    (this.configWarnings ??= {}).store = demotedNow ? message : null;
     if (demotedNow && !wasDemoted) {
       this._emitDiagnosticOnce({
         kind: "utomata-config",
         severity: "warning",
         phase: "storeContainment",
-        message:
-          `Field "${this.name}" asks for store = ${this._requestedStore} but uses F32: ${reason}.`,
+        message,
       }, { consoleMirror: true });
     }
   }
@@ -744,14 +745,14 @@ export class Field {
     const wasDemoted = this.mode !== this._requestedMode;
     this.mode = effective;
 
+    const message = `Field "${this.name}" asks for mode = I32 but runs as F32: ${reasons.join("; ")}.`;
+    (this.configWarnings ??= {}).mode = demotedNow ? message : null;
     if (demotedNow && !wasDemoted) {
       this._emitDiagnosticOnce({
         kind: "utomata-config",
         severity: "warning",
         phase: "intModeContainment",
-        message:
-          `Field "${this.name}" asks for mode = I32 but runs as F32: ` +
-          `${reasons.join("; ")}.`,
+        message,
       }, { consoleMirror: true });
     }
   }

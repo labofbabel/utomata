@@ -378,7 +378,7 @@ class UtoSourceIndexBuilder {
       let i = lineStart;
       while (i < lineEnd) {
         const ch = this.source[i];
-        if (ch !== " " && ch !== "\t" && ch !== "\r") break;
+        if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== ";") break;
         i++;
       }
 
