@@ -40,7 +40,7 @@ const CASES = [
       "#A { dim = (4, 2); value_domain = REAL; run = abs(LATT[mlt((idx(C).x, idx(C).y, 0), 1.7)]{ R }); }"),
    same("idx numbers the instances", "type = INSTANCE; dim = (4, 2);", "color = div(idx(C), 5);", "color = #A;",
       "#A { dim = (4, 2); run = div(idx(C), 5); }"),
-   same("pos places the instances", "type = INSTANCE; dim = (4, 2);", "i_position = pos(idx(C));", "i_position = C;"),
+   same("xdi places the instances", "type = INSTANCE; dim = (4, 2);", "i_position = xdi(idx(C));", "i_position = C;"),
 ];
 
 // The background is (0, 0, 1); a formation counts as drawn when it covers any of it.

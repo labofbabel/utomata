@@ -36,7 +36,7 @@ export default async function triggers(report) {
       await u.init();
       u.compile(source, { set: true });
       await u.whenCompiled();
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       return u;
    };
    const read = async (u, name) => [await u.emit("read", `#${name}`, {})].flat()[0].values[0];
@@ -184,7 +184,7 @@ ${["A", "N", "M", "Q", "E"].map(history).join("")}
       const u = await engine(`#A { dim = (1, 1); value_domain = REAL; set = (-1); run = add(#A[0, 0], 1); }
 @w(#A[0, 0].x > 4.5) { emit(#A, k); set(#A); emit(#A, k); }`);
       const got = [];
-      u.setOutput("k", { format: "RAW", onData: (p) => { got.push(p.values[0]); } });
+      u.setOutput("k", { format: "BIN", onData: (p) => { got.push(p.values[0]); } });
       await u.runBatch({ ticks: 10 });
       check("emit, set, emit reads before and after", got.join() === "5,-1", got.join());
       u.destroy();

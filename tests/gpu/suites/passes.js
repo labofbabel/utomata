@@ -97,7 +97,7 @@ export default async function passes(report) {
       const found = problems(u.compile(source, { set: true }));
       if (found.length) check("compiles", false, found[0].message);
       await u.whenCompiled();
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       return u;
    };
    const cell = async (u, name, at = 0) => [...[await u.emit("read", `#${name}`, {})].flat()[0].values.slice(4 * at, 4 * at + 3)];

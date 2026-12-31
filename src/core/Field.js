@@ -280,14 +280,15 @@ export class Field {
     // The supersession check in FieldKernel catches this only if the kernelKey
     // actually changed; size IS in the kernelKey, so we're fine.
     if (sizeChanged || modeChanged || storeChanged) {
-      if (modeChanged || storeChanged) {
+      const depthChanged = sizeIs3D(oldSize) !== this._is3D();
+      if (modeChanged || storeChanged || depthChanged) {
         // The last-good pipeline declares the OLD texture format (sample
-        // type for mode, storage format for store); dispatching it against
+        // type for mode, storage format for store, 2D or 3D); dispatching it against
         // the textures reallocated below is a WebGPU validation error.
         // Pause dispatch until the new candidate commits. (Also covers
         // INT->FLOAT and store containment demotions.)
         this._kernel.dropIncompatiblePipeline(
-          modeChanged ? "mode changed" : "store changed"
+          modeChanged ? "mode changed" : storeChanged ? "store changed" : "2D/3D changed"
         );
       }
       this._runtime._destroyTextures();

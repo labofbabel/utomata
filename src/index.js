@@ -36,3 +36,7 @@ export { encode as encodeSketch, decode as decodeSketch } from "./core/UtoBlobCo
 
 // A program as JSON, and edits that keep the source's comments and layout.
 export { toJSON as programToJSON, fromJSON as programFromJSON, patch as patchProgram } from "./core/UtoJSON.js";
+
+// A field as a file, and back: encodeField(frame) → bytes, decodeFields(bytes) →
+// frames. An output of format BIN writes such a file, setStreamData reads one.
+export { encodeField, decodeFields } from "./core/FieldFile.js";

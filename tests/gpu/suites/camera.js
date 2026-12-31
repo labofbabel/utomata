@@ -34,7 +34,7 @@ export default async function camera(report) {
       return Object.assign(u, { result });
    };
    const cell = async (u, name = "B") => {
-      u.setOutput("cell", { format: "RAW", onData: () => {} });
+      u.setOutput("cell", { format: "BIN", onData: () => {} });
       const got = await u.emit("cell", `#${name}`, {});
       return [...(Array.isArray(got) ? got[0] : got).values.slice(0, 3)];
    };

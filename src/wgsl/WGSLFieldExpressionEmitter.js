@@ -609,7 +609,8 @@ export class WGSLFieldExpressionEmitter {
       if (prop === "dim") {
          if (streamNameOf(target) !== null) {   // a camera has its size only once it is on
             const size = `textureDimensions(${target}Tex)`;
-            return this._applyVec3Swizzle(this._emitCounter(`vec3<f32>(vec2<f32>(${size}), 1.0)`, role), node.swizzle);
+            const is3D = this.dependencyPolicy(target).dimensionality === "3d";
+            return this._applyVec3Swizzle(this._emitCounter(is3D ? `vec3<f32>(${size})` : `vec3<f32>(vec2<f32>(${size}), 1.0)`, role), node.swizzle);
          }
          if (!isSelf) {
             const dim = this.program.dependencyDims?.[target] || [0, 0, 0];
@@ -653,7 +654,7 @@ export class WGSLFieldExpressionEmitter {
    _emitCall(node, role) {
       const fn = node.name;
 
-      if (fn === "idx" || fn === "pos") return this._emitGridCall(node, role);
+      if (fn === "idx" || fn === "xdi") return this._emitGridCall(node, role);
 
       const intValue = role === EXPR_ROLE.VALUE && this.profile.isInt;
 
@@ -697,10 +698,10 @@ export class WGSLFieldExpressionEmitter {
 
    /**
     * idx(a): the cell of this field a coordinate falls in, per axis, in
-    * whole steps from 0 (floor(unit · dim)). pos(a): the centre of cell a, in
+    * whole steps from 0 (floor(unit · dim)). xdi(a): the centre of cell a, in
     * this field's coordDom ((a + 0.5) / dim). Inverse of each other on cell
     * centres. A one-cell axis (z of a flat field) is index 0 at the layer
-    * centre, so pos(idx(C)) == C everywhere. A second argument is the dim to
+    * centre, so xdi(idx(C)) == C everywhere. A second argument is the dim to
     * count by, such as #A.dim. Computed in f32 (indices are exact well past
     * any texture size), then crossed into the value space.
     */

@@ -27,13 +27,20 @@
 //
 // The texture format/usage are chosen per kind. `version` bumps on every
 // (re)allocation or upload so bind-group caches downstream can invalidate.
+//   FIELD  — a saved field (FieldFile.js). setData(bytes | frame | lists) uploads it
+//            as it was stored. It is read as that field is: its type, size and domains.
 // ---------------------------------------------------------------------------
+
+import { FIELD_TYPES, bytesOf, decodeFields, fromLists } from "./FieldFile.js";
+import { sizeIs3D } from "./fieldDims.js";
+import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 
 export const STREAM_KIND = Object.freeze({
    IMAGE: "image",
    WEBCAM: "webcam",
    MIC: "mic",
    OSC: "osc",
+   FIELD: "field",
 });
 
 // External-image uploads (IMAGE/WEBCAM via copyExternalImageToTexture) require
@@ -44,7 +51,11 @@ const RAW_USAGE = () =>
    GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING;
 
 /** Kinds that hold numbers, not a picture. */
-const isRaw = (kind) => kind === STREAM_KIND.OSC || kind === STREAM_KIND.MIC;
+const isRaw = (kind) => kind === STREAM_KIND.OSC || kind === STREAM_KIND.MIC || kind === STREAM_KIND.FIELD;
+
+/** A saved field: the bytes of a file, a frame of decodeFields(), or numbers from JSON. */
+export const isSavedField = (source) =>
+   Array.isArray(source) || typeof source === "number" || source instanceof ArrayBuffer || source instanceof Uint8Array || Boolean(source && FIELD_TYPES[source.type] && ArrayBuffer.isView(source.data));
 
 export class DataStream {
    /**
@@ -73,6 +84,9 @@ export class DataStream {
 
       this.texture = null;
       this.textureView = null;
+
+      // The saved field it holds, without its texels (FIELD).
+      this._saved = null;
 
       // Bumped on (re)allocation and on every successful upload. Downstream
       // bind-group caches key on it so a new frame / resize invalidates them.
@@ -149,6 +163,7 @@ export class DataStream {
       this.texture = this.device.createTexture({
          label: `DataStream/${this.name}`,
          size: [w, h, Math.max(1, d)],
+         dimension: d > 1 ? "3d" : "2d",
          format: this.format,
          usage: this._usage(),
       });
@@ -179,9 +194,17 @@ export class DataStream {
     *                 VideoFrame / OffscreenCanvas (any GPUImageCopyExternalImage
     *                 source). The texture resizes to the source.
     *   OSC:          a Float32Array of length width*4 (rgba per texel).
+    * A saved field goes into a stream of any kind, which is FIELD from then on:
+    * the bytes of a file (its first frame), one frame of decodeFields(), or the
+    * `value` of a JSONL output (a number, a cell, lists of cells).
+    * Throws if it is damaged, of another shape, or larger than the GPU allows.
     * Returns true on success.
     */
    setData(source, opts = {}) {
+      if (isSavedField(source)) return this._uploadField(source);
+      if (this.kind === STREAM_KIND.FIELD) {
+         this.update({ kind: source instanceof Float32Array ? STREAM_KIND.OSC : STREAM_KIND.IMAGE });
+      }
       switch (this.kind) {
          case STREAM_KIND.IMAGE:
          case STREAM_KIND.WEBCAM:
@@ -233,6 +256,37 @@ export class DataStream {
       return true;
    }
 
+   _uploadField(source) {
+      if (!this.device || !this.queue) return false;
+      const { data, ...saved } = bytesOf(source) ? decodeFields(source)[0]
+         : Array.isArray(source) || typeof source === "number" ? fromLists(source) : source;
+      const { type, width, height, depth } = saved;
+      const { maxTextureDimension2D: flat, maxTextureDimension3D: deep } = this.device.limits ?? {};
+      const most = depth > 1 ? deep : flat;
+      if (Math.max(width, height, depth) > most) {
+         throw new Error(`<${this.name}>: a field of (${width}, ${height}, ${depth}) is larger than this GPU allows (${most}).`);
+      }
+
+      const { format, cell } = FIELD_TYPES[type];
+      this.setSource(null);
+      this.kind = STREAM_KIND.FIELD;
+      this._saved = saved;
+      if (format !== this.format) {
+         this.format = format;
+         this._allocate([width, height, depth]);
+      }
+      this._ensureSize(width, height, depth);
+      this.queue.writeTexture(
+         { texture: this.texture },
+         data,
+         { bytesPerRow: width * cell, rowsPerImage: height },
+         { width, height, depthOrArrayLayers: depth }
+      );
+      this.ready = true;
+      this.version++;
+      return true;
+   }
+
    // MIC / OSC: `data` is a Float32Array with 4
    // floats per texel (rgba). Lays it out as a width×1 texture.
    _uploadRaw(data, opts = {}) {
@@ -278,19 +332,29 @@ export class DataStream {
   // a read-only f32 texture, sampled at whatever size it has.
 
   // Compile-time dependency metadata (read by FieldKernel when a `<name>` dep
-   // resolves to this stream). Streams are float-sampleable; their texels are
-   // the source dims. The rest (coordDom/stateDom/bound) take field defaults.
-   getMode() {
-      return "FLOAT";
+   // resolves to this stream). A saved field has its own; the others are floats
+   // with field defaults.
+   getMode() { return this._saved?.type === "I32" ? "INT" : "FLOAT"; }
+   getScale() { return this._saved?.scale ?? UTO_DEFAULTS.field.scale; }
+   get stateDom() { return this._saved?.valueDomain; }
+   get coordDom() { return this._saved?.coordDomain; }
+   get bound() { return this._saved?.bound; }
+
+   /** Whether its size is compiled into what reads it, as that of a field is. */
+   hasFixedSize() { return this._saved !== null; }
+
+   /** What readers compile in. When it changes, they compile again. */
+   shape() {
+      return JSON.stringify(this._saved && [this.dim, this.getMode(), this.getScale(), this.stateDom, this.coordDom, this.bound]);
    }
 
    getWidth() { return this.size[0]; }
    getHeight() { return this.size[1]; }
    get dim() { return [...this.size]; }
 
-   /** Streams are flat (MIC and OSC are one row). */
+   /** Only a saved field can be. */
    _is3D() {
-      return false;
+      return sizeIs3D(this.size);
    }
 
    /** Native source dimensions [w, h, d]. */
@@ -305,6 +369,10 @@ export class DataStream {
    /** Reconfigure (kind/format/size). Reallocates if the texture shape changes. */
    update(opts = {}) {
       let realloc = false;
+      if (this._saved && opts.kind && opts.kind !== STREAM_KIND.FIELD) {   // no longer that field
+         this._saved = null;
+         this.size = [1, 1, 1];
+      }
       if (opts.kind && opts.kind !== this.kind) {
          this.kind = opts.kind;
          this.format = isRaw(this.kind) ? "rgba32float" : "rgba8unorm";

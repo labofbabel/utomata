@@ -91,7 +91,7 @@ const logEl = document.getElementById("log");
 const log = (m, c = "") => { const d = document.createElement("div"); d.className = c; d.textContent = m; logEl.append(d); };
 const row = (id, cells) => { const tr = document.createElement("tr"); for (const c of cells) { const td = document.createElement("td"); td.className = "mono"; td.textContent = c; tr.append(td); } document.getElementById(id).append(tr); };
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-const rawValues = (p) => new Float32Array((p.bytes ?? p.values).buffer ?? p.values);
+const rawValues = (p) => p.values;
 
 const device = await Utomata.requestDevice();
 const canvas = document.getElementById("view");
@@ -125,7 +125,7 @@ document.getElementById("syncBtn").onclick = async () => {
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
       const seen = (await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1))[0];
-      const holds = rawValues(await u.read("#S", "RAW", { download: false, print: false }))[0];
+      const holds = rawValues(await u.read("#S", "BIN", { download: false, print: false }))[0];
       if (seen !== holds) mismatches++;
       lastThree = seen; lastUto = holds;
     }
@@ -166,7 +166,7 @@ document.getElementById("benchBtn").onclick = async () => {
       const trips = [];
       for (let i = 0; i < 5; i++) {
         const t0 = performance.now();
-        await u.read("#A", "RAW", { download: false, print: false });
+        await u.read("#A", "BIN", { download: false, print: false });
         trips.push(performance.now() - t0);
       }
       const bytes = size * size * 16;

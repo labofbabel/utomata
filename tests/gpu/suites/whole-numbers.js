@@ -37,7 +37,7 @@ export default async function wholeNumbers(report) {
    const check = (label, ok, detail) => report.check(ok === true, label, detail);
    const u = new Utomata({ device: await gpuDevice() });
    await u.init();
-   u.setOutput("read", { format: "RAW", onData() {} });
+   u.setOutput("read", { format: "BIN", onData() {} });
 
    const values = async (expression) => {
       const found = problems(u.compile(`#A { dim = (${N}, ${N}); value_domain = REAL; run = ${expression}; }`, { set: true }));

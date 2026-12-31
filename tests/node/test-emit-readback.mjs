@@ -18,7 +18,7 @@
 //     checked by the compiler; z follows the same rules as x and y
 //   - a whole read of a volume is one copy, delivered as numbered planes;
 //     z picks one plane
-//   - RAW values are in field units (INT ÷ scale), bytes stay bit-exact
+//   - BIN values are in field units (INT ÷ scale), bytes stay bit-exact
 //   - a copy that fails GPU validation throws instead of returning zeros
 //   - readback buffers are freed, also when a read fails
 import assert from "node:assert/strict";
@@ -29,6 +29,7 @@ import { getTriggerPredicateProps, getTriggerActionNames } from "../../src/lang/
 import { Scheduler } from "../../src/core/Scheduler.js";
 import { UtomataOrchestrator } from "../../src/core/UtomataOrchestrator.js";
 import { UtoReader } from "../../src/core/UtoReader.js";
+import { decodeFields } from "../../src/core/FieldFile.js";
 
 installGpuGlobals();
 
@@ -67,7 +68,7 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
 // --- one wait per read --------------------------------------------------------
 {
    const { core, stats } = engine({ plane });
-   core.setOutput("raw", { format: "RAW" });
+   core.setOutput("raw", { format: "BIN" });
    const p = await core.emit("raw", "#plane");
    assert.deepEqual([stats.submits, stats.maps, stats.waits], [1, 1, 0], "one submit, one map, no extra wait");
    assert.equal(stats.destroyed, stats.buffers, "readback buffer freed");
@@ -82,7 +83,7 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
 {
    const { core, drain, stats } = engine({ plane, vol, row });
    const order = [];
-   core.setOutput("a", { format: "RAW", onData: async (p) => { await new Promise(setImmediate); order.push(`a${p.z ?? ""}`); } });
+   core.setOutput("a", { format: "BIN", onData: async (p) => { await new Promise(setImmediate); order.push(`a${p.z ?? ""}`); } });
    core.setOutput("b", { format: "JSONL", onData: (p) => order.push(`b:${p.samples[0].value[3]}`) });
    const text = [];
    core.onSystemEvent("output.text", (e) => text.push(e.text));
@@ -100,41 +101,43 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
    assert.deepEqual(order, ["b:0", "b:23"]);
 }
 
-// --- volumes: whole reads are numbered planes; z picks one -----------------------
+// --- volumes: one payload, and as PNG one for each plane; z picks one ------------
 {
    const { core, drain, stats } = engine({ vol });
    const got = [];
-   const events = [];
-   core.setOutput("raw", { format: "RAW", onData: (p) => got.push(p) });
-   core.onSystemEvent("output.emit", (e) => events.push(e.z));
+   core.setOutput("bin", { format: "BIN", onData: (p) => got.push(p) });
+   core.setOutput("json", { format: "JSONL", onData: (p) => got.push(p) });
 
-   await drain("emit(#vol, raw);");
-   assert.equal(stats.copies, 1, "the whole volume is one copy");
-   assert.deepEqual(got.map((p) => p.z), [0, 1, 2, 3, 4], "one payload per plane, numbered");
-   assert.deepEqual(events, [0, 1, 2, 3, 4], "output.emit carries z");
-   for (const p of got) {
-      assert.equal(p.depth, 5);
-      assert.equal(p.values.length, 4 * 3 * 4, "each payload is one plane");
-      assert.equal(p.values[(1 * 4 + 2) * 4 + 3], 100 * p.z + 12, "plane holds its own layer");
-      assert.match(p.filename, new RegExp(`^vol_000007_z00${p.z}\\.bin$`));
-   }
+   await drain("emit(#vol, bin); emit(#vol, json);");
+   assert.equal(stats.copies, 2, "the whole volume is one copy");
+   const [p, { value }] = got;
+   assert.equal(got.length, 2);
+   assert.deepEqual([p.depth, p.z, p.values.length, p.filename], [5, undefined, 4 * 3 * 5 * 4, "vol_000007.bin"]);
+   assert.equal(p.values[((3 * 3 + 1) * 4 + 2) * 4 + 3], 312, "layer 3, row 1, cell 2");
+   assert.deepEqual([value.length, value[0].length, value[0][0].length, value[3][1][2]], [5, 3, 4, [2, 1, 3]], "layers of rows of cells");
+   const [frame] = decodeFields(p.bytes);
+   assert.deepEqual([frame.type, frame.width, frame.height, frame.depth, frame.step], ["F32", 4, 3, 5, 7]);
+   assert.deepEqual([...frame.data], [...p.values]);
 
-   const one = await core.emit("raw", "#vol", { z: 0.5 });
+   const one = await core.emit("bin", "#vol", { z: 0.5 });
    assert.equal(one.z, 2, "z: 0.5 (normalized, like x and y) → the middle plane");
    assert.equal(one.values[3], 200);
-   const texel = await core.emit("raw", "#vol", { z: 4, coordSpace: "texel" });
+   assert.match(one.filename, /_z002\.bin$/);
+   assert.equal(decodeFields(one.bytes)[0].depth, 1);
+   assert.equal((await core.emit("json", "#vol", { z: 0.5 })).value.length, 3, "and as JSON it is 2D");
+   const texel = await core.emit("bin", "#vol", { z: 4, coordSpace: "texel" });
    assert.equal(texel.z, 4, "coordSpace texel → a plane index");
-   const clamped = await core.emit("raw", "#vol", { z: 7 });
+   const clamped = await core.emit("bin", "#vol", { z: 7 });
    assert.equal(clamped.z, 4, "CLAMP bound clamps z like x and y");
 
    const wrapped = fakeField("wrapped", vol.getTexture(), { bound: "WRAP" });
    const w = engine({ wrapped });
-   w.core.setOutput("raw", { format: "RAW" });
+   w.core.setOutput("raw", { format: "BIN" });
    assert.equal((await w.core.emit("raw", "#wrapped", { z: 1.25 })).z, 1, "WRAP wraps z like x and y");
 
    const signed = fakeField("signed", vol.getTexture(), { coordDom: "SIGNED" });
    const s = engine({ signed });
-   s.core.setOutput("raw", { format: "RAW" });
+   s.core.setOutput("raw", { format: "BIN" });
    assert.equal((await s.core.emit("raw", "#signed", { z: -1 })).z, 0, "SIGNED: z = -1 is the first plane");
 
    const png = engine({ vol });
@@ -161,23 +164,27 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
 // --- z on a flat field is an error, not a silent read of plane 0 ----------------
 {
    const { core } = engine({ plane });
-   core.setOutput("raw", { format: "RAW" });
+   core.setOutput("raw", { format: "BIN" });
    await assert.rejects(() => core.emit("raw", "#plane", { z: 0 }), /#plane is not 3D/);
 }
 
-// --- RAW is in field units, like every other format -----------------------------
+// --- BIN is in field units, like every other format -----------------------------
 {
    const ints = fakeField("ints", fakeTexture({ width: 2, format: "rgba32sint", texel: (x) => [3 * x, -7, 2_000_000_001, 0] }), { scale: 1000 });
    const { core } = engine({ ints });
-   core.setOutput("raw", { format: "RAW" });
+   core.setOutput("raw", { format: "BIN" });
    core.setOutput("txt", { format: "TXT" });
    const p = await core.emit("raw", "#ints");
    assert.equal(p.scale, 1000);
    assert.ok(p.values instanceof Float64Array, "float64: no precision lost beyond the division");
    assert.deepEqual([...p.values.slice(4, 7)], [0.003, -0.007, 2000000.001]);
-   assert.equal(new DataView(p.bytes.buffer, p.bytes.byteOffset).getInt32(16 + 8, true), 2_000_000_001, "bytes stay bit-exact");
+   assert.equal(new DataView(p.bytes.buffer, p.bytes.byteOffset).getInt32(64 + 16 + 8, true), 2_000_000_001, "bytes stay bit-exact");
+   assert.deepEqual((await core.emit("txt", "#ints")).value, [[[0, -0.007, 2000000.001], [0.003, -0.007, 2000000.001]]], "no coordinates: the whole field");
+   assert.equal((await core.emit("txt", "#ints", { x: 0.9, component: "x" })).value, 0.003);
+   assert.deepEqual((await core.emit("txt", "#ints", { x: 0.9 })).value, [0.003, -0.007, 2000000.001]);
+   await assert.rejects(() => core.reader.read("#ints", "RAW"), /unsupported format "RAW", use PNG, BIN, JSONL or TXT/);
    const t = await core.emit("txt", "#ints", { x: 0.9, y: 0.5 });
-   assert.deepEqual(t.samples[0].value.slice(0, 3), [...p.values.slice(4, 7)], "RAW agrees with TXT");
+   assert.deepEqual(t.samples[0].value.slice(0, 3), [...p.values.slice(4, 7)], "BIN agrees with TXT");
 }
 
 // --- a failed copy throws, and frees its buffers ---------------------------------
@@ -185,7 +192,7 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
    // The field claims 8 wide; its texture is 4 wide → the copy fails validation.
    const liar = fakeField("liar", fakeTexture({ width: 4, texel: id }), { getWidth: () => 8, size: [8, 1, 1] });
    const { core, stats } = engine({ liar, plane });
-   core.setOutput("raw", { format: "RAW" });
+   core.setOutput("raw", { format: "BIN" });
    await assert.rejects(() => core.emitBatch([{ key: "raw", source: "#plane" }, { key: "raw", source: "#liar" }]), /readback failed: copy is outside the texture/);
    assert.equal(stats.destroyed, stats.buffers, "buffers freed after a failure");
 }
@@ -216,4 +223,4 @@ const row = fakeField("row", fakeTexture({ width: 8, texel: id }));
    assert.ok([...bad.errors, ...(bad.triggers[0]?.errors ?? [])].some((e) => /two coordinates/.test(String(e.message ?? e))), "a condition reads a flat field");
 }
 
-console.log("Log readback: one wait, batched triggers, coordinates by axis, volume planes, RAW field units, GPU errors and buffer cleanup passed");
+console.log("Log readback: one wait, batched triggers, coordinates by axis, volumes, BIN and JSON in field units, GPU errors and buffer cleanup passed");

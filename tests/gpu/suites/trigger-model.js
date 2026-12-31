@@ -172,7 +172,7 @@ export default async function triggerModel(report) {
          await u.init();
          const found = problems(u.compile(source, { set: true }));
          await u.whenCompiled();
-         u.setOutput("read", { format: "RAW", onData() {} });
+         u.setOutput("read", { format: "BIN", onData() {} });
          await go(u);
          let wrong = found[0]?.message ?? null;
          for (const [name, list] of [["Values", want.values], ["Steps", want.steps]]) {

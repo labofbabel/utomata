@@ -591,7 +591,11 @@ export class Utomata {
   /** Delete a stream by name. Returns true if it existed. */
   deleteStream(name) { return this._core.deleteStream(name); }
 
-  /** Feed data into a stream (ImageBitmap/video source, or Float32Array for OSC). */
+  /**
+   * Feed data into a stream: an image or video source, a Float32Array (a row of
+   * cells), or a saved field: the bytes of a BIN file, one frame of
+   * decodeFields(), or the `value` of a JSONL output. `<name>` then reads as that field did.
+   */
   setStreamData(name, source, opts) { return this._core.setStreamData(name, source, opts); }
 
   /** Convenience: fetch + decode an image URL/path into an IMAGE stream (async). */
@@ -750,7 +754,7 @@ export class Utomata {
    *
    * @param {string} key  channel name used in emit(#field, key)
    * @param {object} options
-   * @param {"PNG"|"TXT"|"RAW"|"JSONL"} [options.format="PNG"] encode format
+   * @param {"PNG"|"BIN"|"JSONL"|"TXT"} [options.format="PNG"] encode format
    * @param {(payload:object)=>void|Promise<void>} [options.onData] data sink
    * @param {object} [options.*] passed to the encoder (mapping/min/max/sample…)
    * @returns {Utomata}
@@ -846,7 +850,7 @@ export class Utomata {
    * to UtoReader.
    *
    * @param {string|Field} source - field name (with "#" prefix) or instance.
-   * @param {"TXT"|"PNG"|"RAW"} [encoding]
+   * @param {"TXT"|"PNG"|"BIN"} [encoding]
    * @param {object} [options]
    */
   read(source, encoding = "TXT", options = {}) {

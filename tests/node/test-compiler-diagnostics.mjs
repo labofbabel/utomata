@@ -180,7 +180,7 @@ assert.ok(compiles(`#A { run = x(C); }`), "x() component selector accepted");
 assert.ok(compiles(`#A { run = y(C); }`), "y() component selector accepted");
 assert.ok(compiles(`#A { run = z(C); }`), "z() component selector accepted");
 assert.ok(compiles(`#A { dim = (4, 4, 3); run = pick(idx(C).z, (1), (2), (3)); }`), "pick() by layer with idx() accepted");
-assert.ok(compiles(`#A { run = pos(idx(C)); }`), "pos() accepted");
+assert.ok(compiles(`#A { run = xdi(idx(C)); }`), "xdi() accepted");
 assert.ok(compiles(`~A { rot = -HALF_PI; }`), "unary minus accepted before math constants");
 assert.deepEqual(errorCodes(`#A { run = -notAThing; }`), ["UNKNOWN_IDENTIFIER"]);
 

@@ -209,7 +209,7 @@ export default async function control(report) {
    {
       const t = await open(`${SCENE}\n#P { dim = (${W}, ${W}); run = ^walk; }`);
       const { u } = t;
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       const read = async () => [...[await u.emit("read", "#P", {})].flat()[0].values].join();
       await u.runBatch({ ticks: 3 });
       const before = await read();

@@ -286,7 +286,7 @@ const cmp = (value, source = null) => ({
   assert.deepEqual(calls[0].coords, { x: 0, y: 0 }, "keyless emit forwards its coords");
   assert.equal(calls[1].sink, "emit", "keyed emit goes to emit");
   assert.equal(calls[1].key, "frames", "keyed emit forwards its channel");
-  assert.equal(calls[1].opts.fullField, true, "keyed emit without coords reads the full field");
+  assert.deepEqual(calls[1].opts, {}, "keyed emit without coords reads the full field");
 }
 
 console.log("Scheduler trigger + global-clock invariants passed");

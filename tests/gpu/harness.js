@@ -90,15 +90,13 @@ export async function runSketch(source, { ticks = 3, read = [], until = null, se
 
 export async function readWhole(u, name) {
    const key = `__read_${name}`;
-   u.setOutput(key, { format: "RAW", onData: () => {} });
+   u.setOutput(key, { format: "BIN", onData: () => {} });
    const got = await u.emit(key, `#${name}`, {});
-   const planes = Array.isArray(got) ? got : [got];
-   const { width, height } = planes[0];
+   const { width, height, depth, values: v } = got;
    return {
-      width, height, depth: planes.length,
+      width, height, depth,
       at(x, y = 0, z = 0) {
-         const v = planes[z].values;
-         const i = (y * width + x) * 4;
+         const i = ((z * height + y) * width + x) * 4;
          return [v[i], v[i + 1], v[i + 2]];
       },
    };

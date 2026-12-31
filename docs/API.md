@@ -29,6 +29,7 @@ import { Utomata } from "utomata";
 | Export | What it is |
 |---|---|
 | `Utomata` | the engine |
+| `encodeField`, `decodeFields` | [fields as files](#fields-as-files), without an engine instance |
 | `encodeSketch`, `decodeSketch` | the sketch codec, without an engine instance (pure, runs in Node) |
 | `programToJSON`, `programFromJSON`, `patchProgram` | a program as JSON, and edits to part of a source (pure, runs in Node) |
 | `getSyntaxFeed`, `Feeder` | the language vocabulary as data (the same object as `utomata/feeder.json`; also `Utomata.syntaxFeed()`) |
@@ -318,7 +319,8 @@ Under names of its own, a page can feed other streams:
   `tick()`, so the page runs no loop of its own. A `<video>` re-uploads only
   when its frame changes. `null` detaches it and keeps the last frame.
 - `setStreamData(name, source)` feeds one frame (an `ImageBitmap` or a video
-  source) or a row of numbers (a `Float32Array`, four for each cell);
+  source), a row of numbers (a `Float32Array`, four for each cell) or
+  [a saved field](#fields-as-files): a `BIN` file or numbers from JSON;
   `loadStreamImage(name, url)` fetches and decodes an image.
 - `getStream`, `hasStream`, `listStreams`, `getStreamNames`, `updateStream`,
   `deleteStream` manage the registry.
@@ -357,7 +359,7 @@ canvas-less instance or after `enableRendering(false)`.
 | `emit(#A, key)` | the whole field | output `key`'s `onData` |
 | `emit(#A[x, y], key)` | one cell | output `key`'s `onData` |
 | `emit(#A[x, y])` (no key) | one cell | an `output.text` event |
-| `u.emit(key, "#A", opts)` | as `opts` say | output `key`'s `onData` |
+| `u.emit(key, "#A", opts)` | the whole field, or what `opts` say | output `key`'s `onData` |
 | `u.emitText("#A", { x, y })` | one cell (no coords: a summary) | an `output.text` event; works in realtime too |
 
 DSL `emit()` runs only in batch runs (`runBatch`), after the tick's GPU work
@@ -370,8 +372,8 @@ An output is registered by the host:
 u.setOutput("frames", { format: "PNG", onData: async (payload) => { … } });
 ```
 
-`format` is `PNG`, `RAW`, `TXT` or `JSONL` (a TXT payload; the host writes the
-line). Any other option on it (`mapping`, `min`, `max`, `z`,
+`format` is `PNG`, `BIN`, `JSONL` or `TXT`. The last two are the same payload: the host
+writes its `value` into a line or a document. Any other option on it (`mapping`, `min`, `max`, `z`,
 `coordSpace`, `filename`, …) is passed to every read through it; `u.emit`'s
 `opts` override them per call. `getOutput`, `listOutputs` and
 `deleteOutput` manage the registry.
@@ -396,29 +398,33 @@ output.
 ### Payloads
 
 Every payload carries `field, width, height, depth, mode, scale, domain,
-step`; `z` on one plane of a 3D field; and `key, format, source, globalStep`
+step`; `z` when it is one plane of a 3D field; and `key, format, source, globalStep`
 when it comes through an output.
 
-| Format | Adds |
-|---|---|
-| `RAW` | `encoding` (texture format), `filename`, `bytes` (the texels exactly as stored, bit-exact), `values` (field units, RGBA per cell, row-major) |
-| `PNG` | `filename`, `blob`, `imageData`, `samples` |
-| `TXT` / `JSONL` | `samples` (`[{ x, y, z?, raw, value }]`); `field2D` for a whole read |
+| Format | Adds | Load with `setStreamData` |
+|---|---|---|
+| `BIN` | `filename`, `bytes`: [a file](#fields-as-files) with the whole field; `values`: its numbers | `bytes` |
+| `JSONL` / `TXT` | `value`: a number, a cell, or the field as lists. For cells also `samples` (`[{ x, y, z?, raw, value }]`) | `value` |
+| `PNG` | `filename`, `blob`, `imageData`, `samples` | `await createImageBitmap(blob)` |
 
 **Values are in field units in every format.** An I32 field stores
-`value × scale` as integers; TXT, PNG and RAW `values` divide the scale back
-out. `raw` (TXT) and `bytes` (RAW) keep the stored integers.
+`value × scale` as integers; `values` and `value` divide the scale back out. `raw`
+and the file keep the stored integers.
+
+`values` has four numbers for each cell: x, y, z and one that is not used. x goes
+first, then y from the bottom, then z. `value` holds the same without the fourth: a
+list of rows, each a list of cells `[x, y, z]`, and for a 3D field a list of those.
 
 ### Volumes
 
-A whole read of a 3D field delivers **planes**, each as its own payload with
-`z` set:
+`BIN`, `JSONL` and `TXT` give a 3D field as one payload. A picture is flat, so
+`PNG` gives a payload for each **plane**, with `z` set: `onData` is called once per
+plane, in z order, and `u.emit` returns the array. Default filenames carry the
+plane: `A_000120_z003.png`.
 
-- **no `z`**: every plane, in one GPU copy. `onData` is called once per plane,
-  in z order; `u.emit` returns the array. Default filenames carry the plane:
-  `A_000120_z003.png`.
-- **`z` given**: the one plane through that coordinate. `{ z: 0.5 }` is the
-  middle plane (UNIT); `{ z: 3, coordSpace: "texel" }` is plane 3.
+With the option **`z`**, any format gives the one plane through that coordinate, as
+a 2D field. `{ z: 0.5 }` is the middle plane (UNIT); `{ z: 3, coordSpace: "texel" }`
+is plane 3.
 
 A cell read of a 3D field (`[x, y, z]`) is one payload whose sample carries
 `z`.
@@ -439,6 +445,59 @@ own reads with `u.emitBatch([{ key, source, coords?, component?, options? }, …
 - An `onData` that throws rejects the run.
 - `u.read(source, encoding, opts)` and `u.reader` give direct access to the
   reader, without an output.
+
+## Fields as files
+
+What an output saves, `setStreamData` loads. As `BIN` it is the same bit by bit, for
+every type (`U8`, `F16`, `F32`, `I32`) and shape, from a single cell to 3D.
+
+```js
+const { bytes } = await u.read("#A", "BIN", { print: false });   // { download: true } saves a file
+
+u.setStreamData("saved", bytes);   // a Uint8Array or an ArrayBuffer
+```
+
+`<saved>` then reads as `#A` did, with its type, size, domains and bound, in fields,
+formations and viewports. To go on from a saved state, give the field the same
+`dim`, `mode` and `value_domain`, and `set = <saved>;`. What reads the stream compiles
+again when the type or the size changes, so await `whenCompiled()` before a batch.
+
+Numbers from JSON load the same way, and are as exact. They have a size, but no
+type or domains, so the stream has those of a field that sets none:
+
+```js
+const { value } = await u.read("#A", "JSONL", { print: false });
+u.setStreamData("saved", JSON.parse(JSON.stringify(value)));
+u.setStreamData("weights", [[0.1], [0.5], [1]]);   // a row of three cells
+```
+
+Every innermost list is a cell of one to three numbers, `(a, b)` being `(a, b, b)`. Around
+it come rows, columns and layers. A single number or cell is a field of one cell.
+`null`, as JSON writes NaN and infinity, reads as NaN.
+
+A sequence is one file after another: append the `bytes` of each step to the same
+file. `decodeFields` gives its frames, all of one type and size:
+
+```js
+import { decodeFields } from "utomata";
+
+const frames = decodeFields(bytes);      // [{ type, width, height, depth, step, data, … }]
+u.setStreamData("saved", frames[3]);
+```
+
+Given a whole sequence, `setStreamData` takes its first frame. Both throw when a file
+is damaged, cut off or not a saved field, and the stream stays as it was.
+
+`encodeField` writes a file from your own numbers:
+
+```js
+const bytes = encodeField({ type: "F32", width: 64, height: 64, data });
+```
+
+`data` has four numbers for each cell (x, y, z and one that is not used), x first,
+then y from the bottom, then z. For `I32` they are integers, the value times `scale`
+(65536), and for `F16` a `Uint16Array` with the bits. The other properties of a frame are
+`depth`, `step`, `scale`, `valueDomain`, `coordDomain` and `bound`.
 
 ## Sketch capsules
 

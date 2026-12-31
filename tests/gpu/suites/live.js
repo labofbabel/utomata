@@ -27,7 +27,7 @@ async function engine(source) {
    };
    const read = async (name) => {
       const key = `__read_${name}`;
-      u.setOutput(key, { format: "RAW", onData: () => {} });
+      u.setOutput(key, { format: "BIN", onData: () => {} });
       const got = await u.emit(key, `#${name}`, {});
       return Array.from((Array.isArray(got) ? got[0] : got).values);
    };

@@ -47,7 +47,7 @@ export default async function viewportReads({ check }) {
    const run = async (source, scene = SCENE) => {
       const u = new Utomata({ device });
       await u.init();
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       u.compile(scene + source, { set: true });
       const said = problems(await u.whenCompiled());
       await u.runBatch({ ticks: 4 });

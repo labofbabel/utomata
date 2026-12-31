@@ -2013,7 +2013,7 @@ export class UtoCompiler {
             problems.add(`give ${field} the cell to read, e.g. ${field}[0, 0]`);
          } else if (node.type === "reducer" && node.mode !== "abs") {
             problems.add(`give ${field} an absolute region in [ ], since a viewport has no cell to measure from`);
-         } else if (node.type === "call" && (node.name === "idx" || node.name === "pos") && node.args?.length !== 2) {
+         } else if (node.type === "call" && (node.name === "idx" || node.name === "xdi") && node.args?.length !== 2) {
             problems.add(`${node.name}() counts the cells of the field it runs in, and a viewport has none; name a size, e.g. ${node.name}(…, #A.dim)`);
          }
       });

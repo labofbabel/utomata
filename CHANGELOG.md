@@ -16,7 +16,7 @@ anything that can change how an existing sketch looks. Newest first.
 - A trigger on `#A.step` fires when `#A` steps. `@t(#A.step % 4 == 0)` used to
   fire on every tick while `#A` waited, stopped or between beats. When `#A` takes
   several steps in one tick, none is missed, and the trigger fires once.
-- `crd` is called `pos`: `idx(C)` is the number of a cell, `pos(k)` the place of cell `k`.
+- `crd` is called `xdi`: `idx(C)` is the number of a cell, `xdi(k)` the place of cell `k`.
   `crd` is an unknown function now.
 - `mat` is called `arr`, a list of vectors: `light = arr((1, 0.9, 0.7), 0.2);`. `mat`
   is an unknown function now.
@@ -34,6 +34,17 @@ anything that can change how an existing sketch looks. Newest first.
 
 **JavaScript API**
 
+- What an output saves can be loaded again with `setStreamData(name, …)`, and `<name>`
+  reads as that field did:
+  - `BIN` is a file with the whole field, bit by bit: every type, from one cell to 3D,
+    with its size, domains and step. Files put one after another are a sequence.
+    `decodeFields` gives its frames, `encodeField` writes a file from your own numbers.
+  - `JSONL` and `TXT` have a `value`, ready for `JSON.stringify`: a number, a cell, or the
+    whole field as lists, in one piece for 3D too. It replaces `field2D`.
+- The format `RAW` is gone, use `BIN`: `values` are the same numbers, for the whole of a 3D
+  field instead of plane by plane. The stored numbers are in `decodeFields(bytes)`.
+- `u.emit(key, "#A")` and `u.read("#A")` without coordinates give the whole field in every
+  format. As text it was the middle cell. The option `fullField` is gone.
 - `compile()` returns the state of the program (see New) in place of `{ ok, error,
   errors, … }`. There is no `ok`: it was true with errors in the list. For the old list,
   take the `messages` of the result and of its `blocks`. Their `from` and `to` count
@@ -44,8 +55,8 @@ anything that can change how an existing sketch looks. Newest first.
 
 **New**
 
-- `pos(k, #A.dim)` and `idx(p, #A.dim)` count the cells of another field, so
-  `#A[pos(k, #A.dim)]` reads cell `k` of `#A` from any field, formation or viewport.
+- `xdi(k, #A.dim)` and `idx(p, #A.dim)` count the cells of another field, so
+  `#A[xdi(k, #A.dim)]` reads cell `k` of `#A` from any field, formation or viewport.
 - `/* … */` is a comment everywhere, over several lines too. It used to take the property
   after it on the same line along, without a message.
 - 3D fields read viewports: `^cam`, `^cam.depth` and `^cam.normal`. It is the same as
@@ -73,6 +84,7 @@ anything that can change how an existing sketch looks. Newest first.
 
 **Fixed**
 
+- A field that changes between 2D and 3D no longer gives a GPU error while it compiles.
 - Numbers from 1000000000000000000000 on work. The GPU used to refuse the field.
 - Text in a block that is no property, such as the `3` in `dim = 4; 3 run = 2;`, is an
   error. It was skipped, and the property after it was lost.

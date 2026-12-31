@@ -8,7 +8,7 @@
 
 // UtoReader.js
 //
-// Reads field state back from the GPU and encodes it (TXT/JSONL, RAW, PNG).
+// Reads field state back from the GPU and encodes it (TXT/JSONL, BIN, PNG).
 //
 // Every read goes through three steps, so several reads can share ONE GPU
 // round trip (one encoder, one submit, the buffer maps awaited together):
@@ -25,15 +25,18 @@
 // coordSpace:"texel", wrapped or clamped by the field's bound.
 //
 //   - a cell read (TXT/JSONL with coordinates) reads the cell at x, y (, z)
-//   - a whole read (RAW, PNG, TXT fullField) reads whole planes: on a volume,
-//     the plane through z, or every plane when z is not given. Each plane is
-//     delivered as its own payload, numbered by `z`.
+//   - a read without x and y takes the whole field; on a volume, z alone
+//     takes the plane there. BIN and TXT give it as one payload.
+//   - a PNG is one plane: a volume comes as a payload for each, numbered by `z`
 
 import { encodePngRGBA } from "./png.js";
+import { encodeField, toLists } from "./FieldFile.js";
 import { UTO_DEFAULTS } from '../lang/UtoDefaults.js';
 
 // One texel per 256-byte row: copyTextureToBuffer needs bytesPerRow % 256 == 0.
 const CELL_STRIDE = 256;
+
+const MANY_CELLS_AS_TEXT = 256 * 256;
 
 export class UtoReader {
    constructor(utomata) {
@@ -48,8 +51,8 @@ export class UtoReader {
 
    /**
     * Read + encode `source`, optionally downloading / console-printing it
-    * (download:true, print:false). A volume read as whole planes returns an
-    * array of payloads, one per plane; everything else returns one payload.
+    * (download:true, print:false). A volume as PNG returns an array of
+    * payloads, one per plane; everything else returns one payload.
     */
    async read(source, encoding = "TXT", options = {}) {
       const [result] = await this.produceMany([{ source, format: encoding, options }]);
@@ -62,13 +65,13 @@ export class UtoReader {
    /**
     * Read back + encode a field WITHOUT downloading or console-printing.
     * Returns the encoder payload: { blob, ... } for PNG, { bytes, values, ... }
-    * for RAW, { samples, ... } for TXT, or an array of those (one per plane)
-    * for a whole read of a volume. Used by outputs
+    * for BIN, { value, ... } for TXT, or an array of PNGs (one per plane) for a
+    * volume. Used by outputs
     * (UtomataOrchestrator.emit), where the client owns what to do with the
     * bytes. JSONL maps to the TXT/sample path; the client serializes the line.
     *
     * @param {string} source  field ref, e.g. "#A"
-    * @param {string} format  PNG | TXT | RAW | JSONL
+    * @param {string} format  PNG | TXT | JSONL | BIN
     * @param {object} options encoder options (mapping/min/max/x/y/z/cells…).
     * @returns {Promise<object|object[]|null>}
     */
@@ -166,9 +169,9 @@ export class UtoReader {
 
    _planRequest({ source, format = "TXT", options = {} }) {
       const fmt = String(format || "TXT").toUpperCase();
-      const enc = { JSONL: "TXT", TEXT: "TXT", IMG: "PNG", IMAGE: "PNG", BIN: "RAW", BINARY: "RAW" }[fmt] ?? fmt;
-      if (!["TXT", "PNG", "RAW"].includes(enc)) {
-         throw new Error(`[UtoReader] unsupported format "${format}"`);
+      const enc = { JSONL: "TXT", TEXT: "TXT", IMG: "PNG", IMAGE: "PNG" }[fmt] ?? fmt;
+      if (!["TXT", "PNG", "BIN"].includes(enc)) {
+         throw new Error(`[UtoReader] unsupported format "${format}", use PNG, BIN, JSONL or TXT`);
       }
 
       const field = this._getFieldFromSource(source);
@@ -182,12 +185,13 @@ export class UtoReader {
          if (enc !== "TXT") {
             throw new Error("Reading one component requires a TXT or JSONL output");
          }
-         if (!["x", "y", "z"].includes(component) || options.fullField || options.x == null) {
+         if (!["x", "y", "z"].includes(component) || options.x == null) {
             throw new Error("Reading one component requires a sampled cell and .x, .y, or .z");
          }
       }
 
-      const kind = enc === "TXT" && options.fullField !== true ? "cells" : "planes";
+      const oneCell = options.x != null || options.y != null || Array.isArray(options.cells);
+      const kind = enc === "TXT" && oneCell ? "cells" : "planes";
       const plan = this._planRead(field, options, kind);
       if (!plan) return null;
       plan.encoding = enc;
@@ -365,56 +369,60 @@ export class UtoReader {
       }
 
       const read = this._decodePlanes(plan);
-      const planes = this._splitPlanes(read);
+      if (options.z != null) read.z = read.z0;   // that plane alone, as a 2D field
+      if (encoding === "BIN") return this._filePayload(read, options);
+      if (encoding === "TXT") return this._textPayload(read, options);
+
       const payloads = [];
-      for (const plane of planes) {
-         if (encoding === "RAW") payloads.push(this._rawPayload(plane, options));
-         else if (encoding === "PNG") payloads.push(await this._pngPayload(plane, options));
-         else payloads.push(this._textPayload(plane, options));
-      }
-      // A volume read as whole planes is a set of payloads, numbered by z.
-      // A flat field, or one plane of a volume, is a single payload.
+      for (const plane of this._splitPlanes(read)) payloads.push(await this._pngPayload(plane, options));
       return read.is3D && options.z == null ? payloads : payloads[0];
    }
 
+   /**
+    * Numbers as they go into a row of JSON: `value` is a number, a cell
+    * [x, y, z], or the whole field as lists, see toLists(). setStreamData()
+    * takes each of them back.
+    */
    _textPayload(read, options) {
-      const payload = {
-         kind: "text",
-         encoding: "TXT",
-         ...payloadInfo(read),
-         samples: read.samples ?? this.sampleFieldRead(read, options),
-      };
+      const payload = { kind: "text", encoding: "TXT", ...payloadInfo(read) };
+      if (!read.samples) {
+         const cells = read.width * read.height * read.planes;
+         if (cells > MANY_CELLS_AS_TEXT && !this._warnedText) {
+            this._warnedText = true;
+            console.warn(`[UtoReader] #${read.field.name} has ${cells} cells, which is a lot of text. The BIN format is smaller and faster.`);
+         }
+         payload.value = toLists({ width: read.width, height: read.height, depth: read.planes, values: fieldValues(read) });
+         return payload;
+      }
 
+      payload.samples = read.samples;
       if (options.component != null) {
          const index = { x: 0, y: 1, z: 2 }[options.component];
-         payload.samples = payload.samples.map((sample) => {
-            if (sample.value?.[index] === undefined) throw new Error(`Sample has no ${options.component} component`);
-            return { ...sample, value: sample.value[index] };
-         });
+         payload.samples = read.samples.map((sample) => ({ ...sample, value: sample.value[index] }));
       }
-
-      // Whole-field reads (emit(#A, key) with no coords): a 2D array of
-      // per-cell [r,g,b] values. Intended for small diagnostic fields like
-      // histograms; large fields are read but warned about.
-      if (options.fullField) {
-         payload.field2D = this.fieldReadToArray(read);
-      }
-
+      const values = payload.samples.map(({ value }) => (Array.isArray(value) ? value.slice(0, 3) : value));
+      payload.value = values.length === 1 ? values[0] : values;
       return payload;
    }
 
-   _rawPayload(read, options) {
+   /** The field as a file (FieldFile.js), and its numbers for use in the page. */
+   _filePayload(read, options) {
+      const isInt = read.mode === "INT";
       return {
          kind: "binary",
-         encoding: read.encoding,
+         encoding: "BIN",
          filename: options.filename || defaultFilename(read, "bin"),
          ...payloadInfo(read),
-         // `bytes` are the texels exactly as stored on the GPU (bit-exact).
-         // `values` are in field units, like every other format: an INT
-         // field's integers are divided by its scale (into float64, so no
-         // precision is lost beyond that division).
-         bytes: read.bytes,
-         values: read.mode === "INT" ? Float64Array.from(read.values, (v) => v / read.scale) : read.values,
+         bytes: encodeField({
+            type: isInt ? "I32" : read.store,
+            width: read.width, height: read.height, depth: read.planes,
+            data: read.bytes,
+            scale: isInt ? read.scale : 1,
+            step: read.field.step ?? 0,
+            valueDomain: read.domain, coordDomain: read.coordDom, bound: read.bound,
+         }),
+         // Four for each cell, in field units like every other format.
+         values: fieldValues(read),
       };
    }
 
@@ -439,7 +447,7 @@ export class UtoReader {
          if (payload.kind === "binary") {
             this.downloadBlob(new Blob([payload.bytes], { type: "application/octet-stream" }), payload.filename);
          } else if (payload.kind === "image") {
-            // OPT-IN, as for RAW. Producing an image and saving one are
+            // OPT-IN, as for BIN. Producing an image and saving one are
             // separate acts: a host that asked for a blob so it could write
             // it with fs, hand it to a page, or feed it back in as a stream
             // never wanted a browser download, and a batch run least of all.
@@ -450,6 +458,7 @@ export class UtoReader {
       if (options.print !== false) {
          const shown = { ...payload };
          if (shown.bytes) shown.bytes = `[${shown.bytes.byteLength} bytes]`;
+         if (shown.value?.[0]?.[0]) shown.value = "[lists]";
          if (shown.values) shown.values = `[${shown.values.length} values]`;
          if (shown.blob) shown.blob = `[Blob ${shown.blob.size} bytes]`;
          if (shown.imageData) shown.imageData = `[ImageData ${shown.imageData.width}x${shown.imageData.height}]`;
@@ -523,44 +532,6 @@ export class UtoReader {
       };
    }
 
-
-   /**
-    * Whole field as a 2D array: field2D[y][x] = [r, g, b] (per the strict-vec3
-    * convention; alpha dropped). INT values are divided by scale back to the
-    * float-equivalent. Row order matches sampleFieldRead (domain order, no
-    * flip). Guardrail: warns past FULL_FIELD_WARN_CELLS but still complies —
-    * full-field text is meant for small diagnostic fields (e.g. histograms).
-    */
-   fieldReadToArray(read) {
-      const FULL_FIELD_WARN_CELLS = 1024;
-      const cellCount = read.width * read.height;
-
-      if (cellCount > FULL_FIELD_WARN_CELLS) {
-         console.warn(
-            `[UtoReader] full-field text of "${read.field?.name ?? "?"}" is ${read.width}×${read.height} ` +
-            `(${cellCount} cells) — large for JSON. Full-field text is intended for small ` +
-            `diagnostic fields (e.g. histograms). Reading it anyway.`
-         );
-      }
-
-      const inv = read.mode === "INT" ? 1 / read.scale : 1;
-      const out = new Array(read.height);
-
-      for (let y = 0; y < read.height; y++) {
-         const row = new Array(read.width);
-         for (let x = 0; x < read.width; x++) {
-            const i = (y * read.width + x) * 4;
-            row[x] = [
-               read.values[i + 0] * inv,
-               read.values[i + 1] * inv,
-               read.values[i + 2] * inv,
-            ];
-         }
-         out[y] = row;
-      }
-
-      return out;
-   }
 
    sampleFieldRead(read, options = {}) {
       // A whole read is sampled within its own plane: x and y pick the cell,
@@ -741,28 +712,6 @@ function unpackPaddedRows({
    return out;
 }
 
-function decodeRgba32Float(bytes) {
-   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-   const out = new Float32Array(bytes.byteLength / 4);
-
-   for (let i = 0; i < out.length; i++) {
-      out[i] = view.getFloat32(i * 4, true);
-   }
-
-   return out;
-}
-
-function decodeRgba32Sint(bytes) {
-   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-   const out = new Int32Array(bytes.byteLength / 4);
-
-   for (let i = 0; i < out.length; i++) {
-      out[i] = view.getInt32(i * 4, true);
-   }
-
-   return out;
-}
-
 // IEEE-754 half -> f32 (rgba16float readback; Float16Array is not yet
 // universally available, so decode manually).
 function f16BitsToF32(h) {
@@ -795,12 +744,12 @@ function decodeRgba8Unorm(bytes) {
    return out;
 }
 
-/** Decode raw texel bytes per the field's mode + store. */
+/** Decode raw texel bytes per the field's mode + store. They start at a multiple of 4. */
 function decodeFieldBytes(bytes, mode, store) {
-   if (mode === "INT") return decodeRgba32Sint(bytes);
+   if (mode === "INT") return new Int32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
    if (store === "F16") return decodeRgba16Float(bytes);
    if (store === "U8") return decodeRgba8Unorm(bytes);
-   return decodeRgba32Float(bytes);
+   return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
 }
 
 function clamp01(v) {
@@ -950,6 +899,9 @@ function payloadInfo(read) {
    if (read.z != null) info.z = read.z;
    return info;
 }
+
+/** The values of a whole read in field units (INT into float64, so nothing is lost beyond the division). */
+const fieldValues = (read) => (read.mode === "INT" ? Float64Array.from(read.values, (v) => v / read.scale) : read.values);
 
 /** INT texels are stored scaled; field units divide the scale back out. */
 function toFieldUnits(raw, read) {

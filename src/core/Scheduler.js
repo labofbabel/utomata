@@ -891,7 +891,7 @@ export class Scheduler {
       } else if (typeof u.emit === "function") {
         const opts = e.coords
           ? { x: e.coords.x, y: e.coords.y, z: e.coords.z, normalized: true }
-          : { fullField: true };
+          : {};
         if (opts.y === undefined) delete opts.y;
         if (opts.z === undefined) delete opts.z;
         if (e.component) opts.component = e.component;

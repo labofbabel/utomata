@@ -40,8 +40,8 @@ import { Formation } from "./Formation.js";
 import { Field } from './Field.js';
 import { Scheduler } from './Scheduler.js';
 import { openCamera, openMicrophone } from "./inputDevices.js";
-import { streamNameOf, viewportNameOf } from "../lang/streams.js";
-import { DataStream, STREAM_KIND } from './DataStream.js';
+import { streamKey, streamNameOf, viewportNameOf } from "../lang/streams.js";
+import { DataStream, STREAM_KIND, isSavedField } from './DataStream.js';
 import { VUtomata } from '../render/VUtomata.js';
 import { VUport } from '../render/VUport.js';
 
@@ -1374,6 +1374,7 @@ export class UtomataOrchestrator {
     if (existing) existing.destroy();
     const stream = new DataStream(this, name, opts);
     this.streams.set(name, stream);
+    this._streamChanged(name, existing?.shape());
     this._emitSystemEvent?.("stream.set", { name, kind: stream.kind });
     return stream;
   }
@@ -1402,7 +1403,9 @@ export class UtomataOrchestrator {
   updateStream(name, opts = {}) {
     const stream = this.streams.get(name);
     if (!stream) return this.setStream(name, opts);
+    const before = stream.shape();
     stream.update(opts);
+    this._streamChanged(name, before);
     this._emitSystemEvent?.("stream.updated", { name, kind: stream.kind });
     return stream;
   }
@@ -1412,14 +1415,23 @@ export class UtomataOrchestrator {
     if (!stream) return false;
     stream.destroy();
     this.streams.delete(name);
+    this._streamChanged(name, stream.shape());
     this._emitSystemEvent?.("stream.removed", { name });
     return true;
   }
 
+  /** Compile what reads a stream again, if it holds another kind of field than `before`. */
+  _streamChanged(name, before = "null") {
+    if (before === (this.streams.get(name)?.shape() ?? "null")) return;
+    this._notifyFieldPolicyDependents(streamKey(name));
+    this.onFieldResized(streamKey(name));
+  }
+
   /**
    * Feed data into a stream. `source` is an ImageBitmap / video source (IMAGE/
-   * WEBCAM) or a Float32Array (OSC). Auto-creates the stream if missing so the
-   * app can feed-then-configure. Returns true on success.
+   * WEBCAM), a Float32Array (OSC) or a saved field (see DataStream.setData).
+   * Auto-creates the stream if missing so the app can feed-then-configure.
+   * Returns true on success; a saved field that cannot be used throws.
    */
   setStreamData(name, source, opts = {}) {
     if (!this._inputEnabled) {
@@ -1429,7 +1441,9 @@ export class UtomataOrchestrator {
     let stream = this.streams.get(name);
     if (!stream) stream = this.setStream(name, { ...(source instanceof Float32Array && { kind: STREAM_KIND.OSC }), ...opts });
     if (!stream) return false;
+    const before = stream.shape();
     const ok = stream.setData(source, opts);
+    this._streamChanged(name, before);
     if (ok) this._emitSystemEvent?.("stream.data", { name, dims: stream.getDims() });
     return ok;
   }
@@ -2021,7 +2035,7 @@ export class UtomataOrchestrator {
   // Stored in a Map keyed by name, mirroring fields / uniforms conventions.
   //
   // options:
-  //   format   "PNG" | "TXT" | "RAW" | "JSONL"   (how the lib encodes)
+  //   format   "PNG" | "BIN" | "JSONL" | "TXT"   (how the lib encodes)
   //   onData   (payload) => void|Promise          client data sink
   //   ...rest  passed through to the encoder (mapping/min/max/normalized,
   //            targetKey for jsonl, sample defaults, etc.)
@@ -2254,7 +2268,7 @@ export class UtomataOrchestrator {
   /** Resolve one entry into a read request (null: unknown binding). */
   _logJob({ key = null, source, coords = null, component = null, options = null }) {
     // A keyless emit without coordinates is a summary line, not a whole read.
-    const fromCoords = key == null && !coords ? {} : emitCoordsOptions(coords);
+    const fromCoords = key == null && !coords ? { x: 0.5 } : emitCoordsOptions(coords);
     const opts = { ...(options ?? fromCoords) };
     if (component) opts.component = component;
 
@@ -2897,7 +2911,7 @@ export async function requestUtomataDevice({ adapter = null, powerPreference } =
  * (normalized, like every coordinate in the language), or the whole field.
  */
 function emitCoordsOptions(coords) {
-  if (!coords) return { fullField: true };
+  if (!coords) return {};
   const opts = { x: coords.x, normalized: true };
   if (coords.y !== undefined) opts.y = coords.y;
   if (coords.z !== undefined) opts.z = coords.z;

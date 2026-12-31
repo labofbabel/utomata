@@ -40,7 +40,8 @@ export function resolveSources(utomata, program) {
       out.dependencyModes[name] = source?.getMode?.() ?? defaults.mode;
       out.dependencyScales[name] = source?.getScale?.() ?? defaults.scale;
       // The size of a stream is unknown (0): it changes when its camera starts.
-      out.dependencyDims[name] = streamNameOf(name) !== null ? [0, 0, 1] : [...(Array.isArray(dims) ? dims : defaults.dim)];
+      // A saved field in one has its own.
+      out.dependencyDims[name] = streamNameOf(name) !== null && !source?.hasFixedSize?.() ? [0, 0, 1] : [...(Array.isArray(dims) ? dims : defaults.dim)];
       out.dependencyCoordDoms[name] = source?.coordDom ?? defaults.coordDom;
       out.dependencyStateDoms[name] = source?.stateDom ?? defaults.stateDom;
       out.dependencyBounds[name] = source?.bound ?? defaults.bound;

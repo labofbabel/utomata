@@ -33,7 +33,7 @@ export default async function maps(report) {
    const open = async (source) => {
       const u = new Utomata({ device });
       await u.init();
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       const run = async (text) => {
          const r = u.compile(text, { set: true });
          if (problems(r).length) throw new Error(problems(r).map((e) => e.message ?? e).join("; "));

@@ -891,9 +891,9 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
    _emitCall(node, ctx) {
       const fn = node.name;
 
-      // idx / pos: the formation's own grid (its dim, its coord_dom), the
+      // idx / xdi: the formation's own grid (its dim, its coord_dom), the
       // same rule as in a field. See WGSLFieldExpressionEmitter._emitGridCall.
-      if (fn === "idx" || fn === "pos") {
+      if (fn === "idx" || fn === "xdi") {
          const count = node.args?.length ?? 0;
          if (count !== 1 && count !== 2) {
             throw new Error(`[WGSLFormationBackend] ${fn}() takes a value and, if you like, a size, got ${count} arguments`);

@@ -75,7 +75,7 @@ export default async function lights(report) {
    device.addEventListener("uncapturederror", onError);
 
    const read = async (u) => {
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       return [...[await u.emit("read", "#S", {})].flat()[0].values].filter((_, i) => i % 4 < 3);
    };
    const picture = async (source) => {

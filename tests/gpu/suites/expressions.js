@@ -202,7 +202,7 @@ export default async function expressions(report) {
 ^v { background = mlt(#N[0, 0], 1); }
 #R { dim = (4, 4); value_domain = REAL; run = ^v; }`);
       await u.runBatch({ ticks: 21 });
-      u.setOutput("read", { format: "RAW", onData() {} });
+      u.setOutput("read", { format: "BIN", onData() {} });
       const got = [await u.emit("read", "#R", {})].flat()[0].values[0];
       check("a field sees the viewport as of the tick before", Math.abs(got - 0.19) < 0.003, `${got}`);
       u.destroy();

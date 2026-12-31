@@ -22,7 +22,7 @@ export default async function streamsSuite({ check }) {
    const row = (...values) => new Float32Array(values.flatMap((v) => [v, 0, 0, 1]));
 
    const read = async (name, channel = 0) => {
-      u.setOutput(name, { format: "RAW", onData: () => {} });
+      u.setOutput(name, { format: "BIN", onData: () => {} });
       const got = await u.emit(name, `#${name}`, {});
       return Array.from((Array.isArray(got) ? got[0] : got).values).filter((_, i) => i % 4 === channel);
    };
@@ -145,7 +145,7 @@ async function holding({ check }) {
       #lo { dim = 1; value_domain = REAL; set = 1e6; run = min(#, <live>.x); }
       #hi { dim = 1; value_domain = REAL; set = -1; run = max(#, <live>.x); }`, { set: true });
    const read = async (name) => {
-      u.setOutput(name, { format: "RAW", onData: () => {} });
+      u.setOutput(name, { format: "BIN", onData: () => {} });
       const got = await u.emit(name, `#${name}`, {});
       return (Array.isArray(got) ? got[0] : got).values[0];
    };

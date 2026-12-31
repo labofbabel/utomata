@@ -317,7 +317,7 @@ export const UTO_OPERATORS = deepFreeze({
    dom_del: { arity: [3], aliases: [], category: "domain", note: "shortest signed displacement from A to B across periodic spans" },
    fof: { arity: [2], aliases: [], category: "domain", note: "linear falloff: 1 at distance 0, 0 at radius and beyond" },
    idx: { arity: [1, 2], aliases: [], category: "domain", note: "place → cell number: which cell of this field (or formation) a place falls in, per axis, in whole steps from 0; idx(C) is the current cell. idx(p, #A.dim) counts the cells of #A" },
-   pos: { arity: [1, 2], aliases: [], category: "domain", note: "cell number → place: the center of that cell, in this field's (or formation's) coord_domain; the inverse of idx. pos(k, #A.dim) is the place of cell k of #A, as in #A[pos(k, #A.dim)]" },
+   xdi: { arity: [1, 2], aliases: [], category: "domain", note: "cell number → place: the center of that cell, in this field's (or formation's) coord_domain; the inverse of idx. xdi(k, #A.dim) is the place of cell k of #A, as in #A[xdi(k, #A.dim)]" },
    pick: { arity: [2], variadic: { min: 2 }, aliases: [], category: "domain", note: "pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer. A field computes a costly choice only where it is chosen" },
    clp: { arity: [2, 3], aliases: [], category: "domain", note: "clamp into a range (lo,hi — or 0..hi)" },
    mix: { arity: [3], aliases: [], category: "domain", note: "linear interpolate a→b by t" },

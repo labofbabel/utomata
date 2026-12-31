@@ -214,12 +214,12 @@ export const WGSL_FUNCTIONS_INT = {
     expectArgCount("fof", a, [2]);
     return `_q_fof3(${vec3i(a[0])}, ${vec3i(a[1])})`;
   },
-  // idx / pos convert between a coordinate and whole cell steps of the grid
+  // idx / xdi convert between a coordinate and whole cell steps of the grid
   // the expression runs in (its dim and coord_dom), so they are lowered by
   // the field and formation emitters, which know that grid. Reaching the
   // table means a host without one.
   idx: () => { throw new Error("idx() needs a field or formation grid; it is lowered by the expression emitter."); },
-  pos: () => { throw new Error("pos() needs a field or formation grid; it is lowered by the expression emitter."); },
+  xdi: () => { throw new Error("xdi() needs a field or formation grid; it is lowered by the expression emitter."); },
   // pick(i, e0, e1, …): see the FLOAT table. The index is a fixed-point
   // value, so it is converted to f32 before rounding.
   pick: (_node, a, { branches = false } = {}) => {
