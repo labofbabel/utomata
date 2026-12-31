@@ -1,6 +1,6 @@
 {
   "name": "utomata",
-  "version": "0.3.0-beta.1",
+  "version": "0.3.0-beta.2",
   "description": "A GPU engine and small language for cellular automata, procedural fields and generative systems. WebGPU, no dependencies.",
   "keywords": [
     "webgpu",

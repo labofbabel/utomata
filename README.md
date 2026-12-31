@@ -18,7 +18,7 @@ npm install utomata
 Or, without a bundler, import the single-file build from a CDN:
 
 ```js
-import { Utomata } from "https://cdn.jsdelivr.net/npm/utomata@0.3.0-beta.1/dist/utomata.min.js";
+import { Utomata } from "https://cdn.jsdelivr.net/npm/utomata@0.3.0-beta.2/dist/utomata.min.js";
 ```
 
 It is one ES module with no dependencies; you can also download it and serve
