@@ -15,8 +15,8 @@
 
 import assert from "node:assert/strict";
 
-import { WGSL_FUNCTIONS_FLOAT } from "../../src/wgsl/WGSLRegistry_f32.js";
-import { WGSL_FUNCTIONS_INT } from "../../src/wgsl/WGSLRegistry_i32.js";
+import { WGSL_FUNCTIONS_FLOAT, WGSL_PREAMBLE_FLOAT } from "../../src/wgsl/WGSLRegistry_f32.js";
+import { WGSL_FUNCTIONS_INT, WGSL_PREAMBLE_INT } from "../../src/wgsl/WGSLRegistry_i32.js";
 
 const sf = (expr) => ({ expr, isVec3: false });
 const vf = (expr) => ({ expr, isVec3: true });
@@ -44,6 +44,26 @@ for (const [label, table, vector] of [
       /z\(\) expected 1 args, got 2/,
       `${label} z() rejects extra arguments`
    );
+}
+
+// Coordinates and counters are f32 in an I32 kernel too, so every helper that the
+// float table calls must be in the I32 preamble.
+{
+   const defined = (wgsl) => new Set([...wgsl.matchAll(/^\s*fn (\w+)/gm)].map((m) => m[1]));
+   const float = defined(WGSL_PREAMBLE_FLOAT), int = defined(WGSL_PREAMBLE_INT);
+   let seen = 0;
+   for (const [name, emit] of Object.entries(WGSL_FUNCTIONS_FLOAT)) {
+      for (const count of [1, 2, 3, 4, 5]) {
+         let wgsl;
+         try { wgsl = emit({ type: "call", name, args: [] }, Array(count).fill(vf("a"))); } catch { continue; }
+         for (const [, helper] of wgsl.matchAll(/\b(\w+)\(/g)) {
+            if (!float.has(helper)) continue;
+            seen++;
+            assert.ok(int.has(helper), `${name}() calls ${helper}, which the I32 preamble lacks`);
+         }
+      }
+   }
+   assert.ok(seen > 20, `the table calls helpers, saw ${seen}`);
 }
 
 // pick(i, e0, e1, …): a select() chain on round(i.x), clamped to the

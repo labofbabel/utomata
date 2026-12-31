@@ -62,6 +62,8 @@ const field = {
    eps: [0.0001, 0.0001, 0.0001],
 
    every: 1,
+   limit: null,                           // null = no limit
+   loop: 0,
 
    state: 0,                              // read by buildFieldProgram (0 if unset)
 

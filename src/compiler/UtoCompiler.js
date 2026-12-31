@@ -427,6 +427,8 @@ export class UtoCompiler {
       const bound = this._readFieldBound(def);
 
       const every = this._readFieldEvery(def);
+      const limit = this._readFieldCount(def, "limit") ?? UTO_DEFAULTS.field.limit;
+      const loop = this._readFieldCount(def, "loop") === 1;
 
       const program = buildFieldProgram({
          utomata,
@@ -465,6 +467,8 @@ export class UtoCompiler {
 
          every,
          rate: every,
+         limit,
+         loop,
 
          state: D.state,
 
@@ -1737,6 +1741,23 @@ export class UtoCompiler {
          }
 
          warnInvalidInt({ entityKind: "field", entityName: name, propName: "every", rec: props.every, min: 1, fallback: UTO_DEFAULTS.field.every });
+
+         const limit = this._readFieldCount(def, "limit");
+         const loop = this._readFieldCount(def, "loop");
+         const warnProp = (propName, message) => warnings.push(UtoSourceError.warning({
+            stage: "authoring",
+            entityKind: "field",
+            name,
+            propName,
+            code: "INVALID_NUMBER_VALUE",
+            message: `field ${name}: ${message}`,
+            from: props[propName].start,
+            to: props[propName].end,
+            extra: { value: props[propName].src },
+         }));
+         if (props.limit && limit === null) warnProp("limit", `limit takes a whole number, such as 100; "${props.limit.src?.trim()}" is ignored and the field has no limit.`);
+         if (props.loop && loop !== 0 && loop !== 1) warnProp("loop", `loop takes 0 or 1; "${props.loop.src?.trim()}" is ignored.`);
+         else if (loop === 1 && !limit) warnProp("loop", "loop needs a limit of 1 or more: the number of steps after which the field starts again.");
 
          warnInvalidEnum({ entityKind: "field", entityName: name, propName: "mode", enumKind: "mode", rec: props.mode, fallback: enumDefault("mode") });
          warnInvalidEnum({ entityKind: "field", entityName: name, propName: "coordDom", enumKind: "coordDom", rec: props.coordDom, fallback: UTO_DEFAULTS.field.coordDom });
@@ -3129,6 +3150,12 @@ export class UtoCompiler {
       return fallback;
    }
 
+
+   /** A whole number written out, or null. */
+   _readFieldCount(def, propName) {
+      const text = def.props?.[propName]?.src?.trim() ?? "";
+      return /^\d+$/.test(text) ? Number(text) : null;
+   }
 
    // Instance-only formation props (internal names). Authoring any of these —
    // or `shape` (-> primitive) — implies an instance formation.

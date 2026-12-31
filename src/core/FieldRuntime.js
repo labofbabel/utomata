@@ -74,7 +74,7 @@ export class FieldRuntime {
     // SET frame). See encodeStep().
     this.step = 0;
     this._fieldStarted = false;
-    this._newFrom = null;   // the first step taken since triggers were last tested
+    this._newSteps = null;   // see takeNewSteps()
     this._steppedThisTick = false;
     this._plan = null;   // { step } between planStep() and commitStep(); step is null at rest
 
@@ -109,7 +109,7 @@ export class FieldRuntime {
 
     this.step = 0;
     this._fieldStarted = false;
-    this._newFrom = null;
+    this._newSteps = null;
     this._steppedThisTick = false;
     this._plan = null;
 
@@ -145,17 +145,34 @@ export class FieldRuntime {
    */
   planStep(tick, forced = false) {
     const field = this.field;
-    // Forced by `step(#A)`: also while stopped or off its beat.
+    const { limit, loop } = field;
+    let step = this._fieldStarted ? this.step + 1 : 0;
+    if (loop && limit > 0 && step >= limit) step = 0;   // the step that shows `set`
+    // Forced by `step(#A)`: also while stopped, off its beat or past its limit.
     const due = field._isAlive && field._hasRunProgram()
-      && (forced || (!field._paused && field.shouldStepOnTick(tick)));
-    this._plan = { step: due ? (this._fieldStarted ? this.step + 1 : 0) : null };
+      && (forced || (!field._paused && field.shouldStepOnTick(tick) && (limit === null || step < limit)));
+    this._plan = { step: due ? step : null };
   }
 
-  /** The steps taken since triggers were last tested, as [first, last]; null for none. */
+  /**
+   * The steps taken since triggers were last tested, as ranges [first, last];
+   * null for none. A field that loops starts a new range each time round.
+   */
   takeNewSteps() {
-    const steps = this._newFrom === null ? null : [this._newFrom, this.step];
-    this._newFrom = null;
+    const steps = this._newSteps;
+    this._newSteps = null;
     return steps;
+  }
+
+  _noteStep(step) {
+    const ranges = (this._newSteps ??= []);
+    const latest = ranges.at(-1);
+    if (latest && latest[1] === step - 1) {
+      latest[1] = step;
+      return;
+    }
+    if (ranges.length > 2) ranges.splice(1, 1);   // the rounds between the first and the last are the same
+    ranges.push([step, step]);
   }
 
   /** `#A.step` as other fields read it: on the tick being encoded, or else the last. */
@@ -212,7 +229,7 @@ export class FieldRuntime {
     // encoding, are those of the step before.
     this.step = plan.step;
     this._fieldStarted = true;
-    this._newFrom ??= plan.step;
+    this._noteStep(plan.step);
 
     if (field._isPingPong()) this._swapTextures();
 

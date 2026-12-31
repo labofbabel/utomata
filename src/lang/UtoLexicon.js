@@ -525,9 +525,8 @@ export const UTO_SCHEMA = deepFreeze({
       run:      { kind: "expr", dsl: ["run"], note: "per-step update expression" },
       dim:      { kind: "vec",  dsl: ["dim"], note: "grid dimensions (x, y, z)" },
       every:    { kind: "int",  dsl: ["every"], note: "advance the field once every N runtime ticks" },
-      // Field time control belongs to the scheduler transport (triggers:
-      // stop()/run()/set()), not a per-field step cap. See the Scheduler
-      // CLOCK POLICY.
+      limit:    { kind: "int",  dsl: ["limit"], note: "steps the field takes by itself, then it holds; 0 = only through step(). Default: no limit" },
+      loop:     { kind: "int",  dsl: ["loop"], note: "1 = start again from set after `limit` steps" },
 
       // The single authored numeric-type knob. Fans out into the internal
       // (arith, store) pair at the compiler boundary (resolveFieldMode).

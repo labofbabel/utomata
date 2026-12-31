@@ -172,7 +172,7 @@ export const WGSL_FUNCTIONS_FLOAT = {
   pow: (_node, a) => emitBinaryVec3f("pow", a, (x, y) => `pow(${x}, ${y})`),
   sqt: (_node, a) => emitUnaryVec3f("sqt", a, (x) => `sqrt(${x})`),
   log: (_node, a) => emitUnaryVec3f("log", a, (x) => `log(${x})`),
-  mod: (_node, a) => emitBinaryVec3f("mod", a, (x, y) => `((${x}) % (${y}))`),
+  mod: (_node, a) => emitBinaryVec3f("mod", a, (x, y) => `_uto_mod3(${x}, ${y})`),
   frc: (_node, a) => emitUnaryVec3f("frc", a, (x) => `fract(${x})`),
   dom_idx: (_node, a) => {
     expectArgCount("dom_idx", a, [2]);
@@ -368,6 +368,50 @@ export const WGSL_FUNCTIONS_FLOAT = {
 // Float-mode preamble
 // =========================================================
 
+/** For mod, dom_* and fof. I32 kernels need them too, for coordinates and counters. */
+export const WGSL_SPAN_HELPERS = /* wgsl */ `
+// A GPU division may be off in its last digit: 41 / 41 can fall just short of 1.
+// The remainder shows it, so these correct the quotient by one where needed.
+
+/** The remainder with the sign of x, always smaller than y. */
+fn _uto_mod3(x: vec3<f32>, y: vec3<f32>) -> vec3<f32> {
+  let a = abs(x);
+  let b = abs(y);
+  var r = a - trunc(a / b) * b;
+  r = select(r, r + b, r < vec3<f32>(0.0));
+  r = select(r, r - b, r >= b);
+  return select(r, -r, x < vec3<f32>(0.0));
+}
+
+fn _uto_dom_idx3(p: vec3<f32>, span: vec3<f32>) -> vec3<f32> {
+  let q = floor(p / span);
+  let s = sign(span);
+  let r = (p - q * span) * s;
+  return select(select(q, q - 1.0, r < vec3<f32>(0.0)), q + 1.0, r >= abs(span));
+}
+
+fn _uto_dom_phs3(p: vec3<f32>, span: vec3<f32>) -> vec3<f32> {
+  let b = abs(span);
+  let s = sign(span);
+  var r = (p - floor(p / span) * span) * s;
+  r = select(r, r + b, r < vec3<f32>(0.0));
+  r = select(r, r - b, r >= b);
+  return r * s;
+}
+
+fn _uto_dom_del3(a: vec3<f32>, b: vec3<f32>, span: vec3<f32>) -> vec3<f32> {
+  let half = span * 0.5;
+  return _uto_dom_phs3((b - a) + half, span) - half;
+}
+
+fn _uto_fof3(d: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
+  let eps = vec3<f32>(0.000001);
+  let safe_r = max(r, eps);
+  let w = clamp((r - d) / safe_r, vec3<f32>(0.0), vec3<f32>(1.0));
+  return select(vec3<f32>(0.0), w, r > eps);
+}
+`;
+
 export const WGSL_PREAMBLE_FLOAT = /* wgsl */ `
 
 const PI  : f32 = 3.14159265359;
@@ -463,25 +507,7 @@ fn _aim_from_dir(v: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(pitch, yaw, 0.0);
 }
 
-fn _uto_dom_idx3(p: vec3<f32>, span: vec3<f32>) -> vec3<f32> {
-  return floor(p / span);
-}
-
-fn _uto_dom_phs3(p: vec3<f32>, span: vec3<f32>) -> vec3<f32> {
-  return p - (_uto_dom_idx3(p, span) * span);
-}
-
-fn _uto_dom_del3(a: vec3<f32>, b: vec3<f32>, span: vec3<f32>) -> vec3<f32> {
-  let half = span * 0.5;
-  return _uto_dom_phs3((b - a) + half, span) - half;
-}
-
-fn _uto_fof3(d: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
-  let eps = vec3<f32>(0.000001);
-  let safe_r = max(r, eps);
-  let w = clamp((r - d) / safe_r, vec3<f32>(0.0), vec3<f32>(1.0));
-  return select(vec3<f32>(0.0), w, r > eps);
-}
+${WGSL_SPAN_HELPERS}
 
 // ---- Colour space: RGB <-> HSL (channels in [0,1]; hue is a 0..1 turn) ----
 fn _rgb_to_hsl(c: vec3<f32>) -> vec3<f32> {

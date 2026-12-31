@@ -324,6 +324,15 @@ for (const body of [
   for (const eps of ["$e", "mlt(0.1, 2)", "(0.1, $e, 0.2)", "(0.1, 0.1, 0.1, 0.1)", "((0.1))"]) {
     assert.deepEqual(codes(`#A { eps = ${eps}; run = 1; }`), ["warning INVALID_NUMBER_VALUE eps"], eps);
   }
+  for (const props of ["limit = 0;", "limit = 100;", "limit = 100; loop = 1;", "limit = 100; loop = 0;", "loop = 0;"]) {
+    assert.deepEqual(codes(`#A { ${props} run = 1; }`), [], props);
+  }
+  for (const [props, name] of [
+    ["limit = -1;", "limit"], ["limit = 2.5;", "limit"], ["limit = add(1, 2);", "limit"], ["limit = $n;", "limit"],
+    ["loop = 1;", "loop"], ["limit = 0; loop = 1;", "loop"], ["limit = 9; loop = 2;", "loop"],
+  ]) {
+    assert.deepEqual(codes(`#A { ${props} run = 1; }`), [`warning INVALID_NUMBER_VALUE ${name}`], props);
+  }
   for (const prop of ["i_geometry", "i_resolution"]) {
     for (const value of ["(1, 0, -0.5)", "(1, 0)", "(3)", "3"]) {
       assert.deepEqual(codes(`~s { type = INSTANCE; ${prop} = ${value}; }`), [], `${prop} = ${value}`);

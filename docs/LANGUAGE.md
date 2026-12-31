@@ -32,6 +32,8 @@ Fixed values, set once in the `#field { … }` block. Not re-evaluated as the pr
 | --- | --- | --- |
 | `dim` | `(256, 256, 1)` | grid dimensions (x, y, z) |
 | `every` | `1` | advance the field once every N runtime ticks |
+| `limit` |  | steps the field takes by itself, then it holds; 0 = only through step(). Default: no limit |
+| `loop` | `0` | 1 = start again from set after `limit` steps |
 | `scale` | `65536` | fixed-point scale (int mode); harmless for float |
 | `eps` | `(0.0001, 0.0001, 0.0001)` | per-channel comparison tolerance for eql/lrg/sml (default 0.0001); plain numbers only |
 

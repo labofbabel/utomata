@@ -711,7 +711,7 @@ export class Scheduler {
     return this.tick;
   }
 
-  /** `newSteps`: field name → the [first, last] steps it took since the last test. */
+  /** `newSteps`: field name → the steps it took since the last test, as ranges [first, last]. */
   evaluateTriggerPredicate(predicate, newSteps) {
     if (!predicate || typeof predicate !== "object") return false;
 
@@ -728,14 +728,15 @@ export class Scheduler {
       return predicate.op === "<" ? c < threshold : c > threshold;
     }
 
-    // Several steps of a field in one tick are tested as one range, so that
-    // none is missed; the trigger fires once.
-    const range = predicate.source
+    // Several steps of a field in one tick are tested as ranges, so that none
+    // is missed; the trigger fires once.
+    const ranges = predicate.source
       ? newSteps?.get(this.normalizeFieldRef(predicate.source))
-      : [this.globalStepValue(), this.globalStepValue()];
-    if (!range) return false;
-    const [first, last] = range;
+      : [[this.globalStepValue(), this.globalStepValue()]];
+    return ranges?.some(([first, last]) => this._matchesStep(predicate, first, last)) ?? false;
+  }
 
+  _matchesStep(predicate, first, last) {
     switch (predicate.kind) {
       case "comparison":
         return first <= predicate.value && predicate.value <= last;

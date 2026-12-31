@@ -100,6 +100,8 @@ export class Field {
 
     // ---- scheduling -------------------------------------------------------
     this.rate = this._normalizeRate(config.rate);
+    this.limit = config.limit ?? UTO_DEFAULTS.field.limit;
+    this.loop = Boolean(config.loop);
     this._paused = false;
 
     // ---- sampling-graph flag ------------------------------------------------
@@ -217,6 +219,8 @@ export class Field {
       this.bound = this._normalizeBound(config.bound);
     }
     if (Object.prototype.hasOwnProperty.call(config, "rate")) this.rate = this._normalizeRate(config.rate);
+    if (Object.prototype.hasOwnProperty.call(config, "limit")) this.limit = config.limit ?? UTO_DEFAULTS.field.limit;
+    if (Object.prototype.hasOwnProperty.call(config, "loop")) this.loop = Boolean(config.loop);
     if (Object.prototype.hasOwnProperty.call(config, "hasRun")) this.hasRun = config.hasRun !== false;
 
     let programChanged = false;

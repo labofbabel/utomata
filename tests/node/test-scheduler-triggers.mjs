@@ -22,7 +22,7 @@ import { getTriggerActionNames, getTriggerPredicateProps } from "../../src/lang/
 
 function makeHarness(triggers, fieldNames = [], { warmup = 0 } = {}) {
   const fieldMap = new Map(
-    fieldNames.map((n) => [n, { name: n, step: 0, paused: false, isNew: false, takeNewSteps() { const { isNew } = this; this.isNew = false; return isNew ? [this.step, this.step] : null; } }])
+    fieldNames.map((n) => [n, { name: n, step: 0, paused: false, isNew: false, takeNewSteps() { const { isNew } = this; this.isNew = false; return isNew ? [[this.step, this.step]] : null; } }])
   );
   const fired = [];
   const uto = {

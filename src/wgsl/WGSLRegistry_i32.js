@@ -7,6 +7,7 @@
  */
 
 import { liftWGSL } from "../lang/lift.js";
+import { WGSL_SPAN_HELPERS } from "./WGSLRegistry_f32.js";
 
 // WGSLRegistry_i32.js
 // Int-mode WGSL lowering registry for Utomata.
@@ -932,6 +933,7 @@ fn _qrand_core(seed:vec3<i32>, ix:u32, iy:u32, iz:u32)->vec3<i32>{
 // these float-preamble helpers, so the INT preamble must carry f32-parity
 // copies (kept verbatim from WGSLRegistry_f32.js; _safe_atan2 and _hash_u32
 // already exist above and are shared).
+${WGSL_SPAN_HELPERS}
 
 fn _vec_sum3(v: vec3<f32>) -> vec3<f32> {
   let s = v.x + v.y + v.z;

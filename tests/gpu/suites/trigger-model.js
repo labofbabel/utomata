@@ -16,7 +16,7 @@ import { gpuDevice } from "../harness.js";
 export const title = "Triggers against a model: random programs";
 
 const T = 24;
-const PROGRAMS = 48;
+const PROGRAMS = 90;
 const NAMES = ["A", "B", "D"];
 
 function random(seed) {   // mulberry32
@@ -42,7 +42,7 @@ const RULES = {
 function makeProgram(seed) {
    const r = random(seed);
    const fields = NAMES.map((name) => ({
-      name, every: r.of([1, 1, 2, 3, 4]), seed: r.int(5), rule: r.of(Object.keys(RULES)), other: r.of(NAMES),
+      name, every: r.of([1, 1, 2, 3, 4]), limit: r.of([null, null, 0, 1, 3, 8]), loop: r.int(2) === 1, seed: r.int(5), rule: r.of(Object.keys(RULES)), other: r.of(NAMES),
    }));
    const triggers = Array.from({ length: 2 + r.int(5) }, (_, i) => {
       const kind = r.of(["at", "each", "fieldAt", "fieldEach", "fieldEach", "cell"]);
@@ -70,7 +70,7 @@ function write({ fields, triggers }) {
    // Cell k of a log keeps what it reads on tick k: the state after tick k - 1.
    const log = (name, of) => `#${name} { dim = (${T}, 1); value_domain = REAL; run = pick(eql(idx(C).x, step), #, (${NAMES.map(of).join(", ")})); }`;
    return [
-      ...fields.map((f) => `#${f.name} { dim = (1, 1); value_domain = REAL; every = ${f.every}; set = ${f.seed}; run = ${RULES[f.rule].src(f.other)}; }`),
+      ...fields.map((f) => `#${f.name} { dim = (1, 1); value_domain = REAL; every = ${f.every};${f.limit === null ? "" : ` limit = ${f.limit}; loop = ${f.loop && f.limit ? 1 : 0};`} set = ${f.seed}; run = ${RULES[f.rule].src(f.other)}; }`),
       log("Values", (n) => `#${n}[0, 0].x`),
       log("Steps", (n) => `#${n}.step.x`),
       ...triggers.map((t) => `@${t.name}(${test[t.kind](t)}) { ${t.actions.map(({ verb, field, count }) => `${verb}(#${field}${count ? `, ${count}` : ""});`).join(" ")} }`),
@@ -83,7 +83,10 @@ function model({ fields, triggers }) {
    const was = new Map();
    const values = [], steps = [];
 
-   const next = (f) => (f.started ? f.step + 1 : 0);
+   const next = (f) => {
+      const step = f.started ? f.step + 1 : 0;
+      return f.limit && f.loop && step >= f.limit ? 0 : step;
+   };
    const advance = (list, tick) => {
       const results = list.map((f) => {
          const step = next(f);
@@ -98,7 +101,7 @@ function model({ fields, triggers }) {
 
    for (let tick = 0; tick < T; tick++) {
       const all = [...state.values()];
-      const due = all.filter((f) => !f.stopped && tick % f.every === 0);
+      const due = all.filter((f) => !f.stopped && tick % f.every === 0 && (f.limit === null || next(f) < f.limit));
       values.push(all.map((f) => f.value));
       steps.push(all.map((f) => (due.includes(f) ? next(f) : f.step)));
       advance(due, tick);
@@ -183,7 +186,7 @@ export default async function triggerModel(report) {
          u.destroy();
       }
    }
-   check("the programs do something", fired > PROGRAMS / 2, `${fired} of ${PROGRAMS}`);
+   check("the programs do something", fired > PROGRAMS / 3, `${fired} of ${PROGRAMS}`);
 
    await device.queue.onSubmittedWorkDone();
    device.removeEventListener("uncapturederror", onError);

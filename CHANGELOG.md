@@ -15,12 +15,23 @@ anything that can change how an existing sketch looks. Newest first.
 - A trigger on `#A.step` fires when `#A` steps. `@t(#A.step % 4 == 0)` used to
   fire on every tick while `#A` waited, stopped or between beats. When `#A` takes
   several steps in one tick, none is missed, and the trigger fires once.
+- `mod(a, b)` and `dom_phs(a, b)` are always smaller than `b`, and exact on whole
+  numbers. Some multiples of `b` gave `b` instead of 0: `mod(step, 41)` never was
+  0. `dom_idx` was one too low in the same places.
 
 **New**
 
+- `limit = 100;` lets a field take 100 steps, then it holds. With `loop = 1;` it
+  starts again from `set` instead. With `limit = 0;` a field only moves through
+  `step()`, so it needs no trigger to stop it first.
 - Several passes within one step. `step(#A); step(#B);` runs one after the other,
   and `#B` reads the new `#A`, so a chain of fields has no lag. `step(#A, 20)`
   makes 20 steps, up to 1000. Each counts in `#A.step`, and sees viewports as they are by then.
+
+**Fixed**
+
+- `dom_phs`, `dom_idx`, `dom_del`, `wrp` and `fof` in an I32 field work with
+  `step` and in coordinates. The field used to be rejected.
 
 **Faster**
 
