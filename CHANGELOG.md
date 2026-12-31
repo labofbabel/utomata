@@ -3,6 +3,14 @@
 What changed in each version of Utomata: the language, the JavaScript API, and
 anything that can change how an existing sketch looks. Newest first.
 
+## Unreleased
+
+**Fixed**
+
+- A block with a new mistake no longer repeats an older one that is not in its text
+  any more. After `run = foo(1)`, an unfinished `run = add(#, 1` still had
+  "Unknown function 'foo'".
+
 ## 0.3.0-beta.2 (2027-01-01)
 
 **Can change how a sketch looks**

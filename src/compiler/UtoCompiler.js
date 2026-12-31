@@ -299,15 +299,13 @@ export class UtoCompiler {
       this._pendingSource = this._workingSource(rawSource, sourceIndex, repair, compiledBlocks, refused);
 
       // --- Phase 3b: semantic check for unknown functions ----------------------
-      const funcErrors = this._checkUnknownFunctions(nextProgram, textModel);
-      if (funcErrors.length) {
-         errors.push(...funcErrors);
-      }
-
-      const authoringWarnings = this._checkAuthoringWarnings(nextProgram, textModel, utomata?.getStreamNames?.());
-      if (authoringWarnings.length) {
-         errors.push(...authoringWarnings);
-      }
+      // A block that could not be read runs on in its last version, and what was
+      // wrong with that one is no longer in the text.
+      const isRead = (e) => Boolean(compiledBlocks[`${e.entityKind}s`]?.[e.name]);
+      errors.push(
+         ...this._checkUnknownFunctions(nextProgram, textModel).filter(isRead),
+         ...this._checkAuthoringWarnings(nextProgram, textModel, utomata?.getStreamNames?.()).filter(isRead),
+      );
 
       // --- Phase 4: upgrade field / formation defs to runtime configs ----------
       // `utomata` is optional: config building tolerates a null runtime (it

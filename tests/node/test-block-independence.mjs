@@ -161,6 +161,31 @@ for (const text of [LINES, ONE_LINE]) {
    assert.equal(runs("#a { dim = 4; 3 run = 2; }"), "a: Unexpected '3 run = 2;' in field a");
 }
 
+// What a block says is about the text it has now, not about the version that still runs.
+{
+   const said = (live, text) => live.type(text).errors.map((e) => `${e.name}@${e.from}: ${e.message}`);
+   const field = (run) => `#a { dim = 4; run = 1; }\n#b { dim = 4; run = ${run}; }`;
+   const deep = `${"add(1, ".repeat(300)}1${")".repeat(300)}`;
+   const pairs = [
+      ...["add(#, 1", "add(#, )", deep].flatMap((next) => ["foo(1)", "nope", "#nope", "#a; bound = 7"].map((run) => [field(run), field(next)])),
+      ["~f { color = foo(1); }", "~f { color = add(1; }"],
+      ["~f { color = 1; i_color = #nope; }", "~f { color = add(1; }"],
+      ["^v { background = #nope[0, 0]; }", "^v { background = add(1; }"],
+   ];
+   for (const [before, after] of pairs) {
+      const live = new Live();
+      assert.ok(said(live, before).length, before);
+      const now = said(live, after);
+      assert.ok(now.length, after);
+      assert.deepEqual(now, said(new Live(), after), `${before} -> ${after.slice(0, 80)}`);
+      assert.deepEqual(said(live, before), said(new Live(), before), "and it says it again when it is back");
+   }
+   // What still runs still reads its stream.
+   const live = new Live();
+   live.type(field("<cam>"));
+   assert.deepEqual(live.type(field("add(<cam>, 1")).compiledProgram.streams, ["cam"]);
+}
+
 // A block that brings the compiler down is left out, and the others are not.
 {
    const compiler = new UtoCompiler();
