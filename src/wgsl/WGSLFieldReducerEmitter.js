@@ -74,7 +74,7 @@ export class WGSLFieldReducerEmitter {
       // expands 5 unique reducers into 14 copies). Identical emitted
       // sources collapse to one helper here; the backend then hoists each
       // unique call into a single `let` per phase (see
-      // WGSLFieldBackend._hoistHelperCalls), so the loop EXECUTES once too.
+      // hoistCalls.js), so the loop EXECUTES once too.
       this._reducerSourceCache = new Map();
       this._reducerCount = 0;
    }

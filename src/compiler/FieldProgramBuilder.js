@@ -32,6 +32,7 @@ import { enumDefault, viewportRead } from "../lang/lexiconQueries.js";
  *   - state:     1 for stateful (ping-pong), 0 for stateless
  *   - setAST:    AST for set() (from compiler) or null
  *   - runAST:    AST for run() (from compiler) or null
+ *   - rules:     what triggers may put in place of run: { key, src, ast }[]
  *
  * @returns {object} program IR:
  *   {
@@ -59,6 +60,7 @@ export function buildFieldProgram({
   state,
   setAST,
   runAST,
+  rules = [],
   mode = enumDefault("arith"),
   store = enumDefault("store"),
   scale = 65536,
@@ -97,7 +99,7 @@ export function buildFieldProgram({
     reducers,
     lattices,
     fieldLookups,
-  } = analyzeASTs(fieldName, [setAst, hasRun ? runAst : null]);
+  } = analyzeASTs(fieldName, [setAst, hasRun ? runAst : null, ...rules.map((rule) => rule.ast)]);
 
   // 3) Final IR object for WGSLFieldBackend
   return {
@@ -116,6 +118,7 @@ export function buildFieldProgram({
     set: { source: setSrc, ast: setAst },
     hasRun,
     run: { source: hasRun ? runSrc : "", ast: runAst },
+    rules,
 
     dependencies,
     fieldParamDependencies,

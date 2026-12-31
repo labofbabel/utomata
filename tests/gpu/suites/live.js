@@ -147,6 +147,29 @@ ${VIEW}`;
       check((await read("A"))[0] === 0.25, "a field that stops reading itself keeps running");
    }
 
+   // ---- a rule that a trigger chose, while the text is edited ----------------------------------
+   {
+      const other = (rule, trigger = "@go", more = "") => `&other = ${rule};\n#A { dim = 1; val_dom = REAL; run = add(#, 1); }${more}\n${trigger}(step == 1) { run(#A, &other); }`;
+      const { u, edit, read } = await engine(other("add(#, 10)"));
+      let last = (await read("A"))[0];
+      const grows = async (label, source, by) => {
+         await edit(source, 2);
+         const now = (await read("A"))[0];
+         check(now - last === 2 * by, `a chosen rule: ${label}`, `grew by ${(now - last) / 2} per step, not ${by}`);
+         last = now;
+      };
+      await grows("goes on", other("add(#, 10)"), 10);
+      await grows("follows an edit", other("add(#, 100)"), 100);
+      await grows("stays when its trigger gets a new name", other("add(#, 100)", "@fresh"), 100);
+      await grows("stays while it has a mistake", other("add(#, foo(1))", "@fresh"), 100);
+      await grows("stays when its field is edited", other("add(#, 100)", "@fresh").replace("add(#, 1)", "add(#, 2)"), 100);
+      await grows("stays when another trigger comes first", other("add(#, 100)", "@fresh", " @a(step == 900) { run(#A, 7); }"), 100);
+      await grows("gives way when it is gone", "#A { dim = 1; val_dom = REAL; run = add(#, 1); }", 1);
+      u.reset();
+      await edit(other("add(#, 10)"), 2, { set: true });
+      check((await read("A"))[0] === 1, "a start begins with the field's own run", `${(await read("A"))[0]}`);
+   }
+
    // ---- sharing a texture with another library ----------------------------------------------
    for (const [mode, format, scale] of [["F32", "rgba32float", 1], ["F16", "rgba16float", 1], ["U8", "rgba8unorm", 1], ["I32", "rgba32sint", 65536]]) {
       const { u } = await engine(`#A { dim = (8, 8); mode = ${mode}; val_dom = UNIT; set = 0.5; run = #; }`);

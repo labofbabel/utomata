@@ -439,6 +439,7 @@ export class UtoCompiler {
          runSource: runSrc,
          setAST: def.set?.ast ?? null,
          runAST: hasRun ? def.run?.ast ?? null : null,
+         rules: def.rules ?? [],
          mode,
          store,
          sample,
@@ -1768,6 +1769,10 @@ export class UtoCompiler {
          warnMissingRefs({ entityKind: "field", entityName: name, propName: "run", rec: def.run });
       }
 
+      for (const [name, def] of Object.entries(compiledProgram.triggers || {})) {
+         for (const { rule } of def.actions ?? []) warnMissingRefs({ entityKind: "trigger", entityName: name, propName: "run", rec: rule });
+      }
+
       for (const [name, def] of Object.entries(compiledProgram.formations || {})) {
          const props = def.props || {};
          for (const propName of ["iGeo", "iRes"]) {
@@ -2552,6 +2557,25 @@ export class UtoCompiler {
 
             for (const action of node.actions || []) liftEmitCoords(action, compiledBlocks.fields);
 
+            // A rule in run(#A, …) is an expression of field #A.
+            let ruleHasError = false;
+            node.actions.forEach((action, i) => {
+               if (!action.rule) return;
+               const { src, from } = action.rule;
+               const start = tr.start + from;
+               const place = { entityKind: "trigger", blockName: name, propName: "run", baseStart: start };
+               const ast = UtoAST.parse(src);
+               pushAstErrors(ast, place);
+               const badRefs = scanSymbolRefs(src, place);
+               const unknown = this._checkUnknownFunctionsInAST(ast, {
+                  entityKind: "trigger", entityName: name, blockKind: "run", blockStart: start,
+               });
+               errors.push(...unknown);
+               if (ast.errors?.length || badRefs || unknown.length) ruleHasError = true;
+               action.rule = { key: `${name}:${i}`, src: UtoCompiler._normSrc(src), ast, start, end: start + src.length };
+            });
+            if (ruleHasError) continue;   // keep last-good, as a field with an error in run does
+
             compiledBlocks.triggers[name] = {
                ...node,
                start: tr.start,
@@ -2586,6 +2610,15 @@ export class UtoCompiler {
  * @param {CompiledProgram} compiledBlocks
  */
    _buildDiff(prevGood, textModel, compiledBlocks) {
+      // Every rule that a trigger may give a field is compiled into that field.
+      for (const name of Object.keys(textModel.triggers || {})) {
+         const trigger = compiledBlocks.triggers[name] ?? prevGood.triggers?.[name];
+         for (const { field, rule } of trigger?.actions ?? []) {
+            const def = rule && compiledBlocks.fields[field.slice(1)];
+            if (def) (def.rules ??= []).push(rule);
+         }
+      }
+
       /** @type {CompiledProgram} */
       const nextProgram = {
          source: textModel.source,
@@ -2883,6 +2916,7 @@ export class UtoCompiler {
          `size:${sizeSig}`,
          `set:${setSrc}`,
          `run:${runSrc}`,
+         `rules:${(def.rules ?? []).map(({ key, src }) => `${key}=${src}`).join("|")}`,
          `props:${propsSig}`
       ].join(";");
    }

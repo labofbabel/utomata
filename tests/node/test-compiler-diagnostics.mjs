@@ -282,7 +282,8 @@ for (const body of ["step(#A, 0);", "step(#A, 1.5);", "step(#A, -2);", "step(#A,
 for (const [body, want] of [
   ["step(#A, #B);", "step() takes one field. Write step(#A); step(#B);"],
   ["set(#A, #B);", "set() takes one field. Write set(#A); set(#B);"],
-  ["run(#A, #B);", "run() takes one field. Write run(#A); run(#B);"],
+  ["run(#A, 1, 2);", "run() takes a field and one rule, such as run(#A, &other)"],
+  ["run(#A, );", "run(#A, ) needs a rule after the comma, such as run(#A, &other)"],
   ["stop(#A, #B, #A);", "stop() takes one field. Write stop(#A); stop(#B);"],
   ["step(#A, #B, 3);", "step() takes one field. Write step(#A); step(#B);"],
   ["set(#A, 2);", "set() takes one field and nothing else"],
@@ -299,6 +300,30 @@ assert.deepEqual(errorCodes(`#A { run = log(C); } @t(step == 3) { emit(#A, k); r
 {
   const { errors } = compile(`#A { run = 1; } @t(step == 3) { run(#A) }`);
   assert.deepEqual(errors.map((e) => e.severity), ["warning"], "a missing ; is a warning");
+}
+
+// run(#A, rule): the rule goes into field #A, as an expression of that field.
+{
+  const source = (body, extra = "") => `&other = mlt(#, (2, 1, 0.5));\n#A { run = 1; }\n#B { run = 1; }${extra}\n@t(step == 3) { ${body} }`;
+  const { compiledProgram, errors } = compile(source("run(#A, &other); run(#A, #B.AVG((-1, -1), (1, 1)){ mlt(V, 2) }); run(#B);"));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(compiledProgram.fields.A.rules.map(({ key, src }) => [key, src]),
+    [["t:0", "mlt(#, (2, 1, 0.5))"], ["t:1", "#B.AVG((-1, -1), (1, 1)){ mlt(V, 2) }"]]);
+  assert.equal(compiledProgram.fields.B.rules, undefined);
+  assert.equal(compiledProgram.triggers.t.actions.length, 3);
+
+  for (const [rule, code] of [["foo(1)", "UNKNOWN_FUNCTION"], ["&none", "UNKNOWN_MACRO"], ["$none", "UNKNOWN_UNIFORM"], ["add(1", null], ["V", null]]) {
+    const text = source(`run(#A, ${rule}); stop(#B);`);
+    const result = compile(text);
+    const error = result.errors.find((e) => e.severity === "error");
+    assert.ok(error, `${rule} is reported`);
+    if (code) {
+      assert.equal(error.code, code, rule);
+      assert.equal(text.slice(error.from, error.to), rule.replace("(1)", ""), `${rule}: the place in the text`);
+    }
+    assert.equal(result.compiledProgram.triggers.t, undefined, `${rule}: a broken rule keeps the trigger out`);
+  }
+  assert.ok(compile(source("run(#A, #Z);")).errors.some((e) => e.code === "MISSING_FIELD_REFERENCE" && e.entityKind === "trigger"));
 }
 
 // Comments and empty statements in a trigger are neither run nor reported.

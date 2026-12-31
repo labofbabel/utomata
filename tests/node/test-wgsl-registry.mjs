@@ -66,7 +66,7 @@ for (const [label, table, vector] of [
    assert.ok(seen > 20, `the table calls helpers, saw ${seen}`);
 }
 
-// pick(i, e0, e1, …): a select() chain on round(i.x), clamped to the
+// pick(i, e0, e1, …): a select() tree on round(i.x), clamped to the
 // choices. idx / crd need the grid, so the tables refuse them (the field
 // and formation emitters lower them).
 for (const [label, table, v] of [
@@ -75,8 +75,8 @@ for (const [label, table, v] of [
 ]) {
    const out = call(table, "pick", [v("i"), v("e0"), v("e1"), v("e2")]);
    assert.equal((out.match(/select\(/g) || []).length, 2, `${label} pick of 3 is two selects`);
-   assert.ok(out.includes(", 0, 2) == 1)") && out.includes(", 0, 2) == 2)"), `${label} pick clamps to the choices`);
-   assert.ok(/^select\(select\(\(?e0/.test(out), `${label} pick starts from the first choice`);
+   assert.ok(out.includes(", 0, 2) >= 1)") && out.includes(", 0, 2) >= 2)"), `${label} pick clamps to the choices`);
+   assert.ok(/^select\(\(?e0/.test(out), `${label} pick starts from the first choice`);
    assert.equal(call(table, "pick", [v("i"), v("e0")]), label === "int" ? "e0" : "e0", `${label} pick of one choice is that choice`);
    assert.throws(() => call(table, "pick", [v("i")]), /pick\(\) expected at least 2 args/, `${label} pick needs a choice`);
    assert.throws(() => call(table, "idx", [v("a")]), /idx\(\) needs a field or formation grid/, `${label} idx is emitter-lowered`);

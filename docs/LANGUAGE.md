@@ -397,7 +397,7 @@ Actions a trigger may dispatch when its condition is met.
 | Action | Phase | Description |
 | --- | --- | --- |
 | `set(#field)` | immediate | re-apply a field's set (seed) expression |
-| `run(#field)` | immediate | resume a stopped field (clears its pause; does not itself advance it) |
+| `run(#field)` | immediate | resume a stopped field (clears its pause; does not itself advance it). run(#A, &other) also puts another rule in place of its run, from the next step on |
 | `stop(#field)` | immediate | stop a field from advancing |
 | `step(#field)` | immediate | advance a field one step at once, even while stopped or off its rate beat; does not resume it. step(#A, 20) makes 20 steps, one after the other |
 | `emit(…)` | drain | emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z]; with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead |
@@ -475,7 +475,7 @@ All operators take and return three-channel values; mathematically scalar result
 | `fof(a, b)` | linear falloff: 1 at distance 0, 0 at radius and beyond |
 | `idx(a)` | coordinate → cell index: which cell of this field (or formation) a coordinate falls in, per axis, in whole steps from 0; idx(C) is the current cell |
 | `crd(a)` | cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_domain; the inverse of idx |
-| `pick(a, b, …)` | pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer |
+| `pick(a, b, …)` | pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer. A field computes a costly choice only where it is chosen |
 | `clp(a, b, c)` | clamp into a range (lo,hi — or 0..hi) |
 | `mix(a, b, c)` | linear interpolate a→b by t |
 | `rmp(a, b, c, …)` | linear ramp: rmp(p, stop, stop, ...) samples evenly spaced stops by normalized p |

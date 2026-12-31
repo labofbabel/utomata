@@ -7,6 +7,7 @@
  */
 
 import { liftWGSL } from "../lang/lift.js";
+import { emitPick } from "./hoistCalls.js";
 
 // WGSLRegistry_f32.js
 // Float-mode WGSL lowering registry for Utomata.
@@ -201,14 +202,11 @@ export const WGSL_FUNCTIONS_FLOAT = {
   idx: () => { throw new Error("idx() needs a field or formation grid; it is lowered by the expression emitter."); },
   crd: () => { throw new Error("crd() needs a field or formation grid; it is lowered by the expression emitter."); },
   // pick(i, e0, e1, …): e_k with k = round(i.x), clamped to the choices.
-  // A select() chain, not arithmetic, so a NaN in an unchosen branch can't
-  // reach the result. Every branch is still evaluated.
-  pick: (_node, a) => {
+  // A field's own rule computes only that one, see emitPick().
+  pick: (_node, a, { branches = false } = {}) => {
     expectMinArgCount("pick", a, 2);
     const k = `clamp(i32(round((${vec3f(a[0])}).x)), 0, ${a.length - 2})`;
-    let out = vec3f(a[1]);
-    for (let j = 2; j < a.length; j++) out = `select(${out}, ${vec3f(a[j])}, ${k} == ${j - 1})`;
-    return out;
+    return emitPick(k, a.slice(1).map(vec3f), "f", branches);
   },
   flr: (_node, a) => emitUnaryVec3f("flr", a, (x) => `floor(${x})`),
   cil: (_node, a) => emitUnaryVec3f("cil", a, (x) => `ceil(${x})`),

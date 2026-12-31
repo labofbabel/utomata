@@ -181,8 +181,8 @@ export class Scheduler {
     // also resume any field that was individually stopped (e.g. by a `stop(#A)`
     // trigger). Otherwise a field paused during the previous run would stay
     // frozen after the reset, and the program wouldn't start consistently.
-    // Resume first, then re-init state: runAllFields only clears the per-field
-    // pause, and setAllFields re-seeds state and zeroes each field's step.
+    // Resume first, then re-init state: runAllFields clears the per-field pause
+    // and the rules that triggers chose, and setAllFields re-seeds state and zeroes each field's step.
     this.runAllFields();
     this.setAllFields();
 
@@ -596,6 +596,7 @@ export class Scheduler {
   runAllFields() {
     for (const field of this.getFieldsInStepOrder()) {
       if (field && typeof field.run === "function") field.run();
+      field?.resetRule?.();
     }
   }
 
@@ -785,10 +786,10 @@ export class Scheduler {
   }
 
   /** set, run, stop or step. Returns the encoder to go on with. */
-  _fieldAction({ verb, field, count }, context = {}) {
+  _fieldAction({ verb, field, count, rule }, context = {}) {
     const name = this.normalizeFieldRef(field);
     switch (verb) {
-      case "run": this.runField(name, context); break;
+      case "run": this.runField(name, { ...context, rule }); break;
       case "stop": this.stopField(name, context); break;
       case "set": this.setField(name, context); break;
       case "step": return this.stepField(name, count, context);

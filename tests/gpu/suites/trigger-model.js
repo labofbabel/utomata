@@ -51,8 +51,8 @@ function makeProgram(seed) {
          name: `t${i}`, kind, field: r.of(NAMES), every, phase: r.int(every), at: r.int(12),
          above: r.int(2) === 1, threshold: r.int(12) + 0.5,
          actions: Array.from({ length: 1 + r.int(4) }, () => {
-            const verb = r.of(["step", "step", "step", "set", "run", "stop"]);
-            return { verb, field: r.of(NAMES), count: verb === "step" ? r.of([null, null, 2, 3, 7]) : null };
+            const verb = r.of(["step", "step", "step", "set", "run", "run", "stop"]);
+            return { verb, field: r.of(NAMES), count: verb === "step" ? r.of([null, null, 2, 3, 7]) : null, rule: verb === "run" ? r.of([null, ...Object.keys(RULES)]) : null, other: r.of(NAMES) };
          }),
       };
    });
@@ -73,7 +73,7 @@ function write({ fields, triggers }) {
       ...fields.map((f) => `#${f.name} { dim = (1, 1); value_domain = REAL; every = ${f.every};${f.limit === null ? "" : ` limit = ${f.limit}; loop = ${f.loop && f.limit ? 1 : 0};`} set = ${f.seed}; run = ${RULES[f.rule].src(f.other)}; }`),
       log("Values", (n) => `#${n}[0, 0].x`),
       log("Steps", (n) => `#${n}.step.x`),
-      ...triggers.map((t) => `@${t.name}(${test[t.kind](t)}) { ${t.actions.map(({ verb, field, count }) => `${verb}(#${field}${count ? `, ${count}` : ""});`).join(" ")} }`),
+      ...triggers.map((t) => `@${t.name}(${test[t.kind](t)}) { ${t.actions.map(({ verb, field, count, rule, other }) => `${verb}(#${field}${count ? `, ${count}` : rule ? `, ${RULES[rule].src(other)}` : ""});`).join(" ")} }`),
    ].join("\n");
 }
 
@@ -123,10 +123,10 @@ function model({ fields, triggers }) {
       });
       for (const f of all) f.reached = [];
 
-      for (const { verb, field, count } of firing.flatMap((t) => t.actions)) {
+      for (const { verb, field, count, rule, other } of firing.flatMap((t) => t.actions)) {
          const f = state.get(field);
          if (verb === "stop") f.stopped = true;
-         else if (verb === "run") f.stopped = false;
+         else if (verb === "run") Object.assign(f, { stopped: false }, rule && { rule, other });
          else if (verb === "set") Object.assign(f, { value: f.seed, step: 0, started: false, reached: [] });
          else for (let i = 0; i < (count ?? 1); i++) advance([f], tick);
       }

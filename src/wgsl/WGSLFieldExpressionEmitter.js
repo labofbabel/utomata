@@ -681,7 +681,9 @@ export class WGSLFieldExpressionEmitter {
       const emitter = table[fn];
 
       if (emitter) {
-         let expr = emitter(node, args);
+         // The body of a helper is one expression: no room for a switch there.
+         const branches = !this._helpers.length && !this.localSymbols.length;
+         let expr = fn === "pick" ? emitter(node, args, { branches }) : emitter(node, args);
          if (role === EXPR_ROLE.COORD && this.profile.isInt) {
             // An INT kernel holds the comparison tolerance in fixed point.
             expr = expr.replace(/(?<!_iq_to_f32_3\()\bCMP_EPS\b/g, "_iq_to_f32_3(CMP_EPS)");

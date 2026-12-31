@@ -7,6 +7,7 @@
  */
 
 import { liftWGSL } from "../lang/lift.js";
+import { emitPick } from "./hoistCalls.js";
 import { WGSL_SPAN_HELPERS } from "./WGSLRegistry_f32.js";
 
 // WGSLRegistry_i32.js
@@ -221,12 +222,10 @@ export const WGSL_FUNCTIONS_INT = {
   crd: () => { throw new Error("crd() needs a field or formation grid; it is lowered by the expression emitter."); },
   // pick(i, e0, e1, …): see the FLOAT table. The index is a fixed-point
   // value, so it is converted to f32 before rounding.
-  pick: (_node, a) => {
+  pick: (_node, a, { branches = false } = {}) => {
     expectMinArgCount("pick", a, 2);
     const k = `clamp(i32(round(_iq_to_f32_3(${vec3i(a[0])}).x)), 0, ${a.length - 2})`;
-    let out = vec3i(a[1]);
-    for (let j = 2; j < a.length; j++) out = `select(${out}, ${vec3i(a[j])}, ${k} == ${j - 1})`;
-    return out;
+    return emitPick(k, a.slice(1).map(vec3i), "i", branches);
   },
   flr: (_node, a) => emitUnaryVec3i("flr", a, (x) => `_qfloor3(${x})`),
   cil: (_node, a) => emitUnaryVec3i("cil", a, (x) => `_qceil3(${x})`),

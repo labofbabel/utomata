@@ -14,6 +14,7 @@
 // _normalizeCamera, _packCameraUniform).
 
 import { WGSLFieldBackend } from "./WGSLFieldBackend.js";
+import { hoistCalls } from "./hoistCalls.js";
 import { CAMERA_VEC4S, LIGHTS_AT } from "./cameraWGSL.js";
 import { VIEWPORT_VALUES, LIGHTS } from "../render/viewportValues.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
@@ -48,7 +49,7 @@ export class WGSLViewportBackend extends WGSLFieldBackend {
       const steps = Math.max(1, Math.ceil(this.program.fieldParamDependencies.length / 4));
 
       const computed = props.map((prop, i) => {
-         const { decls, expr } = this._hoistHelperCalls(exprs[i]);
+         const { decls, expr } = hoistCalls(exprs[i]);
          return `  if (sim.values[${at(prop)}].w > 0.0) {\n${decls}    v[${at(prop)}] = ${expr};\n  }`;
       }).join("\n");
 

@@ -149,9 +149,24 @@ export class FieldRuntime {
     let step = this._fieldStarted ? this.step + 1 : 0;
     if (loop && limit > 0 && step >= limit) step = 0;   // the step that shows `set`
     // Forced by `step(#A)`: also while stopped, off its beat or past its limit.
-    const due = field._isAlive && field._hasRunProgram()
+    const due = field._isAlive && (field._hasOwnRun() || this._ruleIndex() > 0)
       && (forced || (!field._paused && field.shouldStepOnTick(tick) && (limit === null || step < limit)));
     this._plan = { step: due ? step : null };
+  }
+
+  /**
+   * Which rule the pipeline runs: 0 = the field's own, else a place in its list.
+   * An edited rule keeps its key, a trigger with a new name keeps its text. A
+   * rule that is no longer in the program gives way to the field's own.
+   */
+  _ruleIndex() {
+    const { _rule: rule, _kernel: { bindingLayout } } = this.field;
+    if (!rule) return 0;
+    const rules = bindingLayout?.rules ?? [];
+    const at = rules.findIndex(({ keys }) => keys.includes(rule.key));
+    if (at < 0) return 1 + rules.findIndex(({ src }) => src === rule.src);
+    rule.src = rules[at].src;
+    return 1 + at;
   }
 
   /**
@@ -292,7 +307,7 @@ export class FieldRuntime {
     const data = this._simData;   // writeBuffer copies it
     const view = new DataView(data);
 
-    // SimUniforms: time(0) step(4) phase(8) globalStep(12) seed.xyz(16/20/24) _pad2(28)
+    // SimUniforms: time(0) step(4) phase(8) globalStep(12) seed.xyz(16/20/24) rule(28)
     // The project seed is scalar; it is replicated into the vec3 uniform to
     // preserve the existing WGSL layout.
     const rawSeed = field.utomata._seed ?? 0;
@@ -304,7 +319,7 @@ export class FieldRuntime {
     view.setUint32(16, seed >>> 0, true);
     view.setUint32(20, seed >>> 0, true);
     view.setUint32(24, seed >>> 0, true);
-    view.setUint32(28, 0, true);
+    view.setUint32(28, this._ruleIndex(), true);
 
     names.forEach((name, i) => {
       const source = field.utomata.getFieldForLookup?.(name);

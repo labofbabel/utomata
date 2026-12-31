@@ -11,7 +11,8 @@ anything that can change how an existing sketch looks. Newest first.
   wait for the next one, and several in one trigger made a single step. A field
   that also runs by itself now takes an extra step.
 - `set`, `run`, `stop` and `step` take one field. `stop(#A, #B)` is an error:
-  write `stop(#A); stop(#B);`.
+  write `stop(#A); stop(#B);`. In `run(#A, #B)` the second part is a rule now, see
+  below.
 - A trigger on `#A.step` fires when `#A` steps. `@t(#A.step % 4 == 0)` used to
   fire on every tick while `#A` waited, stopped or between beats. When `#A` takes
   several steps in one tick, none is missed, and the trigger fires once.
@@ -21,6 +22,9 @@ anything that can change how an existing sketch looks. Newest first.
 
 **New**
 
+- `run(#A, &other)` in a trigger puts another rule in place of a field's `run`,
+  from the next step on. The field keeps its values and its step count. All rules
+  are compiled with the program, so nothing compiles at the switch.
 - `limit = 100;` lets a field take 100 steps, then it holds. With `loop = 1;` it
   starts again from `set` instead. With `limit = 0;` a field only moves through
   `step()`, so it needs no trigger to stop it first.
@@ -30,6 +34,7 @@ anything that can change how an existing sketch looks. Newest first.
 
 **Fixed**
 
+- `pick()` takes thousands of choices. From about 250 on, the field was rejected.
 - `dom_phs`, `dom_idx`, `dom_del`, `wrp` and `fof` in an I32 field work with
   `step` and in coordinates. The field used to be rejected.
 
@@ -37,6 +42,10 @@ anything that can change how an existing sketch looks. Newest first.
 
 - A batch no longer waits for the GPU after a trigger that only does `set`,
   `run`, `stop` or `step`.
+- `pick()` in a field's `set` or `run` computes a reducer or a `LATT` only for the
+  cells that choose it. Three costly choices took half the time when neighbors
+  chose the same, and no longer than before when they did not. The values are
+  the same.
 
 ## 0.3.0-beta.1 (2026-12-30)
 

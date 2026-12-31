@@ -38,6 +38,7 @@
 //
 //   verb(#field);
 //   step(#field, count);
+//   run(#field, expression);
 //
 // Output shape:
 //
@@ -510,7 +511,10 @@ class TriggerParser {
       return actions;
    }
 
-   /** One field, and for step() how many: `#A` or `#A, 20`. Null after an error. */
+   /**
+    * One field, and for step() how many: `#A` or `#A, 20`. For run() the rule to
+    * go on with: `#A, &other`, whose macro is text by now. Null after an error.
+    */
    #parseTarget(c, errors, verb) {
       const fail = (message) => {
          errors.push(message);
@@ -530,6 +534,15 @@ class TriggerParser {
       const field = ref.field;
       if (!c.consume(',')) return { field };
 
+      if (verb === "run") {
+         const rule = this.#readRule(c);
+         if (rule.commas === 0 && rule.src) return { field, rule: { src: rule.src, from: rule.from } };
+         errors.push(rule.src
+            ? `run() takes a field and one rule, such as run(${field}, &other)`
+            : `run(${field}, ) needs a rule after the comma, such as run(${field}, &other)`);
+         return null;
+      }
+
       c.skipWhitespace();
       if (c.peekIs('#')) {
          const next = this.#parseFieldRef(c)?.field ?? '#B';
@@ -543,6 +556,22 @@ class TriggerParser {
       const count = /^\d+$/.test(text) ? Number(text) : NaN;
       if (count >= 1 && count <= MAX_STEP_COUNT) return { field, count };
       return fail(`step(${field}, ${text}): the number of steps must be a whole number from 1 to ${MAX_STEP_COUNT}`);
+   }
+
+   /** The text up to the ")" that closes the action, and how many commas split it. */
+   #readRule(c) {
+      c.skipWhitespace();
+      const from = c.pos;
+      let depth = 0, commas = 0;
+      while (!c.eof()) {
+         const ch = c.peek();
+         if (depth === 0 && ch === ')') break;
+         if ("([{".includes(ch)) depth++;
+         else if (")]}".includes(ch)) depth--;
+         else if (ch === ',' && depth === 0) commas++;
+         c.advance();
+      }
+      return { src: c.src.slice(from, c.pos).trim(), from, commas };
    }
 
    // Lenient statement terminator (shared by flush/end/emit branches). Mirrors

@@ -103,6 +103,7 @@ export class Field {
     this.limit = config.limit ?? UTO_DEFAULTS.field.limit;
     this.loop = Boolean(config.loop);
     this._paused = false;
+    this._rule = null;   // { key, src } of the rule a trigger chose; null = its own run
 
     // ---- sampling-graph flag ------------------------------------------------
     // True = some field/formation samples this field's texels, so dynamic
@@ -368,8 +369,17 @@ export class Field {
     return this._runtime.commitStep(tick, encoder);
   }
 
-  /** Unpause (does not start the scheduler — only clears the per-field pause). */
-  run() { this._paused = false; }
+  /**
+   * Unpause (does not start the scheduler — only clears the per-field pause),
+   * and go on with `rule` if there is one.
+   */
+  run({ rule = null } = {}) {
+    this._paused = false;
+    if (rule) this._rule = { key: rule.key, src: rule.src };
+  }
+
+  /** Back to the field's own run. */
+  resetRule() { this._rule = null; }
 
   /** Pause this field (the scheduler still ticks but encodeStep no-ops). */
   stop() { this._paused = true; }
@@ -565,6 +575,10 @@ export class Field {
   }
 
   _hasRunProgram() {
+    return this._hasOwnRun() || Boolean(this.program?.rules?.length);
+  }
+
+  _hasOwnRun() {
     return Boolean(this.program?.hasRun ?? this.hasRun);
   }
 

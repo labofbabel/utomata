@@ -318,7 +318,7 @@ export const UTO_OPERATORS = deepFreeze({
    fof: { arity: [2], aliases: [], category: "domain", note: "linear falloff: 1 at distance 0, 0 at radius and beyond" },
    idx: { arity: [1], aliases: [], category: "domain", note: "coordinate → cell index: which cell of this field (or formation) a coordinate falls in, per axis, in whole steps from 0; idx(C) is the current cell" },
    crd: { arity: [1], aliases: [], category: "domain", note: "cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_domain; the inverse of idx" },
-   pick: { arity: [2], variadic: { min: 2 }, aliases: [], category: "domain", note: "pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer" },
+   pick: { arity: [2], variadic: { min: 2 }, aliases: [], category: "domain", note: "pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer. A field computes a costly choice only where it is chosen" },
    clp: { arity: [2, 3], aliases: [], category: "domain", note: "clamp into a range (lo,hi — or 0..hi)" },
    mix: { arity: [3], aliases: [], category: "domain", note: "linear interpolate a→b by t" },
    rmp: { arity: [3], variadic: { min: 3 }, aliases: [], category: "domain", note: "linear ramp: rmp(p, stop, stop, ...) samples evenly spaced stops by normalized p" },
@@ -634,7 +634,7 @@ export const UTO_VIEWPORT_READS = deepFreeze({
 export const UTO_TRIGGERS = deepFreeze({
    actions: {
       set:   { phase: "immediate", target: "field", note: "re-apply a field's set (seed) expression" },
-      run:   { phase: "immediate", target: "field", note: "resume a stopped field (clears its pause; does not itself advance it)" },
+      run:   { phase: "immediate", target: "field", note: "resume a stopped field (clears its pause; does not itself advance it). run(#A, &other) also puts another rule in place of its run, from the next step on" },
       stop:  { phase: "immediate", target: "field", note: "stop a field from advancing" },
       step:  { phase: "immediate", target: "field", note: "advance a field one step at once, even while stopped or off its rate beat; does not resume it. step(#A, 20) makes 20 steps, one after the other" },
       emit:  { phase: "drain", note: "emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z]; with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead" },

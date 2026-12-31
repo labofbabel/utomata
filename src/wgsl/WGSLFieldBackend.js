@@ -49,6 +49,7 @@ import {
 } from "./WGSLFieldReducerEmitter.js";
 
 import { enumConstants } from "../lang/lexiconQueries.js";
+import { hoistCalls } from "./hoistCalls.js";
 
 
 // Enum value sets sourced from the canonical lexicon.
@@ -300,6 +301,14 @@ export class WGSLFieldBackend {
       this.setAST = program.set?.ast;
       this.runAST = program.run?.ast;
 
+      // Rules that a trigger can put in place of run, each text once.
+      this.rules = [];
+      for (const { key, src, ast } of program.rules ?? []) {
+         const same = this.rules.find((rule) => rule.src === src);
+         if (same) same.keys.push(key);
+         else this.rules.push({ src, ast, keys: [key] });
+      }
+
       this.depNames = program.dependencies || [];
       this.usesSelf = Boolean(program.usesSelf);
 
@@ -323,8 +332,9 @@ export class WGSLFieldBackend {
          );
       }
 
-      const { exprs: [setExpr, runExpr], ...decls } = this._emitExpressions([this.setAST, this.runAST]);
-      const code = this._wrapAsKernel({ setExpr, runExpr, ...decls });
+      const { exprs: [setExpr, runExpr, ...ruleExprs], ...decls } =
+         this._emitExpressions([this.setAST, this.runAST, ...this.rules.map((rule) => rule.ast)]);
+      const code = this._wrapAsKernel({ setExpr, runExpr, ruleExprs, ...decls });
 
       return {
          code,
@@ -395,6 +405,7 @@ export class WGSLFieldBackend {
          selfOutput: null,
          sim: null,
          steps: [...(this.program.fieldParamDependencies ?? [])],   // fields behind sim.steps
+         rules: this.rules.map(({ src, keys }) => ({ src, keys })),   // sim.rule is the place in this list, from 1
          deps: {},
          depPolicies: {},
          viewportDeps: {},
@@ -475,56 +486,6 @@ export class WGSLFieldBackend {
       };
    }
 
-   /**
-    * REDUCER/LATTICE CALL HOISTING (perf, pairs with the reducer-source
-    * dedup in WGSLFieldReducerEmitter._internReducerFn).
-    *
-    * Macros duplicate helper CALLS as well as helper
-    * sources: `&a` holding a reducer and referenced twice yields two
-    * identical `_reduce_N(…)` executions — each a full window loop. Helper
-    * calls are pure within an invocation, so each distinct call is computed
-    * once per phase branch, in a `let`, and every occurrence reads that. A
-    * canonical boids sketch drops from 14 loop executions per cell to 5.
-    *
-    * A call's arguments can hold calls (a LATT's coordinate); those come first.
-    */
-   _hoistHelperCalls(expr) {
-      const locals = new Map();   // full call -> local name
-      const perFn = new Map();    // function -> how many distinct calls so far
-      const decls = [];
-
-      const hoist = (text) => {
-         const callRe = /\b(?:_reduce_\d+|_latt_[a-z0-9]+_\d+)\(/g;
-         let out = "", at = 0, match;
-         while ((match = callRe.exec(text)) !== null) {
-            const open = callRe.lastIndex;
-            let end = open;
-            for (let depth = 1; depth > 0; end++) {
-               if (text[end] === "(") depth++;
-               else if (text[end] === ")") depth--;
-               else if (end >= text.length) throw new Error("[WGSLFieldBackend] Unbalanced helper call.");
-            }
-
-            const call = `${match[0]}${hoist(text.slice(open, end - 1))})`;
-            let local = locals.get(call);
-            if (!local) {
-               const fn = match[0].slice(0, -1);
-               const n = perFn.get(fn) ?? 0;
-               perFn.set(fn, n + 1);
-               local = `${fn}_v${n || ""}`;
-               locals.set(call, local);
-               decls.push(`     let ${local} = ${call};\n`);
-            }
-            out += text.slice(at, match.index) + local;
-            at = callRe.lastIndex = end;
-         }
-         return out + text.slice(at);
-      };
-
-      const hoisted = hoist(expr);
-      return { decls: decls.join(""), expr: hoisted };
-   }
-
    _emitTexDimsDecls() {
       let code = "";
 
@@ -597,7 +558,7 @@ var<uniform> utoParams : UtoParameters;
 `;
    }
 
-   _wrapAsKernel({ setExpr, runExpr, reducerDecls, latticeDecls }) {
+   _wrapAsKernel({ setExpr, runExpr, ruleExprs, reducerDecls, latticeDecls }) {
       const b = this.bindingLayout;
 
       // The self textures are the only bindings whose dimension
@@ -620,10 +581,10 @@ var outputTex : ${selfStoreDim}<${this.profile.storageFormat()}, write>;`;
 
       const colorDecl = `var color : ${this.profile.outputVec4Type()};`;
 
-      const setHoist = this._hoistHelperCalls(this.profile.makeOutputColor(setExpr));
-      const runHoist = this._hoistHelperCalls(this.profile.makeOutputColor(runExpr));
-      const setColorExpr = setHoist.expr;
-      const runColorExpr = runHoist.expr;
+      const branch = (expr) => {
+         const hoist = hoistCalls(this.profile.makeOutputColor(expr));
+         return `${hoist.decls}     color = ${hoist.expr};`;
+      };
 
       return /* wgsl */`
 ${this.preamble}
@@ -643,7 +604,7 @@ struct SimUniforms {
   phase : u32,
   globalStep : u32,    // global scheduler tick (the bare step builtin)
   seed : vec3<u32>,   // scalar project RNG salt replicated across xyz; 0 = identity
-  _pad2 : u32,${b.steps.length ? `
+  rule : u32,          // 0 = the field's own run, else one that a trigger chose${b.steps.length ? `
   steps : array<vec4<f32>, ${Math.ceil(b.steps.length / 4)}>,   // #A.step of other fields` : ""}
 };
 
@@ -684,9 +645,11 @@ ${this._emitTexDimsDecls()}
   ${colorDecl}
    // set / run
    if (sim.step == 0u) {
-${setHoist.decls}     color = ${setColorExpr};
-   } else {
-${runHoist.decls}     color = ${runColorExpr};
+${branch(setExpr)}
+   }${ruleExprs.map((expr, i) => ` else if (sim.rule == ${i + 1}u) {
+${branch(expr)}
+   }`).join("")} else {
+${branch(runExpr)}
    }
 
    textureStore(outputTex, ${this.is3D ? "vec3<i32>(i32(ix), i32(iy), i32(iz))" : "vec2<i32>(i32(ix), i32(iy))"}, color);

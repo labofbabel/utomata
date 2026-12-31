@@ -12,7 +12,8 @@
 //           using the running field's dim and coord_dom. idx(C) is the cell.
 //   crd(a)  the centre of cell a, in the field's coord_dom; crd(idx(C)) = C.
 //   pick(i, e0, e1, …)  e_k for k = round(i.x), clamped to the choices; a
-//           select() chain, so a NaN in an unchosen branch can't leak.
+//           NaN in an unchosen branch can't leak. Costly choices are only
+//           computed where they are chosen; the values are the same.
 //
 // A one-cell axis (y of a 1D field, z of a 2D field) is index 0 at its
 // layer's centre, like everywhere else.
@@ -105,6 +106,76 @@ export default async function pickSuite({ check }) {
             if (!near3(got, wv, 1e-3)) bad = `cell (${t}) got ${got.map((v) => +v.toFixed(4))}, want ${wv}`;
          });
          check(!bad, label, bad ?? "");
+      }
+   }
+
+   // ---- costly choices: the same values as one field for each ---------------
+   {
+      const R = ["#src.AVG((-1, -1), (1, 1))", "#src.MAX((-2, 0), (2, 0))", "LATT[mlt(C, 5)]{ R }", "mlt(0.4, add(#src.AVG((-1, -1), (1, 1)), #src.MAX((-2, 0), (2, 0))))"];
+      const BY = {
+         "the whole field": "2", cells: "mod(add(idx(C).x, idx(C).y), 4)", random: "flr(mlt(rand(step), 3.999))", "another field": "#which",
+         "a costly index": "mlt(#which.MAX((-1, 0), (1, 0)), 1)",
+      };
+      const SHAPE = {
+         "alone": (i) => `pick(${i}, ${R.join(", ")})`,
+         "used twice, and a choice outside it": (i) => `mlt(0.2, add(pick(${i}, ${R.join(", ")}), mlt(pick(${i}, ${R.join(", ")}), 2), ${R[0]}))`,
+         "one inside another": (i) => `pick(${i}, ${R[0]}, pick(sub(${i}, 1), ${R[1]}, ${R[2]}), ${R[2]}, pick(${i}, 0, 0, 0, ${R[3]}))`,
+         "inside a coordinate": (i) => `#src(pick(${i}, ${R.join(", ")}))`,
+         "in the arguments of a reducer": (i) => `#src.AVG((-1, -1), pick(${i}, (1, 1), #src.MAX((-1, -1), (1, 1)), (2, 2), 0))`,
+         "inside a reducer": (i) => `#src.SUM((-1, -1), (1, 1)){ mlt(V, 0.03, pick(add(idx(C).x, U.x), 1, 2, #src.AVG[-1, 1], 3)) }`,
+         "between sums": (i) => `mlt(0.5, sub(pick(${i}, ${R.join(", ")}), 1)).zyx`,
+      };
+      // The same with every choice a field of its own, and a pick() of plain reads.
+      const plain = (text) => R.toReversed().reduce((t, r, k) => t.replaceAll(r, `#r${R.length - 1 - k}`), text);
+      for (const mode of ["F32", "I32"]) {
+         const own = mode === "I32" ? (t) => t.replaceAll(R[2], "sin(mlt(C, 5))") : (t) => t;
+         const base = "dim = (13, 9); value_domain = " + (mode === "I32" ? "SIGNED" : "REAL") + ";";
+         const lines = [
+            `#src { dim = (13, 9); set = rand(3); run = #; }`,
+            `#which { dim = (13, 9); value_domain = REAL; set = flr(mlt(rand(5), 3.999)); run = #; }`,
+            ...R.map((r, k) => `#r${k} { ${base} mode = ${mode}; run = ${own(r)}; }`),
+         ];
+         const names = [];
+         for (const [shape, make] of Object.entries(SHAPE)) {
+            for (const [by, index] of Object.entries(BY)) {
+               const n = names.length;
+               names.push([`p${n}`, `${mode}: pick by ${by}, ${shape}`]);
+               const text = make(index), random = by === "random";
+               lines.push(`#p${n} { ${base} mode = ${mode}; run = ${own(text)}; }`, `#q${n} { ${base} mode = ${mode}; run = ${plain(text)}; }`);
+               if (random) lines.push(`@freeze${n}(step == 5) { stop(#q${n}); stop(#p${n}); }`);
+            }
+         }
+         const { fields, rejected } = await runSketch(lines.join("\n").replaceAll("rand(step)", "rand(9)"), { ticks: 4, read: names.flatMap(([p]) => [p, p.replace("p", "q")]) });
+         for (const [p, label] of names) {
+            const q = p.replace("p", "q");
+            const refused = rejected[p] ?? rejected[q];
+            if (refused) { check(false, label, `rejected: ${refused[0]}`); continue; }
+            let bad = null, seen = new Set();
+            eachCell([13, 9, 1], (t) => {
+               const a = fields[p].at(...t), b = fields[q].at(...t);
+               seen.add(a.map((v) => v.toFixed(3)).join());
+               if (!bad && !near3(a, b, 1e-3)) bad = `cell (${t}) got ${a.map((v) => +v.toFixed(4))}, want ${b.map((v) => +v.toFixed(4))}`;
+            });
+            check(!bad && seen.size > 3, label, bad ?? `only ${seen.size} different values`);
+         }
+      }
+   }
+
+   // ---- long tables ----------------------------------------------------------
+   {
+      const N = [245, 256, 257, 1000, 3000];
+      const entry = (k) => [k % 200, (k * 7) % 100, -(k % 13)];
+      const table = (n) => Array.from({ length: n }, (_, k) => `(${entry(k).join(", ")})`).join(", ");
+      const { fields, rejected } = await runSketch(N.map((n) =>
+         `#t${n} { dim = (60, 60); value_domain = REAL; run = pick(add(idx(C).x, mlt(idx(C).y, 60)).x, ${table(n)}); }`).join("\n"), { ticks: 2, read: N.map((n) => `t${n}`) });
+      for (const n of N) {
+         let bad = rejected[`t${n}`]?.[0] ?? null;
+         eachCell([60, 60, 1], (t) => {
+            if (bad) return;
+            const got = fields[`t${n}`].at(...t), want = entry(Math.min(t[0] + 60 * t[1], n - 1));
+            if (!near3(got, want)) bad = `cell (${t}) got ${got}, want ${want}`;
+         });
+         check(!bad, `a table of ${n} vectors`, bad ?? "");
       }
    }
 
