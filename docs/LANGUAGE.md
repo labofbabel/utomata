@@ -397,7 +397,7 @@ Actions a trigger may dispatch when its condition is met.
 | `set(#field)` | immediate | re-apply a field's set (seed) expression |
 | `run(#field)` | immediate | resume a stopped field (clears its pause; does not itself advance it) |
 | `stop(#field)` | immediate | stop a field from advancing |
-| `step(#field)` | immediate | advance a field exactly one step on the next tick, even while stopped or off its rate beat; does not resume it |
+| `step(#field)` | immediate | advance a field one step at once, even while stopped or off its rate beat; does not resume it. step(#A, 20) makes 20 steps, one after the other |
 | `emit(…)` | drain | emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z]; with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead |
 | `flush(…)` | drain | commit pending output rows and await writes; continue the run |
 | `end(…)` | drain | await output finalization and finish the batch; later actions do not run |

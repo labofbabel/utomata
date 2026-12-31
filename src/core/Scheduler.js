@@ -13,6 +13,9 @@ import { DEFAULT_FIELD_NAME, THUMBNAIL_FIELD_NAME } from "../lang/UtoLexicon.js"
 /** A trigger's cell, as a key: the same cell of the same field is read once. */
 const cellKey = (p) => `${p.source}|${p.coords.x}|${p.coords.y}`;
 
+/** Actions that only command fields. */
+const FIELD_VERBS = new Set(["set", "run", "stop", "step"]);
+
 export class Scheduler {
   constructor(utomata, opts = {}) {
     this.utomata = utomata;
@@ -74,6 +77,7 @@ export class Scheduler {
     this._settling = null;      // { tick, simTimeSeconds, record, promise }
     this._cellValues = null;    // Map(key → value) for the evaluation under way
     this._owedTicks = 0;        // due ticks that wait for the copy
+    this.simTimeSeconds = 0;    // of the latest tick
   }
 
   /**
@@ -187,7 +191,12 @@ export class Scheduler {
     return true;
   }
 
-  step(encoder) {
+  /**
+   * Encode one tick and the actions of its triggers. A step(#A) action may have
+   * to submit `encoder` first, with `next(encoder)`, which returns a new one.
+   * Returns the encoder to go on with.
+   */
+  step(encoder, next = (e) => this.utomata.submitAndRenew(e)) {
     // `step` is the 0-based index of the frame about to be computed, and it is
     // the SINGLE source of truth read identically by field kernels, formation
     // and viewport expressions, and triggers. The kernel reads it at dispatch;
@@ -211,6 +220,8 @@ export class Scheduler {
         ? frameIndex / this.simHz
         : frameIndex * this.offlineTimeStep;
 
+    this.simTimeSeconds = simTimeSeconds;
+
     // [PROFILER] one simulation tick (all fields, all formations)
     const __profStep = this.utomata?.profiler?.start("scheduler.tick");
     this.encodeSimulationTick(encoder, frameIndex, simTimeSeconds);
@@ -224,10 +235,11 @@ export class Scheduler {
       const record = this.utomata.reader.recordCells(encoder, cells);
       this._settling = { tick: this.tick, simTimeSeconds, record, promise: null };
     } else {
-      this.evaluateTriggersAfterTick(this.tick, simTimeSeconds, encoder);
+      encoder = this.evaluateTriggersAfterTick(this.tick, simTimeSeconds, encoder, next);
     }
 
     __profStep?.end({ tick: this.tick, fields: this.utomata?.fields?.size ?? 0 });
+    return encoder;
   }
 
   /** The cells that enabled triggers compare, each once. */
@@ -304,14 +316,15 @@ export class Scheduler {
       !this.utomata?.isBaselinePending?.();
   }
 
-  /** Encode one owed tick. */
+  /** Encode one owed tick. Returns the encoder to submit. */
   encodeOwedTick(encoder) {
     this._owedTicks -= 1;
     const startTick = this.tick;
-    this.step(encoder);
+    encoder = this.step(encoder);
     this.utomata?._emitFrameEvent?.('frame.ticks', {
       ticksToRun: 1, startTick, endTick: this.tick, timeMs: this.lastSimFrameTimeMs,
     }, { source: 'Scheduler' });
+    return encoder;
   }
 
   /**
@@ -330,7 +343,7 @@ export class Scheduler {
 
     for (let i = 0; i < ticksToRun; i++) {
       if (i > 0) encoder = next(encoder);
-      this.step(encoder);
+      encoder = this.step(encoder, next);
     }
 
     this.utomata?._emitFrameEvent?.('frame.ticks', {
@@ -496,9 +509,12 @@ export class Scheduler {
   // compiling on load, or when no steppable field exists). Informational only:
   // the global clock advances regardless — see the CLOCK POLICY in step().
   encodeSimulationTick(encoder, tick, simTimeSeconds) {
-    const fields = this.getFieldsInStepOrder();
+    return this._encodePass(this.getFieldsInStepOrder(), encoder, tick, simTimeSeconds);
+  }
 
-    for (const field of fields) field.planStep?.(tick);
+  /** One pass over `fields`: all read the state before it. */
+  _encodePass(fields, encoder, tick, simTimeSeconds, forced = false) {
+    for (const field of fields) field.planStep?.(tick, forced);
 
     this.utomata.encodeViewportPoses?.(encoder, fields.map((f) => f.dependencies ?? []));
 
@@ -548,17 +564,33 @@ export class Scheduler {
   }
 
   /**
-   * Arm a single manual advance on one field (DSL `step(#A)`). The field takes
-   * exactly one step on the NEXT tick — even if stopped, even off its rate
-   * beat — and does not unpause. Deferred by design: see Field.stepOnce.
+   * DSL `step(#A, count)`: advance a field at once, `count` times. Each step
+   * reads what the one before it left. Works on a stopped field and off its
+   * beat, and does not resume it. Without an encoder it submits its own.
+   * Returns the encoder to go on with.
    */
-  stepFieldOnce(name) {
-    const field = this.utomata.getField(name);
-    if (!field || typeof field.stepOnce !== "function") return false;
+  stepField(name, count = 1, { encoder = null, next, tick = this.tick, simTimeSeconds = this.simTimeSeconds } = {}) {
+    const u = this.utomata;
+    const field = u.getField(name);
+    if (!field) return encoder;
 
-    field.stepOnce();
+    const own = !encoder;
+    if (own) {
+      encoder = u.device.createCommandEncoder();
+      next = (e) => u.submitAndRenew(e);
+    }
+    // Drawing a viewport writes its uniforms, which would reach drawings
+    // already in this encoder.
+    const draws = field.readsViewport();
 
-    return true;
+    for (let i = 0; i < count; i++) {
+      if (draws) encoder = next(encoder);
+      this._encodePass([field], encoder, tick, simTimeSeconds, true);
+    }
+
+    if (!own) return encoder;
+    u._submitCommandEncoderSafely(encoder, { label: "step()", source: "Scheduler" });
+    return null;
   }
 
   runAllFields() {
@@ -620,11 +652,15 @@ export class Scheduler {
   }
 
 
-  evaluateTriggersAfterTick(tick, simTimeSeconds, encoder) {
+  /** Returns the encoder to go on with, see step(). */
+  evaluateTriggersAfterTick(tick, simTimeSeconds, encoder, next) {
     const triggers = this.utomata.listTriggers();
     // Test every condition before acting: a trigger that resets a field must
     // not change what the next one sees.
     const due = [];
+
+    // `#A.step` is tested when #A steps, not while it waits.
+    const newSteps = new Map(this.getFieldsInStepOrder().map((field) => [field.name, field.takeNewSteps()]));
 
     for (const record of triggers) {
       const name = record.name;
@@ -633,26 +669,26 @@ export class Scheduler {
       if (!name || !trigger) continue;
       if (this.triggerEnabled.get(name) === false) continue;
 
-      const isActive = this.evaluateTriggerPredicate(trigger.predicate);
+      const isActive = this.evaluateTriggerPredicate(trigger.predicate, newSteps);
       const wasActive = this.triggerActive.get(name) === true;
 
       this.triggerActive.set(name, isActive);
 
-      // Periodic predicates (step % every == phase) are event-like: they fire
-      // on every matching tick — including "% 1 == 0" (every step), which is
-      // always true and would never re-edge. Comparison predicates are
-      // level-like: fire once on the rising edge (false -> true) so they don't
-      // re-fire while the condition stays true.
-      const isPeriodic = trigger.predicate?.kind === "periodic";
+      // A periodic predicate, and any on a field's step, is an event: it fires
+      // whenever it matches, including "% 1 == 0", which always does. A cell,
+      // or `step == N`, stays true: it fires when it becomes so.
+      const { kind, source } = trigger.predicate ?? {};
+      const isEvent = kind === "periodic" || (kind === "comparison" && source);
 
-      if (isPeriodic ? !isActive : (!isActive || wasActive)) continue;
+      if (!isActive || (wasActive && !isEvent)) continue;
 
       if (Array.isArray(trigger.actions)) due.push(...trigger.actions);
     }
 
     for (const action of due) {
-      this.executeTriggerAction(action, { encoder, tick, simTimeSeconds });
+      encoder = this.executeTriggerAction(action, { encoder, next, tick, simTimeSeconds });
     }
+    return encoder;
   }
 
   /**
@@ -675,7 +711,8 @@ export class Scheduler {
     return this.tick;
   }
 
-  evaluateTriggerPredicate(predicate) {
+  /** `newSteps`: field name → the [first, last] steps it took since the last test. */
+  evaluateTriggerPredicate(predicate, newSteps) {
     if (!predicate || typeof predicate !== "object") return false;
 
     // Single-cell field-value predicate: #A[x,y].component < | > value.
@@ -691,27 +728,24 @@ export class Scheduler {
       return predicate.op === "<" ? c < threshold : c > threshold;
     }
 
-    let value;
-    if (predicate.source) {
-      const field = this.getFieldByTriggerRef(predicate.source);
-      if (!field) return false;
-      value = this.getFieldPropertyForTrigger(field, predicate.property);
-    } else {
-      value = this.globalStepValue();
-    }
-
-    if (!Number.isInteger(value)) return false;
+    // Several steps of a field in one tick are tested as one range, so that
+    // none is missed; the trigger fires once.
+    const range = predicate.source
+      ? newSteps?.get(this.normalizeFieldRef(predicate.source))
+      : [this.globalStepValue(), this.globalStepValue()];
+    if (!range) return false;
+    const [first, last] = range;
 
     switch (predicate.kind) {
       case "comparison":
-        return value === predicate.value;
+        return first <= predicate.value && predicate.value <= last;
 
-      case "periodic":
-        return (
-          Number.isInteger(predicate.every) &&
-          predicate.every > 0 &&
-          value % predicate.every === predicate.phase
-        );
+      case "periodic": {
+        const { every, phase } = predicate;
+        if (!Number.isInteger(every) || every < 1) return false;
+        const latest = last - ((last - phase) % every + every) % every;   // the last match up to `last`
+        return latest >= first;
+      }
 
       default:
         return false;
@@ -720,7 +754,8 @@ export class Scheduler {
 
 
   executeTriggerAction(action, context) {
-    if (!action || typeof action !== "object") return;
+    const { encoder } = context;
+    if (!action || typeof action !== "object") return encoder;
 
     // BATCH / offline: defer EVERY action to the post-sync drain so they run in
     // SOURCE ORDER on settled GPU state. This is essential when a trigger mixes
@@ -728,7 +763,7 @@ export class Scheduler {
     // must capture the evolved step BEFORE set() resets it. (See _drainActions.)
     if (this._offline) {
       this._pendingDrainActions.push(action);
-      return;
+      return encoder;
     }
 
     // REALTIME: there is no post-submit drain here, so emit/flush/end/next/halt
@@ -742,21 +777,23 @@ export class Scheduler {
         );
         this._warnedRealtimeDrain = true;
       }
-      return;
+      return encoder;
     }
 
-    const targets = Array.isArray(action.targets) ? action.targets : [];
-    for (const ref of targets) {
-      const name = this.normalizeFieldRef(ref);
-      if (!name) continue;
-      switch (verb) {
-        case "run": this.runField(name, context); break;
-        case "stop": this.stopField(name, context); break;
-        case "set": this.setField(name, context); break;
-        case "step": this.stepFieldOnce(name); break;
-        default: this._warnUnknownVerb(verb); break;
-      }
+    return this._fieldAction(action, context);
+  }
+
+  /** set, run, stop or step. Returns the encoder to go on with. */
+  _fieldAction({ verb, field, count }, context = {}) {
+    const name = this.normalizeFieldRef(field);
+    switch (verb) {
+      case "run": this.runField(name, context); break;
+      case "stop": this.stopField(name, context); break;
+      case "set": this.setField(name, context); break;
+      case "step": return this.stepField(name, count, context);
+      default: this._warnUnknownVerb(verb); break;
     }
+    return context.encoder;
   }
 
   /**
@@ -768,7 +805,7 @@ export class Scheduler {
    *   next  → emits "input.next"
    *   halt  → halt()
    *   end   → emits "output.end" (returns ended=true)
-   *   set/run/stop → field command, self-managed encoder (no tick encoder here)
+   *   set/run/stop/step → field command, self-managed encoder (no tick encoder here)
    * Order matters: a emit() before a set() in the same trigger reads the evolved
    * state first, then set() resets. Returns true if an end() was seen.
    */
@@ -810,23 +847,12 @@ export class Scheduler {
         await this._emitSystemAsync("output.end", { tick: this.tick });
         ended = true;
         break; // end() is terminal; later actions must not start another run.
-      } else if (a.verb === "set" || a.verb === "run" || a.verb === "stop" || a.verb === "step") {
+      } else if (FIELD_VERBS.has(a.verb)) {
         // Field commands, in source order. Pass NO encoder so each self-manages
         // its own command buffer (the tick encoder is already submitted). A
         // set() here runs AFTER any preceding emit() in the same trigger, so the
         // read captured the pre-reset (evolved) state.
-        //
-        // step() needs no encoder at all: it only arms a flag that the NEXT
-        // tick's encodeSimulationTick consumes (see Field.stepOnce).
-        const targets = Array.isArray(a.targets) ? a.targets : [];
-        for (const ref of targets) {
-          const name = this.normalizeFieldRef(ref);
-          if (!name) continue;
-          if (a.verb === "set") this.setField(name);
-          else if (a.verb === "run") this.runField(name);
-          else if (a.verb === "stop") this.stopField(name);
-          else if (a.verb === "step") this.stepFieldOnce(name);
-        }
+        this._fieldAction(a);
       } else {
         this._warnUnknownVerb(a.verb);
       }
@@ -897,16 +923,6 @@ export class Scheduler {
     const name = this.normalizeFieldRef(ref);
     if (!name) return null;
     return this.utomata.getField(name);
-  }
-
-  getFieldPropertyForTrigger(field, property) {
-    switch (property) {
-      case "step":
-        return field.step;
-
-      default:
-        return undefined;
-    }
   }
 
   // =========================================================
@@ -1094,8 +1110,12 @@ export class Scheduler {
       const isLastTick = i === ticks - 1;
       const periodicSync = awaitEvery > 0 && (i + 1) % awaitEvery === 0;
       const hasPendingActions = this._pendingDrainActions.length > 0;
+      // set, run, stop and step only queue more GPU work: nothing to wait for.
+      const needsSync = this._pendingDrainActions.some(({ verb }) => !FIELD_VERBS.has(verb));
 
-      if (shouldCapture || periodicSync || isLastTick || hasPendingActions) {
+      if (hasPendingActions && !needsSync && !shouldCapture && !periodicSync && !isLastTick) {
+        await this._drainActions();
+      } else if (shouldCapture || periodicSync || isLastTick || hasPendingActions) {
         await u.device.queue.onSubmittedWorkDone();
 
         // Safe point after submitted work has completed.

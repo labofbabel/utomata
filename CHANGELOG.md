@@ -3,6 +3,30 @@
 What changed in each version of Utomata: the language, the JavaScript API, and
 anything that can change how an existing sketch looks. Newest first.
 
+## Unreleased
+
+**Can change how a sketch looks**
+
+- `step(#A)` in a trigger acts at once, after the step that fired it. It used to
+  wait for the next one, and several in one trigger made a single step. A field
+  that also runs by itself now takes an extra step.
+- `set`, `run`, `stop` and `step` take one field. `stop(#A, #B)` is an error:
+  write `stop(#A); stop(#B);`.
+- A trigger on `#A.step` fires when `#A` steps. `@t(#A.step % 4 == 0)` used to
+  fire on every tick while `#A` waited, stopped or between beats. When `#A` takes
+  several steps in one tick, none is missed, and the trigger fires once.
+
+**New**
+
+- Several passes within one step. `step(#A); step(#B);` runs one after the other,
+  and `#B` reads the new `#A`, so a chain of fields has no lag. `step(#A, 20)`
+  makes 20 steps, up to 1000. Each counts in `#A.step`, and sees viewports as they are by then.
+
+**Faster**
+
+- A batch no longer waits for the GPU after a trigger that only does `set`,
+  `run`, `stop` or `step`.
+
 ## 0.3.0-beta.1 (2026-12-30)
 
 **Can change how a sketch looks**

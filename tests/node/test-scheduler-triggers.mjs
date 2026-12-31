@@ -22,22 +22,28 @@ import { getTriggerActionNames, getTriggerPredicateProps } from "../../src/lang/
 
 function makeHarness(triggers, fieldNames = [], { warmup = 0 } = {}) {
   const fieldMap = new Map(
-    fieldNames.map((n) => [n, { name: n, step: 0, paused: false, stepOnce: false }])
+    fieldNames.map((n) => [n, { name: n, step: 0, paused: false, isNew: false, takeNewSteps() { const { isNew } = this; this.isNew = false; return isNew ? [this.step, this.step] : null; } }])
   );
   const fired = [];
   const uto = {
     listTriggers: () => triggers.map((t) => ({ name: t.name, def: t.def })),
     getTrigger: (n) => triggers.find((t) => t.name === n)?.def ?? null,
     getField: (n) => fieldMap.get(n) ?? null,
+    listFields: () => [...fieldMap.values()],
     _emitSystemEvent() {},
   };
   const s = new Scheduler(uto);
   s.runField = (n) => { const f = fieldMap.get(n); if (f) f.paused = false; fired.push({ verb: "run", name: n, at: s.tick }); return true; };
   s.stopField = (n) => { const f = fieldMap.get(n); if (f) f.paused = true; fired.push({ verb: "stop", name: n, at: s.tick }); return true; };
   s.setField = (n) => { const f = fieldMap.get(n); if (f) f.step = 0; fired.push({ verb: "set", name: n, at: s.tick }); return true; };
-  // Mirrors Scheduler.stepFieldOnce -> Field.stepOnce: arms a flag, does NOT
-  // unpause and does NOT advance now. The advance lands on the next tick.
-  s.stepFieldOnce = (n) => { const f = fieldMap.get(n); if (f) f.stepOnce = true; fired.push({ verb: "step", name: n, at: s.tick }); return true; };
+  // Advances the field at once, and does NOT unpause it.
+  s.stepField = (n, count = 1, { encoder } = {}) => {
+    const f = fieldMap.get(n);
+    f.step += count;
+    f.isNew = true;
+    fired.push({ verb: "step", name: n, at: s.tick });
+    return encoder;
+  };
   for (const t of triggers) s.onTriggerChanged(t.name);
 
   let frame = 0;
@@ -47,14 +53,9 @@ function makeHarness(triggers, fieldNames = [], { warmup = 0 } = {}) {
     if (!stepping) return 0; // warm-up: kernels not ready, nothing steps
     let n = 0;
     for (const f of fieldMap.values()) {
-      // Models FieldRuntime.encodeStep: the one-shot flag is consumed every
-      // tick and overrides the pause gate, without clearing the pause.
-      const forced = f.stepOnce;
-      f.stepOnce = false;
-      if (f.paused && !forced) continue;
-      // A forced advance is +1 from the field's own step; a normal rate-1 tick
-      // tracks the global frame index.
-      f.step = forced && f.paused ? f.step + 1 : frameIndex;
+      if (f.paused) continue;
+      f.step = frameIndex;
+      f.isNew = true;
       n++;
     }
     return n;
@@ -66,7 +67,7 @@ function makeHarness(triggers, fieldNames = [], { warmup = 0 } = {}) {
 
 const cmp = (value, source = null) => ({
   predicate: { kind: "comparison", source, property: "step", op: "==", value },
-  actions: [{ verb: "stop", targets: ["#colormap"] }],
+  actions: [{ verb: "stop", field: "#colormap" }],
 });
 
 // --- 1) Global step == N fires at frame index N (0-based) --------------------
@@ -118,7 +119,7 @@ const cmp = (value, source = null) => ({
 
 // --- 6) Periodic global trigger fires on schedule (0-based) ------------------
 {
-  const def = { predicate: { kind: "periodic", source: null, property: "step", op: "==", every: 4, phase: 0 }, actions: [{ verb: "run", targets: ["#colormap"] }] };
+  const def = { predicate: { kind: "periodic", source: null, property: "step", op: "==", every: 4, phase: 0 }, actions: [{ verb: "run", field: "#colormap" }] };
   const { fired, advance } = makeHarness([{ name: "beat", def }], ["colormap"]);
   advance(12); // frames 0..11; step%4==0 at 0,4,8
   assert.deepEqual(fired.map((f) => f.at), [0, 4, 8], "periodic every-4 fires at frames 0/4/8");
@@ -165,7 +166,7 @@ const cmp = (value, source = null) => ({
 {
   const def = {
     predicate: { kind: "periodic", source: null, property: "step", op: "==", every: 4, phase: 0 },
-    actions: [{ verb: "step", targets: ["#colormap"] }],
+    actions: [{ verb: "step", field: "#colormap" }],
   };
   const { fieldMap, fired, advance } = makeHarness([{ name: "manual", def }], ["colormap"]);
   fieldMap.get("colormap").paused = true; // stopped: only step() may advance it
@@ -181,11 +182,11 @@ const cmp = (value, source = null) => ({
   assert.equal(fieldMap.get("colormap").paused, true, "step() does not unpause the field");
 }
 
-// --- 10) The one-shot flag is consumed, never accumulated ---------------------
+// --- 10) A comparison steps once, not once per tick from then on --------------
 {
   const def = {
     predicate: { kind: "comparison", source: null, property: "step", op: "==", value: 2 },
-    actions: [{ verb: "step", targets: ["#colormap"] }],
+    actions: [{ verb: "step", field: "#colormap" }],
   };
   const { fieldMap, advance } = makeHarness([{ name: "once", def }], ["colormap"]);
   fieldMap.get("colormap").paused = true;
@@ -202,7 +203,7 @@ const cmp = (value, source = null) => ({
 {
   const def = {
     predicate: { kind: "comparison", source: null, property: "step", op: "==", value: 1 },
-    actions: [{ verb: "teleport", targets: ["#colormap"] }],
+    actions: [{ verb: "teleport", field: "#colormap" }],
   };
   const { advance } = makeHarness([{ name: "bogus", def }], ["colormap"]);
 

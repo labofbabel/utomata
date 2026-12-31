@@ -250,7 +250,7 @@ for (const [body, message, actions] of [
   ["log(#A);", /^log\(\.\.\.\) in a trigger is now emit\(\.\.\.\)/, 0],
   ["log(#A[0,0], k); run(#A);", /is now emit/, 1],
   ["run(#A); bogus(#A);", /Unknown action verb "bogus"/, 1],
-  ["run(#A, #Z);", /Unknown field "#Z"/, 1],
+  ["run(#Z); run(#A);", /Unknown field "#Z"/, 1],
   ["emit(#A[0,0].q, k); run(#A);", /component must be/, 1],
   ["emit(#A k); run(#A);", /Expected an output-channel comma/, 1],
 ]) {
@@ -262,6 +262,39 @@ for (const [body, message, actions] of [
   assert.equal(found.name, "t");
   assert.equal(compiledProgram.triggers.t.actions.length, actions, `${body}: the valid actions stay`);
 }
+// step() takes a number of passes after its fields.
+for (const [body, want] of [
+  ["step(#A);", { verb: "step", field: "#A" }],
+  ["step(#A, 20);", { verb: "step", field: "#A", count: 20 }],
+  ["step( #A , 3 );", { verb: "step", field: "#A", count: 3 }],
+]) {
+  const { compiledProgram, errors } = compile(`#A { run = 1; } #B { run = 1; } @t(step == 3) { ${body} }`);
+  assert.deepEqual(errors, [], body);
+  assert.deepEqual(compiledProgram.triggers.t.actions, [want], body);
+}
+for (const body of ["step(#A, 0);", "step(#A, 1.5);", "step(#A, -2);", "step(#A, 1001);", "step(#A, 2, #A);", "step(#A, n);", "step(#A, 1000000000);"]) {
+  const { compiledProgram, errors } = compile(`#A { run = 1; } @t(step == 3) { ${body} run(#A); }`);
+  assert.equal(errors.length, 1, `${body}: one error`);
+  assert.match(errors[0].message, /whole number from 1 to 1000/, body);
+  assert.deepEqual(compiledProgram.triggers.t.actions.map((x) => x.verb), ["run"], `${body}: only that action is skipped`);
+}
+// One field per action.
+for (const [body, want] of [
+  ["step(#A, #B);", "step() takes one field. Write step(#A); step(#B);"],
+  ["set(#A, #B);", "set() takes one field. Write set(#A); set(#B);"],
+  ["run(#A, #B);", "run() takes one field. Write run(#A); run(#B);"],
+  ["stop(#A, #B, #A);", "stop() takes one field. Write stop(#A); stop(#B);"],
+  ["step(#A, #B, 3);", "step() takes one field. Write step(#A); step(#B);"],
+  ["set(#A, 2);", "set() takes one field and nothing else"],
+  ["stop(#A,);", "stop() takes one field and nothing else"],
+  ["stop();", 'Action "stop" requires a target field'],
+  ["stop(#Z);", 'Unknown field "#Z" in action "stop" — action skipped'],
+]) {
+  const { compiledProgram, errors } = compile(`#A { run = 1; } #B { run = 1; } @t(step == 3) { ${body} run(#A); }`);
+  assert.deepEqual(errors.map((e) => e.message), [want], body);
+  assert.deepEqual(compiledProgram.triggers.t.actions, [{ verb: "run", field: "#A" }], `${body}: only that action is skipped`);
+}
+
 assert.deepEqual(errorCodes(`#A { run = log(C); } @t(step == 3) { emit(#A, k); run(#A); }`), [], "a valid trigger, and log as the logarithm");
 {
   const { errors } = compile(`#A { run = 1; } @t(step == 3) { run(#A) }`);
@@ -270,7 +303,7 @@ assert.deepEqual(errorCodes(`#A { run = log(C); } @t(step == 3) { emit(#A, k); r
 
 // Comments and empty statements in a trigger are neither run nor reported.
 for (const body of [
-  "// stop(#A); set(#A);\n run(#A);", "run(#A); // after\n", "run(#A, // first\n #A);\r\n",
+  "// stop(#A); set(#A);\n run(#A);", "run(#A); // after\n", "run(#A // first\n );\r\n",
   "// log(#A);\r\n run(#A);", "run(#A);;", "; run(#A);",
 ]) {
   const { errors, compiledProgram } = compile(`#A { run = 1; } @t(step == 3) { ${body} }`);

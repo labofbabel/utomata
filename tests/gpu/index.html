@@ -60,6 +60,8 @@ const SUITES = {
    triggers: () => import("./suites/triggers.js"),
    lights: () => import("./suites/lights.js"),
    steps: () => import("./suites/steps.js"),
+   passes: () => import("./suites/passes.js"),
+   "trigger-model": () => import("./suites/trigger-model.js"),
 };
 
 const params = new URLSearchParams(location.search);

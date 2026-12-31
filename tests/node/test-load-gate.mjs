@@ -33,6 +33,7 @@ function makeUto({ pending = false } = {}) {
     listTriggers: () => [],
     getTrigger: () => null,
     getField: () => null,
+    listFields: () => [],
     _emitSystemEvent() {},
     isBaselinePending: () => isPending,
     whenBaselineReady: async () => { while (isPending) await new Promise((r) => setTimeout(r, 1)); },

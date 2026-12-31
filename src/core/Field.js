@@ -42,6 +42,7 @@
 import { FieldKernel } from './FieldKernel.js';
 import { FieldRuntime } from './FieldRuntime.js';
 import { enumConstants } from '../lang/lexiconQueries.js';
+import { viewportNameOf } from '../lang/streams.js';
 import {
   resolveEnumParam,
   resolveScaleParam,
@@ -100,11 +101,6 @@ export class Field {
     // ---- scheduling -------------------------------------------------------
     this.rate = this._normalizeRate(config.rate);
     this._paused = false;
-
-    // One-shot manual advance (DSL `step(#A)`). When armed, the next
-    // encodeStep dispatches once even if the field is paused or off its rate
-    // beat, then disarms. See stepOnce().
-    this._stepOnceRequested = false;
 
     // ---- sampling-graph flag ------------------------------------------------
     // True = some field/formation samples this field's texels, so dynamic
@@ -348,7 +344,15 @@ export class Field {
   set(context) { return this._runtime.set(context); }
 
   /** Scheduler calls this per-tick, before any field is encoded: does this one run? */
-  planStep(tick) { this._runtime.planStep(tick); }
+  planStep(tick, forced = false) { this._runtime.planStep(tick, forced); }
+
+  takeNewSteps() { return this._runtime.takeNewSteps(); }
+
+  /** Whether a step draws a viewport, or computes one's values. */
+  readsViewport() {
+    return this.viewportSampleNames.length > 0
+      || (this.dependencies ?? []).some((key) => viewportNameOf(key) !== null);
+  }
 
   /** Scheduler calls this per-tick. Dispatches if planStep() said so. */
   encodeStep(encoder, tick, timeSeconds = 0) {
@@ -367,34 +371,12 @@ export class Field {
   stop() { this._paused = true; }
 
   /**
-   * Arm a single manual advance: the next tick dispatches one RUN for this
-   * field even if it is paused or off its `rate` beat, then disarms. Does NOT
-   * unpause — a stopped field takes exactly one step and stays stopped.
-   *
-   * The advance is deferred to the next tick rather than encoded inline
-   * because triggers are evaluated AFTER encodeSimulationTick, and a second
-   * RUN dispatch in the same encoder would clobber the phase-shared
-   * `runUniformBuffer` the tick's own dispatch reads (queue.writeBuffer lands
-   * before the command buffer executes). Deferring reuses the normal per-tick
-   * path, which is already correct.
-   */
-  stepOnce() { this._stepOnceRequested = true; }
-
-  /** Consume the one-shot advance flag. True iff a manual step was armed. */
-  _consumeStepOnce() {
-    const armed = this._stepOnceRequested;
-    this._stepOnceRequested = false;
-    return armed;
-  }
-
-  /**
    * Logical death: mark as not alive so it won't encode anymore. GPU resources
    * are left intact so any in-flight work can finish; call destroy() to free.
    */
   retireForDeferredDestroy() {
     this._isAlive = false;
     this._paused = true;
-    this._stepOnceRequested = false;
     this._runtime._steppedThisTick = false;
   }
 
@@ -441,7 +423,6 @@ export class Field {
     this._destroyed = true;
     this._isAlive = false;
     this._paused = true;
-    this._stepOnceRequested = false;
 
     this._runtime._destroyTextures();
     if (this._runtime.viewportTextures) this._runtime._destroyViewportTextures();
@@ -452,11 +433,7 @@ export class Field {
       this._runtime._fallbackTextureView = null;
     }
 
-    // Per-phase uniform buffers (FieldRuntime constructor).
-    this._runtime.runUniformBuffer?.destroy?.();
-    this._runtime.setUniformBuffer?.destroy?.();
-    this._runtime.runUniformBuffer = null;
-    this._runtime.setUniformBuffer = null;
+    this._runtime._destroySimBuffers();
 
     // Drop references; the kernel's pipeline objects will be GC'd.
     this._kernel.kernel = null;
@@ -527,8 +504,6 @@ export class Field {
   get readView() { return this._runtime.readView; }
   get writeView() { return this._runtime.writeView; }
   get viewportTextures() { return this._runtime.viewportTextures; }
-  get runUniformBuffer() { return this._runtime.runUniformBuffer; }
-  get setUniformBuffer() { return this._runtime.setUniformBuffer; }
   get step() { return this._runtime.step; }
   set step(v) { this._runtime.step = v; }
 

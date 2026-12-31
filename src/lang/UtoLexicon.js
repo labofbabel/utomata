@@ -637,7 +637,7 @@ export const UTO_TRIGGERS = deepFreeze({
       set:   { phase: "immediate", target: "field", note: "re-apply a field's set (seed) expression" },
       run:   { phase: "immediate", target: "field", note: "resume a stopped field (clears its pause; does not itself advance it)" },
       stop:  { phase: "immediate", target: "field", note: "stop a field from advancing" },
-      step:  { phase: "immediate", target: "field", note: "advance a field exactly one step on the next tick, even while stopped or off its rate beat; does not resume it" },
+      step:  { phase: "immediate", target: "field", note: "advance a field one step at once, even while stopped or off its rate beat; does not resume it. step(#A, 20) makes 20 steps, one after the other" },
       emit:  { phase: "drain", note: "emit a field read to an output channel: the whole field, or one cell at [x], [x,y] or [x,y,z]; with the key omitted (emit(#A[0,0])) emits a plain text output.text event instead" },
       flush: { phase: "drain", note: "commit pending output rows and await writes; continue the run" },
       end:   { phase: "drain", note: "await output finalization and finish the batch; later actions do not run" },

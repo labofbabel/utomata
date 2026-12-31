@@ -922,11 +922,7 @@ export class UtomataOrchestrator {
     if (!this.scheduler?.isBatchRunning()) this.pumpLiveStreams();
 
     let encoder = this.device.createCommandEncoder();
-    const submitAndRenew = () => {
-      this.queue.submit([encoder.finish()]);
-      this._releaseEncoderLeases(encoder);
-      return (encoder = this.device.createCommandEncoder());
-    };
+    const submitAndRenew = () => (encoder = this.submitAndRenew(encoder));
     const ticksToRun = this.scheduler ? this.scheduler.encodeDueTicksForFrame(encoder, timeMs, submitAndRenew) : 0;
     if (this.scheduler?.needsSettle()) {
       submitAndRenew();   // its triggers wait for a copy: not behind the drawing
@@ -986,8 +982,7 @@ export class UtomataOrchestrator {
     const s = this.scheduler;
     await s.settle();
     while (this.clock !== "manual" && !this._destroyed && !this._deviceLost && s.canRunOwedTick()) {
-      const encoder = this.device.createCommandEncoder({ label: "owed tick" });
-      s.encodeOwedTick(encoder);
+      const encoder = s.encodeOwedTick(this.device.createCommandEncoder({ label: "owed tick" }));
       this.queue.submit([encoder.finish()]);
       this._releaseEncoderLeases(encoder);
       await s.settle();
@@ -1004,6 +999,13 @@ export class UtomataOrchestrator {
     let list = this._encoderLeases.get(encoder);
     if (!list) this._encoderLeases.set(encoder, (list = []));
     list.push(release);
+  }
+
+  /** Submit `encoder` and go on in a new one. */
+  submitAndRenew(encoder) {
+    this.queue.submit([encoder.finish()]);
+    this._releaseEncoderLeases(encoder);
+    return this.device.createCommandEncoder();
   }
 
   _releaseEncoderLeases(encoder) {
@@ -1164,10 +1166,9 @@ export class UtomataOrchestrator {
   async step() {
     await this.scheduler.settle();   // a realtime tick may still wait for its cells
     if (this._destroyed) return false;
-    const encoder = this.device.createCommandEncoder();
 
     // Encode simulation work FIRST.
-    this.scheduler.step(encoder);
+    const encoder = this.scheduler.step(this.device.createCommandEncoder());
 
     // Future reader/export hook:
     // If a trigger queued reads during scheduler.step(), encode readback copies

@@ -36,7 +36,8 @@
 //
 // Action grammar:
 //
-//   verb(#field, #field, ...);
+//   verb(#field);
+//   step(#field, count);
 //
 // Output shape:
 //
@@ -56,7 +57,7 @@
 //           phase: 0
 //         },
 //         actions: [
-//           { verb: "step", targets: ["#A"] }
+//           { verb: "step", field: "#A" }
 //         ],
 //         errors: [],
 //         warnings: []
@@ -72,6 +73,9 @@ import {
    getTriggerCellComponents,
    getTriggerCellOperators,
 } from '../lang/lexiconQueries.js';
+
+/** Steps of one step(#A, count): they all belong to one tick, and a slip of the finger must not freeze it. */
+const MAX_STEP_COUNT = 1000;
 
 class TriggerParser {
    constructor() {
@@ -465,7 +469,7 @@ class TriggerParser {
             continue;
          }
 
-         const targets = this.#parseTargets(c, errors, verb);
+         const target = this.#parseTarget(c, errors, verb);
 
          if (!c.consume(')')) {
             errors.push(`Expected ")" closing action "${verb}"`);
@@ -493,76 +497,53 @@ class TriggerParser {
             continue;
          }
 
-         const validTargets = [];
+         if (!target) continue;   // reported
 
-         for (const t of targets) {
-            if (this.validFields.has(t)) {
-               validTargets.push(t);
-            } else {
-               errors.push(`Unknown field "${t}" in action "${verb}" — target skipped`);
-            }
-         }
-
-         if (validTargets.length === 0) {
-            errors.push(`Action "${verb}" has no valid targets — action skipped`);
+         if (!this.validFields.has(target.field)) {
+            errors.push(`Unknown field "${target.field}" in action "${verb}" — action skipped`);
             continue;
          }
 
-         actions.push({ verb, targets: validTargets });
+         actions.push({ verb, ...target });
       }
 
       return actions;
    }
 
-   #parseTargets(c, errors, verb) {
-      const targets = [];
+   /** One field, and for step() how many: `#A` or `#A, 20`. Null after an error. */
+   #parseTarget(c, errors, verb) {
+      const fail = (message) => {
+         errors.push(message);
+         c.skipUntilOneOf([')', ';', '}', '\n']);
+         return null;
+      };
 
       c.skipWhitespace();
+      if (c.peekIs(')')) return fail(`Action "${verb}" requires a target field`);
 
-      if (c.peekIs(')')) {
-         errors.push(`Action "${verb}" requires at least one target field`);
-         return targets;
+      const ref = this.#parseFieldRef(c);
+      if (!ref) return fail(`Expected a plain field reference, e.g. #A, as target of "${verb}"`);
+      if (ref.property) {
+         return fail(`Action targets must be plain field references, e.g. #A, got "${ref.field}.${ref.property}" — action skipped`);
       }
 
-      while (!c.eof()) {
-         const ref = this.#parseFieldRef(c);
+      const field = ref.field;
+      if (!c.consume(',')) return { field };
 
-         if (!ref) {
-            errors.push(`Expected a plain field reference, e.g. #A, as target of "${verb}"`);
-            c.skipUntil(')');
-            return targets;
-         }
-
-         if (ref.property) {
-            errors.push(
-               `Action targets must be plain field references, e.g. #A, got "${ref.field}.${ref.property}" — target skipped`
-            );
-         } else {
-            targets.push(ref.field);
-         }
-
-         c.skipWhitespace();
-
-         if (c.consume(',')) {
-            c.skipWhitespace();
-
-            if (c.peekIs(')')) {
-               errors.push(`Trailing comma in target list for action "${verb}"`);
-               break;
-            }
-
-            continue;
-         }
-
-         break;
+      c.skipWhitespace();
+      if (c.peekIs('#')) {
+         const next = this.#parseFieldRef(c)?.field ?? '#B';
+         return fail(`${verb}() takes one field. Write ${verb}(${field}); ${verb}(${next});`);
       }
+      if (verb !== "step") return fail(`${verb}() takes one field and nothing else`);
 
-      return targets;
+      const start = c.pos;
+      c.skipUntilOneOf([')', ';', '}', '\n']);
+      const text = c.src.slice(start, c.pos).trim();
+      const count = /^\d+$/.test(text) ? Number(text) : NaN;
+      if (count >= 1 && count <= MAX_STEP_COUNT) return { field, count };
+      return fail(`step(${field}, ${text}): the number of steps must be a whole number from 1 to ${MAX_STEP_COUNT}`);
    }
-
-   // ---------------------------------------------------------------------
-   // field references
-   // ---------------------------------------------------------------------
 
    // Lenient statement terminator (shared by flush/end/emit branches). Mirrors
    // the inline ";" recovery used by the generic action path.

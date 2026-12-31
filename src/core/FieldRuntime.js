@@ -36,22 +36,12 @@ export class FieldRuntime {
    */
   constructor(field) {
     this.field = field;
-    const device = field.device;
 
-    // ---- per-phase uniform buffers (read by main pipeline) -----------------
-    // Phase-isolated so a set() dispatch and a run() dispatch in flight at
-    // the same time cannot clobber each other's phase/step values.
-    this.runUniformBuffer = device.createBuffer({
-      size: 32,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      label: `Field ${field.name} run-uniforms`,
-    });
-    this.setUniformBuffer = device.createBuffer({
-      size: 32,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      label: `Field ${field.name} set-uniforms`,
-    });
-    this._simData = null;   // CPU staging for both
+    // ---- step uniforms ------------------------------------------------------
+    // Uniform writes land before a submitted encoder runs, so each dispatch in
+    // an encoder needs a buffer of its own. These are the ones not in use.
+    this._simBuffers = [];
+    this._simData = null;   // CPU staging
 
     // ---- state textures -----------------------------------------------------
     // One texture (A) when nothing reads the field while it is written; two
@@ -84,6 +74,7 @@ export class FieldRuntime {
     // SET frame). See encodeStep().
     this.step = 0;
     this._fieldStarted = false;
+    this._newFrom = null;   // the first step taken since triggers were last tested
     this._steppedThisTick = false;
     this._plan = null;   // { step } between planStep() and commitStep(); step is null at rest
 
@@ -118,6 +109,7 @@ export class FieldRuntime {
 
     this.step = 0;
     this._fieldStarted = false;
+    this._newFrom = null;
     this._steppedThisTick = false;
     this._plan = null;
 
@@ -151,14 +143,19 @@ export class FieldRuntime {
    * plans every field before it encodes any, so that `#A.step` read in another
    * field does not depend on the order of the fields.
    */
-  planStep(tick) {
+  planStep(tick, forced = false) {
     const field = this.field;
-    // `step(#A)` advances the field once, even while stopped or off its beat.
-    // Consumed here whatever happens, so that a request never piles up.
-    const forced = field._consumeStepOnce();
+    // Forced by `step(#A)`: also while stopped or off its beat.
     const due = field._isAlive && field._hasRunProgram()
       && (forced || (!field._paused && field.shouldStepOnTick(tick)));
     this._plan = { step: due ? (this._fieldStarted ? this.step + 1 : 0) : null };
+  }
+
+  /** The steps taken since triggers were last tested, as [first, last]; null for none. */
+  takeNewSteps() {
+    const steps = this._newFrom === null ? null : [this._newFrom, this.step];
+    this._newFrom = null;
+    return steps;
   }
 
   /** `#A.step` as other fields read it: on the tick being encoded, or else the last. */
@@ -215,6 +212,7 @@ export class FieldRuntime {
     // encoding, are those of the step before.
     this.step = plan.step;
     this._fieldStarted = true;
+    this._newFrom ??= plan.step;
 
     if (field._isPingPong()) this._swapTextures();
 
@@ -225,14 +223,29 @@ export class FieldRuntime {
   // Single-dispatch internals
   // ---------------------------------------------------------------------------
 
-  /** The uniform buffer of a phase, grown to `size` bytes if the kernel reads more steps. */
-  _simBuffer(isSet, size, encoder) {
-    const key = isSet ? "setUniformBuffer" : "runUniformBuffer";
-    const old = this[key];
-    if (old.size >= size) return old;
-    this[key] = this.field.device.createBuffer({ size, usage: old.usage, label: old.label });
-    this.field.utomata._leaseUntilSubmitted(encoder, () => old.destroy());
-    return this[key];
+  /** A uniform buffer of `size` bytes for one dispatch, back in the pool once `encoder` is submitted. */
+  _simBuffer(size, encoder) {
+    const { field } = this;
+    let buffer = this._simBuffers.pop();
+    if (buffer && buffer.size !== size) {   // the kernel reads the steps of more fields, or fewer
+      buffer.destroy();
+      buffer = null;
+    }
+    buffer ??= field.device.createBuffer({
+      size,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      label: `Field ${field.name} step-uniforms`,
+    });
+    field.utomata._leaseUntilSubmitted(encoder, () => {
+      if (this._simBuffers) this._simBuffers.push(buffer);
+      else buffer.destroy();
+    });
+    return buffer;
+  }
+
+  _destroySimBuffers() {
+    for (const buffer of this._simBuffers ?? []) buffer.destroy();
+    this._simBuffers = null;
   }
 
   /** Encode one compute dispatch for the given phase. Returns false if no pipeline. */
@@ -255,12 +268,11 @@ export class FieldRuntime {
       if (!kernel.pipeline) return false;
     }
 
-    // Pick the phase-isolated uniform buffer + staging arrays.
     const isSet = (phase >>> 0) === FIELD_PHASE_SET;
     const names = kernel.bindingLayout?.steps ?? [];
-    const uniformBuffer = this._simBuffer(isSet, 32 + 16 * Math.ceil(names.length / 4), encoder);
+    const uniformBuffer = this._simBuffer(32 + 16 * Math.ceil(names.length / 4), encoder);
     if (this._simData?.byteLength !== uniformBuffer.size) this._simData = new ArrayBuffer(uniformBuffer.size);
-    const data = this._simData;   // writeBuffer copies it, so both phases can share
+    const data = this._simData;   // writeBuffer copies it
     const view = new DataView(data);
 
     // SimUniforms: time(0) step(4) phase(8) globalStep(12) seed.xyz(16/20/24) _pad2(28)
@@ -323,7 +335,7 @@ export class FieldRuntime {
    * per-dispatch work that remains is gathering current views (which also
    * checks that each dep still has the compiled kind) and one Map lookup.
    */
-  _updateBindGroup(simBuffer = this.runUniformBuffer, isSet = false) {
+  _updateBindGroup(simBuffer, isSet = false) {
     const field = this.field;
     const kernel = field._kernel;
     if (!kernel.bindingLayout || !kernel.pipeline) return;
@@ -402,8 +414,7 @@ export class FieldRuntime {
     }
 
     // Cache lookup keyed by the identity of every bound resource plus the
-    // pipeline (a committed recompile invalidates layouts). Phases key
-    // apart naturally via their distinct sim buffers.
+    // pipeline (a committed recompile invalidates layouts).
     if (!this._dispatchBindGroups) this._dispatchBindGroups = new Map();
     const key =
       viewId(kernel.pipeline) + "|" +
@@ -414,7 +425,8 @@ export class FieldRuntime {
       const layout = kernel.pipeline.getBindGroupLayout(0);
       bindGroup = field.device.createBindGroup({ layout, entries });
       // Defensive cap: identity churn (rapid realloc) resets rather than grows.
-      if (this._dispatchBindGroups.size >= 16) this._dispatchBindGroups.clear();
+      // Room for a few dozen passes in one tick, each with its own buffer.
+      if (this._dispatchBindGroups.size >= 128) this._dispatchBindGroups.clear();
       this._dispatchBindGroups.set(key, bindGroup);
     }
 
