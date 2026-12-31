@@ -21,6 +21,9 @@ anything that can change how an existing sketch looks. Newest first.
 - `mod(a, b)` and `dom_phs(a, b)` are always smaller than `b`, and exact on whole
   numbers. Some multiples of `b` gave `b` instead of 0: `mod(step, 41)` never was
   0. `dom_idx` was one too low in the same places.
+- Shaders are written without repeats (see Faster), which can change the last digits
+  of a calculation. Most sketches give the same values to the bit. A chaotic one
+  can take another path after many steps.
 
 **New**
 
@@ -36,6 +39,9 @@ anything that can change how an existing sketch looks. Newest first.
 - Several passes within one step. `step(#A); step(#B);` runs one after the other,
   and `#B` reads the new `#A`, so a chain of fields has no lag. `step(#A, 20)`
   makes 20 steps, up to 1000. Each counts in `#A.step`, and sees viewports as they are by then.
+- `compile()` returns `sizes`: how long each block is, as written and with its macros
+  pasted in. A block of over a million characters gives a warning, and a program of
+  over 10 million is an error. It used to hang.
 
 **Fixed**
 
@@ -51,6 +57,9 @@ anything that can change how an existing sketch looks. Newest first.
   cells that choose it. Three costly choices took half the time when neighbors
   chose the same, and no longer than before when they did not. The values are
   the same.
+- Large macros compile much sooner. What an expression repeats is written once in the
+  shader, in fields, reducers, `LATT`, formations and viewports. A macro that doubles
+  14 times took 30 seconds, and takes 0.2.
 
 ## 0.3.0-beta.1 (2026-12-30)
 

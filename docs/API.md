@@ -87,6 +87,11 @@ is what live coding wants. Compile problems are reported, never thrown: see
 `compile.result` and `wgsl.diagnostic` under [Events](#events). A block with an
 error keeps its last good version running.
 
+The result has `sizes`, the length of each block in characters: `written` in the
+source, and `pasted` with all its macros in place. A macro that holds others
+several times grows fast. From a million characters there is a warning, and a
+program of more than 10 million is an error.
+
 For offline work, `runBatch({ ticks })` advances the simulation as fast as
 possible with no rendering, and resolves when done. DSL `emit()`, `flush()`,
 `end()` and `next()` run only in batch runs. Its steps don't follow real time, so

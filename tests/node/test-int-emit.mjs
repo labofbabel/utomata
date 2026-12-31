@@ -1123,7 +1123,7 @@ const DEP_VOL = (depthVal = 8) => ({
    const count = (re) => (ks.code.match(re) || []).length;
    assert.equal(count(/fn _latt_hash/g), 1, "formation: shared lattice hash emitted exactly once");
    assert.equal(count(/fn _latt_rect_\d+\(/g), 1, "formation: identical LATTs dedup to one helper");
-   assert.equal(count(/_latt_rect_0\(/g), 3, "one scaffold defined, called twice (no hoisting)");
+   assert.equal(count(/_latt_rect_0\(/g), 2, "one scaffold defined, called once");
    assert.ok(/latticePoint : vec3<f32>/.test(ks.code), "body params use the lexicon backend names");
    assert.ok(ks.code.includes(LATT_COMMON_HELPERS_WGSL), "formation embeds the SHARED helper block verbatim");
 

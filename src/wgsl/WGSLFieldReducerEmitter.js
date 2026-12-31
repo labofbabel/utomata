@@ -39,6 +39,7 @@ import {
    builtinsForScope,
 } from "../lang/lexiconQueries.js";
 
+import { hoistAll, hoistCalls } from "./hoistCalls.js";
 import { LattEmitter, LATT_SYMBOLS } from "./lattice/LattEmitter.js";
 
 const FIELD_MODE = enumConstants("arith");
@@ -231,10 +232,11 @@ export class WGSLFieldReducerEmitter {
          this._emitReducerAccumulationParts({ kind, countExpr: "sampleCount", countIsRuntime: true });
 
       const { result: loopSrc, captures } = this.expressions.inHelper(() => {
-         const args = this._normalizeReducerArgs(node);
-         return isAbs
+         const { args, decls } = this._nameLongArgs(this._normalizeReducerArgs(node));
+         const walk = isAbs
             ? this._emitAbsoluteWalk(node, g, args, { valueType, countType, combineLine })
             : this._emitRelativeWalk(node, g, args, { valueType, countType, combineLine });
+         return { ...walk, prelude: decls + walk.prelude, content: [...walk.content, decls] };
       });
 
       const locals = this.expressions.emitHelperCommonLocals();
@@ -262,6 +264,17 @@ ${targetDimsDecl}${bodyTexDimsDecls ? bodyTexDimsDecls + "\n" : ""}${loopSrc.pre
       const internedName = this._internReducerFn(fnSrc);
       const call = `${internedName}(${params.map((p) => p.arg).join(", ")})`;
       return this.expressions._applyVec3Swizzle(call, node.swizzle);
+   }
+
+   /** The region of a reducer, with long numbers computed once, in front of the loop. */
+   _nameLongArgs(args) {
+      const names = Object.keys(args).filter((k) => /^(?:[xyz][01]|[cr][xyz])$/.test(k) && typeof args[k] === "string");
+      if (!names.some((k) => args[k].length > 64)) return { args, decls: "" };
+      const { decls, exprs } = hoistAll(names.map((k) => args[k]));
+      return {
+         args: { ...args, ...Object.fromEntries(names.map((k) => [k, `_arg_${k}`])) },
+         decls: `${decls}${names.map((k, i) => `     let _arg_${k} = ${exprs[i]};\n`).join("")}`,
+      };
    }
 
    /** Where a reducer reads and which grid it walks (see above). */
@@ -390,11 +403,13 @@ ${targetDimsDecl}${bodyTexDimsDecls ? bodyTexDimsDecls + "\n" : ""}${loopSrc.pre
       const b = g.isSelf ? "s" : "b";
       const { sampleAtExpr, scExpr, dcExpr } = this._visitExprs(g, { bx: `${b}x`, by: `${b}y`, bz: `${b}z` });
       const bodyExpr = this._emitReducerBodyExpr(node);
+      const body = hoistCalls(bodyExpr);
       const z = g.walkIs3D;
       const inner = `      ${decls.join("\n      ")}
       let ${SAMPLE_VALUE} : ${valueType} = ${sampleAtExpr};
       let ${SOURCE_COORD} = ${scExpr};
-      let ${DEST_COORD} = ${dcExpr};      let val : ${valueType} = ${bodyExpr};
+      let ${DEST_COORD} = ${dcExpr};
+${body.decls}      let val : ${valueType} = ${body.expr};
 
 ${combineLine}`;
 
@@ -496,6 +511,7 @@ ${m.map((a) => `      let _d${a} = ${DEST_COORD}.${a} - _c${a};`).join("\n")}
       const b = g.walkSrc ? "s" : "b";
       const { sampleAtExpr, scExpr, dcExpr } = this._visitExprs(g, { bx: "bx", by: "by", bz: "bz" });
       const bodyExpr = this._emitReducerBodyExpr(node);
+      const body = hoistCalls(bodyExpr);
 
       const size = g.walkSrc
          ? { x: "W", y: "H", z: "D" }
@@ -535,7 +551,7 @@ ${z ? `\n  for (var kz: i32 = 0; kz < count_z; kz = kz + 1) {\n    let ${b}z = $
       let ${SOURCE_COORD} = ${scExpr};
       let ${DEST_COORD} = ${dcExpr};
       ${discTest}
-      let val : ${valueType} = ${bodyExpr};
+${body.decls}      let val : ${valueType} = ${body.expr};
 
 ${combineLine}
       ${sampleCountInc}

@@ -23,6 +23,10 @@
 
 const MACRO_DEF_RE = /&([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]*);/g;
 
+// Characters a program may have once its macros are pasted in. More would take
+// the compiler many seconds.
+const MAX_LENGTH = 10e6;
+
 export class UtoMacroPreprocessor {
   /**
    * @param {string} rawSource
@@ -32,6 +36,7 @@ export class UtoMacroPreprocessor {
    *   indexMap: number[],            // indexMap[newIndex] = oldIndex
    *   macros: Record<string,string>, // name -> original body
    *   errors: Array<string|object>,
+   *   sizes: object[],               // per block: { entityKind, name, from, written, pasted }
    * }}
    */
   static expand(rawSource, sourceIndex = null) {
@@ -92,6 +97,25 @@ export class UtoMacroPreprocessor {
 
     defRanges.sort((a, b) => a.start - b.start);
 
+    // A macro that would grow past MAX_LENGTH is left as written, and reported.
+    const tooLarge = new Set();
+    const refuse = (name) => {
+      if (!tooLarge.has(name)) {
+        tooLarge.add(name);
+        const at = macroDefStart[name] ?? 0;
+        errors.push({
+          entityKind: "macro",
+          name,
+          code: "MACRO_TOO_LARGE",
+          message: `&${name} is too large: with all macros pasted in, the program would pass ${MAX_LENGTH / 1e6} million characters`,
+          from: at,
+          to: at + name.length + 1,
+          extra: { rawSourceCoords: true },
+        });
+      }
+      return `&${name}`;
+    };
+
     // ----------------------------------------------------------
     // Pass 2: recursively expand macro bodies
     // ----------------------------------------------------------
@@ -141,6 +165,7 @@ export class UtoMacroPreprocessor {
           if (macroBodies[subName] != null) {
             const subExpanded = expandBody(subName, stack);
             out += subExpanded;
+            if (out.length > MAX_LENGTH) return (expandedBodies[name] = refuse(name));
             i = j;
             continue;
           }
@@ -170,6 +195,8 @@ export class UtoMacroPreprocessor {
     // ----------------------------------------------------------
     const indexMap = [];
     let out = "";
+
+    const pasted = [];   // { at, extra }: characters a macro adds at a place of the source
 
     let i = 0;
     let defIdx = 0;
@@ -208,9 +235,11 @@ export class UtoMacroPreprocessor {
         }
 
         const name = src.slice(i + 1, j);
-        const body = expandedBodies[name];
+        let body = expandedBodies[name];
 
         if (body != null) {
+          if (out.length + body.length > MAX_LENGTH) body = refuse(name);
+          pasted.push({ at: i, extra: body.length - (j - i) });
           // Insert fully expanded body
           // CHANGED: map chars back to the *macro definition* start index
           const defStart = macroDefStart[name] ?? i; // fallback to callsite
@@ -238,8 +267,17 @@ export class UtoMacroPreprocessor {
     // For API compatibility, return original bodies as `macros`
     const macros = macroBodies;
 
+    // How long each block is, as written and with its macros pasted in.
+    const sizes = (sourceIndex?.blocks ?? [])
+      .filter((block) => block && block.entityKind !== "macro")
+      .map(({ entityKind, name, from, to }) => ({
+        entityKind, name, from, written: to - from,
+        pasted: pasted.reduce((n, p) => (p.at >= from && p.at < to ? n + p.extra : n), to - from),
+      }));
+
     return {
       expandedSource: out,
+      sizes,
       indexMap,
       macros, // raw macro bodies (might be useful for tooling)
       errors,

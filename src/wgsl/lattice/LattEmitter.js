@@ -31,6 +31,7 @@ import { backendName, builtinsForScope } from "../../lang/lexiconQueries.js";
 import { getLatticeGeometry } from "./LatticeGeometries.js";
 import { LATT_COORD_WGSL, emitExactCoord, exactSwizzles } from "./LattCoord.js";
 import { vec3f } from "../WGSLRegistry_f32.js";
+import { hoistCalls } from "../hoistCalls.js";
 import { LATT_COMMON_HELPERS_WGSL, LATT_RAND3D_HELPERS_WGSL, lattBlendExpr } from "./LattShared.js";
 
 const POINT = backendName("latticePoint");
@@ -75,6 +76,7 @@ export class LattEmitter {
       const list = (render) => params.map(render).join(", ");
       const names = list((p) => p.name);
 
+      const { decls, expr } = hoistCalls(bodyExpr);
       const body = `
 fn ${fnName}_body(
   ${POINT} : vec3<f32>,
@@ -82,7 +84,7 @@ fn ${fnName}_body(
   ${RANDOM} : vec3<f32>,
   ${list((p) => `${p.name}: ${p.type}`)}
 ) -> vec3<f32> {
-${bodyDecls}  return ${bodyExpr};
+${bodyDecls}${decls}  return ${expr};
 }`.trim();
 
       const blend = node.blend || "QUINTIC";

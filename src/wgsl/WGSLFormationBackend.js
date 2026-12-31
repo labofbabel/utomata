@@ -43,6 +43,7 @@ import { viewportKey } from "../lang/streams.js";
 import { poseValueWGSL } from "../render/viewportValues.js";
 import { DEFAULT_FIELD_NAME } from "../lang/UtoLexicon.js";
 
+import { hoistAll, hoistCalls } from "./hoistCalls.js";
 import { LattEmitter, LATT_SYMBOLS } from "./lattice/LattEmitter.js";
 
 // ---------------------------------------------------------------------------
@@ -1360,6 +1361,9 @@ var<uniform> utoParams : UtoParameters;
       const smooth = (this.program?.shade ?? UTO_DEFAULTS.formation.shade) === "SMOOTH";
       const cols = Math.max(2, Number(this.formationSize?.[0] ?? 1) | 0);
       const rows = Math.max(2, Number(this.formationSize?.[1] ?? 1) | 0);
+      const { decls, exprs: [pos, rot, scl] } = hoistAll([posExprWGSL, rotExprWGSL, sclExprWGSL]);
+      const disp = hoistCalls(dispExprWGSL);
+      const color = hoistCalls(colorExprWGSL);
       const duLit = (1 / cols).toPrecision(8); // u step = 1/cols
       const dvLit = (1 / rows).toPrecision(8); // v step = 1/rows
 
@@ -1437,7 +1441,7 @@ fn displace_at(uvParam: vec2<f32>${layered ? ", w: f32" : ""}) -> vec3<f32> {
   let uv   = uvParam;
   let uvIn = uvParam;${layered ? `
   let uvw  = vec3<f32>(uvParam, w);` : ""}
-  return ${dispExprWGSL};
+${disp.decls}  return ${disp.expr};
 }
 
 @vertex
@@ -1453,9 +1457,9 @@ ${layered ? `  // Stratum coordinate: sheet k of LAYERS, centred in its layer. T
   let w   = (f32(layer) + 0.5) / f32(LAYERS);
   let uvw = vec3<f32>(uvIn, w);
 
-` : ""}  var pos = ${posExprWGSL};
-  let rot = ${rotExprWGSL};
-  let scl = ${sclExprWGSL};
+` : ""}${decls}  var pos = ${pos};
+  let rot = ${rot};
+  let scl = ${scl};
 
   let model = mat4_from_trs(pos, rot, scl);
 
@@ -1493,7 +1497,7 @@ ${layered ? `  // Per-layer cell coord for fragment-stage expressions (color): C
   // bare 3D-dep lookups resolve to this sheet's layer.
   let uvw = vec3<f32>(in.uv, in.w);
 ` : ""}
-  let baseColor = ${colorExprWGSL};
+${color.decls}  let baseColor = ${color.expr};
 
 ${smooth ? `  var N = normalize(in.normal);` : `  let dpx = dpdx(in.worldPos);
   let dpy = dpdy(in.worldPos);
@@ -1529,6 +1533,7 @@ ${FRAGMENT_ENTRIES_WGSL}
       rotExprWGSL,
       sclExprWGSL,
    }) {
+      const { decls, exprs: [pos, rot, scl] } = hoistAll([posExprWGSL, rotExprWGSL, sclExprWGSL]);
       return /* wgsl */`
 ${WGSL_PREAMBLE_FLOAT}
 
@@ -1589,9 +1594,9 @@ fn mat3_from_euler(rot: vec3<f32>) -> mat3x3<f32> {
 fn vs_main(@location(0) localPos : vec2<f32>) -> VSOut {
   ${useSeed("params.size.zw")}
   let labelUV = vec2<f32>(0.0, 1.0);
-  let gPos = ${posExprWGSL};
-  let gRot = ${rotExprWGSL};
-  let gScl = ${sclExprWGSL};
+${decls}  let gPos = ${pos};
+  let gRot = ${rot};
+  let gScl = ${scl};
   let rot = mat3_from_euler(gRot);
   let anchor = params.anchor.xyz * gScl;
   let local = anchor + params.offset.xyz + vec3<f32>(localPos * params.size.xy, 0.0);
@@ -1660,6 +1665,12 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 
       // Bilinear helper injected when sample = INTERPOLATE (rendering only).
       const bilinearHelpers = this._emitBilinearHelpers();
+
+      const { decls, exprs: [pos, rot, scl, iPiv, iPos, iRot, iScl, color, iEnd] } = hoistAll([
+         posExprWGSL, rotExprWGSL, sclExprWGSL,
+         instPivExprWGSL, instPosExprWGSL, instRotExprWGSL, instSclExprWGSL, instColorExprWGSL,
+         ...(instEndExprWGSL ? [instEndExprWGSL] : []),
+      ]);
 
       return /* wgsl */`
 ${WGSL_PREAMBLE_FLOAT}
@@ -1779,24 +1790,25 @@ fn vs(
     (cellXY.y + 0.5) / dimsXY.y
   );${cellUVWDecl}
 
+${decls}
   // Pivot in native primitive space: shift before primitive_local so the pivot
   // scales with the geometry. Rotation/scale then centre on this point, which
   // lands at instPos.
-  let instPiv : vec3<f32> = ${instPivExprWGSL};
+  let instPiv : vec3<f32> = ${iPiv};
   let primLocal = primitive_local(localPos - instPiv, dimsXY);
 
   // Absolute placement: i_pos IS the instance position, 1:1 in domain coords
   // on all three axes (SIGNED spans [-1,1], UNIT [0,1] — same box as the
   // surface disp slot). Default i_pos = C lays the lattice across the domain.
-  let instPos : vec3<f32> = ${instPosExprWGSL};
+  let instPos : vec3<f32> = ${iPos};
 
-  let instRot   : vec3<f32> = ${instRotExprWGSL};
-  let instScale : vec3<f32> = ${instSclExprWGSL};
+  let instRot   : vec3<f32> = ${iRot};
+  let instScale : vec3<f32> = ${iScl};
 
 ${instEndExprWGSL ? `  // Between two points: the middle, with the shape's y along the way and as long
   // as it. i_rotation turns the shape first, i_scale.y = 1 reaches both points,
   // and x and z are the size of any other instance. No way, no instance.
-  let instEnd : vec3<f32> = ${instEndExprWGSL};
+  let instEnd : vec3<f32> = ${iEnd};
   let way = instEnd - instPos;
   let cellSize = primitive_local(vec3<f32>(1.0), dimsXY).y;
   let stretch = select(vec3<f32>(0.0), vec3<f32>(1.0, length(way) / cellSize, 1.0), length(way) > 0.0);
@@ -1804,9 +1816,9 @@ ${instEndExprWGSL ? `  // Between two points: the middle, with the shape's y alo
   let modelInst = mat4_from_trs((instPos + instEnd) * 0.5, vec3<f32>(0.0), vec3<f32>(1.0))
     * aimed * mat4_from_trs(vec3<f32>(0.0), instRot, instScale * stretch);` : `  let modelInst = mat4_from_trs(instPos, instRot, instScale);`}
 
-  var gPos = ${posExprWGSL};
-  let gRot = ${rotExprWGSL};
-  var gScl = ${sclExprWGSL};
+  var gPos = ${pos};
+  let gRot = ${rot};
+  var gScl = ${scl};
 
   let modelGlobal = mat4_from_trs(gPos, gRot, gScl);
   let model = modelGlobal * modelInst;
@@ -1828,7 +1840,7 @@ ${instEndExprWGSL ? `  // Between two points: the middle, with the shape's y alo
   let rot = rotGlobal * rotInst;
   let worldNrm = normalize((rot * vec4<f32>(localNormal, 0.0)).xyz);
 
-  let rgb : vec3<f32> = ${instColorExprWGSL};
+  let rgb : vec3<f32> = ${color};
 
   var out : VSOut;
   out.position = camera.viewProj * worldPos4;

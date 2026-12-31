@@ -82,6 +82,9 @@ function staticNumbers(src) {
 
 const LIGHT_PROPS = ["diffuseColor", "lightDir"];
 
+// Characters of a block, macros pasted in, from which compiling takes noticeably long.
+const LARGE_BLOCK = 1e6;
+
 // DSL / WGSL built-in functions that the backend actually implements.
 // Single source of truth: all valid DSL functions = keys of WGSL_FUNCTIONS
 const UTO_KNOWN_FUNCTIONS = new Set(Object.keys(WGSL_FUNCTIONS));
@@ -199,6 +202,20 @@ export class UtoCompiler {
          }));
       }
 
+      const { sizes } = macroResult;
+      for (const { entityKind, name, from, pasted } of sizes) {
+         if (pasted < LARGE_BLOCK) continue;
+         errors.push(UtoSourceError.warning({
+            stage: "macro",
+            entityKind,
+            name,
+            code: "LARGE_BLOCK",
+            message: `${entityKind} ${name} is ${(pasted / 1e6).toFixed(1)} million characters long with its macros pasted in, which makes compiling slow. A macro that holds others several times grows fast`,
+            from,
+            to: from + 1 + String(name).length,
+            extra: { rawSourceCoords: true, pasted },
+         }));
+      }
 
       // --- Phase 1: parse text → textModel (using expanded `source`) -----------
       let textModel;
@@ -219,6 +236,7 @@ export class UtoCompiler {
             // the host should always see the *raw* text
             source: rawSource,
             sourceIndex,
+            sizes,
             textModel: UtoCompiler._makeEmptyTextModel(source),
             compiledProgram: prevGood,
             errors,
@@ -344,6 +362,7 @@ export class UtoCompiler {
          error: hasFatal ? primaryMessage || "Internal compile error" : null,
          source: rawSource,           // raw text (what the author wrote)
          sourceIndex,                 // authored-source block/property index
+         sizes,                       // per block: characters written, and with macros pasted in
          textModel,                   // still in expanded coordinates
          compiledProgram: nextProgram,
          errors,
