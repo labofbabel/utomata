@@ -12,6 +12,7 @@ import {
 } from "./WGSLRegistry.js";
 
 import { enumConstants } from "../lang/lexiconQueries.js";
+import { floatWGSL } from "../lang/lift.js";
 
 
 // Enum value sets are sourced from the canonical lexicon. (stateDom and
@@ -557,11 +558,7 @@ export class FloatFieldProfile extends BaseFieldProfile {
          throw new Error(`[FloatFieldProfile] Cannot emit non-finite scalar "${value}".`);
       }
 
-      if (Number.isInteger(n)) {
-         return `${n}.0`;
-      }
-
-      return `${n}`;
+      return floatWGSL(n);
    }
 
    zeroScalar() {
@@ -720,11 +717,7 @@ export class IntFieldProfile extends BaseFieldProfile {
          throw new Error(`[IntFieldProfile] Cannot emit non-finite coordinate scalar "${value}".`);
       }
 
-      if (Number.isInteger(n)) {
-         return `${n}.0`;
-      }
-
-      return `${n}`;
+      return floatWGSL(n);
    }
 
 }
@@ -749,9 +742,7 @@ function buildFieldPreamble({ mode, scale, eps }) {
    // INT converts to Q-units (round(eps·Q)).
    const e = Array.isArray(eps) ? eps : [0.0001, 0.0001, 0.0001];
    const f32lit = (n) => {
-      const v = Number.isFinite(n) && n >= 0 ? n : 0.0001;
-      const s = String(v);
-      return /[.eE]/.test(s) ? s : `${s}.0`;
+      return floatWGSL(Number.isFinite(n) && n >= 0 ? n : 0.0001);
    };
 
    if (mode === FIELD_MODE.FLOAT) {

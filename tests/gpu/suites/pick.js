@@ -6,11 +6,11 @@
  * Copyright (c) 2026 Lior Ben-Gai
  */
 
-// tests/gpu/suites/pick.js — idx(), crd() and pick().
+// tests/gpu/suites/pick.js — idx(), pos() and pick().
 //
 //   idx(a)  the cell a coordinate falls in, per axis, in whole steps from 0,
 //           using the running field's dim and coord_dom. idx(C) is the cell.
-//   crd(a)  the centre of cell a, in the field's coord_dom; crd(idx(C)) = C.
+//   pos(a)  the centre of cell a, in the field's coord_dom; pos(idx(C)) = C.
 //   pick(i, e0, e1, …)  e_k for k = round(i.x), clamped to the choices; a
 //           NaN in an unchosen branch can't leak. Costly choices are only
 //           computed where they are chosen; the values are the same.
@@ -20,7 +20,7 @@
 
 import { runSketch } from "../harness.js";
 
-export const title = "idx, crd and pick";
+export const title = "idx, pos and pick";
 
 const SHAPES = { d1: [5, 1, 1], d2: [5, 4, 1], d3: [4, 3, 5] };
 const DOMS = ["SIGNED", "UNIT"];
@@ -40,7 +40,7 @@ function eachCell(n, fn) {
 const near3 = (a, b, eps = 1e-4) => a.every((v, i) => Math.abs(v - b[i]) <= eps);
 
 export default async function pickSuite({ check }) {
-   // ---- idx and crd, every shape and coord_dom ---------------------------
+   // ---- idx and pos, every shape and coord_dom ---------------------------
    {
       const lines = [];
       const want = {};
@@ -48,10 +48,10 @@ export default async function pickSuite({ check }) {
          for (const dom of DOMS) {
             const base = `dim = ${dimsText(n)}; coord_dom = ${dom}; val_dom = REAL;`;
             lines.push(`#idx_${sk}_${dom} { ${base} run = idx(C); }`);
-            lines.push(`#crd_${sk}_${dom} { ${base} run = crd(idx(C)); }`);
-            lines.push(`#lit_${sk}_${dom} { ${base} run = crd((1, 2, 3)); }`);
+            lines.push(`#pos_${sk}_${dom} { ${base} run = pos(idx(C)); }`);
+            lines.push(`#lit_${sk}_${dom} { ${base} run = pos((1, 2, 3)); }`);
             want[`idx_${sk}_${dom}`] = (t) => t;
-            want[`crd_${sk}_${dom}`] = (t) => cellCoord(t, n, dom);
+            want[`pos_${sk}_${dom}`] = (t) => cellCoord(t, n, dom);
             want[`lit_${sk}_${dom}`] = () => cellCoord([1, 2, 3], n, dom);
          }
       }
@@ -60,7 +60,7 @@ export default async function pickSuite({ check }) {
       for (const name of names) {
          const [op, sk, dom] = name.split("_");
          const n = SHAPES[sk];
-         const label = `${op === "lit" ? "crd((1, 2, 3))" : op === "crd" ? "crd(idx(C)) = C" : "idx(C) = the cell"} on ${sk} ${dimsText(n)}, ${dom}`;
+         const label = `${op === "lit" ? "pos((1, 2, 3))" : op === "pos" ? "pos(idx(C)) = C" : "idx(C) = the cell"} on ${sk} ${dimsText(n)}, ${dom}`;
          if (rejected[name]) { check(false, label, `rejected: ${rejected[name][0]}`); continue; }
          let bad = null;
          eachCell(n, (t) => {
@@ -71,6 +71,51 @@ export default async function pickSuite({ check }) {
          });
          check(!bad, label, bad ?? "");
       }
+   }
+
+   // ---- idx and pos by the size of another field ------------------------------
+   {
+      const src = `
+#big { dim = (7, 5); val_dom = REAL; set = add(idx(C), 1); }
+#cube { dim = (4, 3, 5); val_dom = REAL; set = add(idx(C), 1); }
+#row { dim = 6; val_dom = REAL; set = add(idx(C), 1); }
+#one { dim = (3, 4); val_dom = REAL; run = #big[pos((5, 2, 0), #big.dim)]; }
+#deep { dim = 2; val_dom = REAL; run = #cube[pos((3, 1, 4), #cube.dim)]; }
+#line { dim = (2, 3, 2); val_dom = REAL; run = #row[pos(4, #row.dim)]; }
+#each { dim = (7, 5); val_dom = REAL; run = sub(#big[pos(idx(C), #big.dim)], #big); }
+#back { dim = (3, 3); val_dom = REAL; run = idx(pos((5, 2, 0), #big.dim), #big.dim); }
+#own { dim = (7, 5); val_dom = REAL; run = sub(pos(idx(C)), pos(idx(C, #.dim), #.dim)); }
+#int { dim = (3, 4); mode = I32; run = mlt(#big[pos((5, 2, 0), #big.dim)], 0.1); }
+#within { dim = 1; val_dom = REAL; run = #big.SUM[-1, 1]{ mlt(eql(idx(U, #big.dim).x, 5), eql(idx(U, #big.dim).y, 2), V) }; }
+#number { dim = 1; val_dom = REAL; run = (pos(5, 7).x, idx(pos(5, 7), 7).x, pos(0, 0).x); }
+#seen { dim = 1; val_dom = REAL; run = ^v.position; }
+^v { position = #big[pos((5, 2, 0), #big.dim)]; }
+~f { type = INSTANCE; dim = 2; position = #big[pos((5, 2, 0), #big.dim)]; i_position = pos(idx(C, #big.dim), #big.dim); }`;
+      const { fields, rejected } = await runSketch(src, { ticks: 4, read: ["one", "deep", "line", "each", "back", "own", "int", "within", "number", "seen"] });
+      check(!Object.keys(rejected).length, "a second argument compiles in fields, formations and viewports", JSON.stringify(rejected));
+      for (const [name, label, want] of [
+         ["one", "#A[pos(k, #A.dim)] is cell k of a 2D field", [6, 3, 1]], ["deep", "... of a 3D field", [4, 2, 5]], ["line", "... of a 1D field, from a 3D one", [5, 1, 1]],
+         ["back", "idx(pos(k, size), size) = k", [5, 2, 0]], ["int", "in an I32 field", [0.6, 0.3, 0.1]], ["within", "idx(U, #A.dim) in a reducer", [6, 3, 1]],
+         ["number", "a plain number as size; 0 counts as 1", [4 / 7, 5, 0]], ["seen", "in a viewport", [6, 3, 1]],
+      ]) check(near3(fields[name]?.at(0, 0, 0) ?? [], want, 1e-3) && fields[name], label, `got ${fields[name]?.at(0, 0, 0)}, want ${want}`);
+      for (const name of ["each", "own"]) {
+         let bad = null;
+         eachCell([7, 5, 1], (t) => { const got = fields[name].at(...t); if (!near3(got, [0, 0, 0])) bad ??= `cell (${t}) got ${got}`; });
+         check(!bad, name === "each" ? "every cell finds itself in a field of its size" : "#.dim is the default size", bad ?? "");
+      }
+   }
+
+   // ---- numbers of any size -----------------------------------------------------
+   {
+      const { fields, rejected } = await runSketch(`
+#large { dim = 1; val_dom = REAL; run = (div(1000000000000000000000, 1000000000000000000000), div(3000000000000000000000000, 1000000000000000000000000), 0.0000001); }
+#over { dim = 1; val_dom = REAL; run = sml(1, 1${"0".repeat(45)}); }
+#coord { dim = 1; val_dom = REAL; run = sml(C, 1000000000000000000000); }
+#int { dim = 1; mode = I32; run = sml(0.5, 1000000000000000000000); }
+~f { type = INSTANCE; dim = 1; i_scale = div(1, 1000000000000000000000); }`, { ticks: 2, read: ["large", "over", "coord", "int"] });
+      check(!Object.keys(rejected).length, "numbers from 1e21 on compile", JSON.stringify(rejected));
+      check(near3(fields.large?.at(0, 0) ?? [], [1, 3, 1e-7], 1e-6), "... and have their value", `${fields.large?.at(0, 0)}`);
+      check(["over", "coord", "int"].every((n) => near3(fields[n]?.at(0, 0) ?? [], [1, 1, 1], 1e-3)), "... also beyond what the GPU can hold", `${["over", "coord", "int"].map((n) => fields[n]?.at(0, 0))}`);
    }
 
    // ---- pick ----------------------------------------------------------------

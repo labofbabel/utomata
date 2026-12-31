@@ -7,6 +7,7 @@
  */
 
 import { canonicalPropName } from "../lang/lexiconQueries.js";
+import { blankComments } from "./SourceRepair.js";
 
 const TOP_LEVEL_SIGILS = new Set(["$", "&", "#", "~", "^", "@"]);
 
@@ -43,8 +44,7 @@ export class UtoSourceIndex {
   }
 
   static fromSource(source) {
-    const builder = new UtoSourceIndexBuilder(source || "");
-    return new UtoSourceIndex(builder.source, builder.build());
+    return new UtoSourceIndex(source, new UtoSourceIndexBuilder(blankComments(source || "")).build());
   }
 
   getBlock(entityKind, nameOrKey) {

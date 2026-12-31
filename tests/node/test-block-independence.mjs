@@ -147,6 +147,20 @@ for (const text of [LINES, ONE_LINE]) {
    assert.deepEqual(say("#cells[0, 0]; }", "#cells[0, 0] }"), ["viewport main Missing ';' after 'background' in viewport main @#cells"]);
 }
 
+// Block comments: nothing in them counts, and one that is not closed takes no other block along.
+{
+   const runs = (text) => {
+      const { compiledProgram, errors } = new UtoCompiler().compileUtoProgram(text, null);
+      return [...Object.entries(compiledProgram.fields).map(([name, f]) => `${name}=${f.run?.src}`), ...errors.map((e) => `${e.name}: ${e.message}`)].join("; ");
+   };
+   assert.equal(runs("#a { dim = 4; /* x */ run = 2; }"), "a=2");
+   assert.equal(runs("#a { /* run = 3; } */ run = /* two */ 2; }"), "a=2");
+   assert.equal(runs("&k = /* c */ 2; #a { run = &k; }\n/* #b { run = 1; }\n#c { run = 1; } */"), "a=2");
+   assert.equal(runs("/*** title ***/\n#a { dim = 4; // see /* here\n run = 2; // and */\n}"), "a=2");
+   assert.equal(runs("#a { dim = 4; /* run = 2; }\n#b { run = 1; /* ok */ dim = 3; }"), "b=1; a: Unexpected '/* run = 2;' in field a");
+   assert.equal(runs("#a { dim = 4; 3 run = 2; }"), "a: Unexpected '3 run = 2;' in field a");
+}
+
 // A block that brings the compiler down is left out, and the others are not.
 {
    const compiler = new UtoCompiler();

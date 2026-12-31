@@ -84,7 +84,7 @@ export default async function steps(report) {
       ["in a lattice", cell("B", "run = LATT.MAX[C]{ #A.step };"), 5],
       ["in a field of three dimensions", "#B { dim = (2, 2, 2); value_domain = REAL; run = #A.step; }", 5],
       ["in an I32 field", "#B { dim = (1, 1); mode = I32; value_domain = REAL; run = #A.step; }", 5],
-      ["as a coordinate", "#D { dim = (8, 1); value_domain = REAL; set = idx(C); }\n" + cell("B", "run = #D[crd(#A.step).x, 0];").replace("(1, 1)", "(8, 1)"), 5],
+      ["as a coordinate", "#D { dim = (8, 1); value_domain = REAL; set = idx(C); }\n" + cell("B", "run = #D[pos(#A.step).x, 0];").replace("(1, 1)", "(8, 1)"), 5],
    ]) {
       const u = await engine(`${A}\n${field}`);
       await u.runBatch({ ticks: 21 });

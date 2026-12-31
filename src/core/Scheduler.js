@@ -520,8 +520,9 @@ export class Scheduler {
 
     // Encode all first.
     let steppedCount = 0;
+    const drawings = new Map();   // of viewports: one serves all fields of its size
     for (const field of fields) {
-      if (field.encodeStep(encoder, tick, simTimeSeconds)) steppedCount++;
+      if (field.encodeStep(encoder, tick, simTimeSeconds, drawings)) steppedCount++;
     }
 
     // Then commit all.

@@ -24,7 +24,7 @@
 // Imports from WGSLRegistry_f32.js directly: formations are float-only
 // and never need the int registry's helpers.
 
-import { lift, liftWGSL } from "../lang/lift.js";
+import { floatWGSL, lift, liftWGSL } from "../lang/lift.js";
 import { CAMERA_WGSL, LIGHTING_WGSL, FRAGMENT_OUTPUT_WGSL, FRAGMENT_ENTRIES_WGSL, useSeed } from "./cameraWGSL.js";
 import {
    WGSL_FUNCTIONS_FLOAT,
@@ -862,8 +862,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
    _emitScalar(node) {
       const n = Number(node.value);
       if (!Number.isFinite(n)) return "0.0";
-      if (Number.isInteger(n)) return `${n}.0`;
-      return `${n}`;
+      return floatWGSL(n);
    }
 
    _emitUnary(node, ctx) {
@@ -892,15 +891,18 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
    _emitCall(node, ctx) {
       const fn = node.name;
 
-      // idx / crd: the formation's own grid (its dim, its coord_dom), the
+      // idx / pos: the formation's own grid (its dim, its coord_dom), the
       // same rule as in a field. See WGSLFieldExpressionEmitter._emitGridCall.
-      if (fn === "idx" || fn === "crd") {
-         if (!Array.isArray(node.args) || node.args.length !== 1) {
-            throw new Error(`[WGSLFormationBackend] ${fn}() expected 1 args, got ${node.args?.length ?? 0}`);
+      if (fn === "idx" || fn === "pos") {
+         const count = node.args?.length ?? 0;
+         if (count !== 1 && count !== 2) {
+            throw new Error(`[WGSLFormationBackend] ${fn}() takes a value and, if you like, a size, got ${count} arguments`);
          }
          const a = vec3f(this._emitTypedArg(node.args[0], ctx));
          const size = (i) => `${Math.max(1, Number(this.formationSize?.[i] ?? 1) | 0)}.0`;
-         const dim = `vec3<f32>(${size(0)}, ${size(1)}, ${size(2)})`;
+         const dim = count === 2
+            ? `max(${vec3f(this._emitTypedArg(node.args[1], ctx))}, vec3<f32>(1.0))`
+            : `vec3<f32>(${size(0)}, ${size(1)}, ${size(2)})`;
          const signed = (this.program?.coordDom ?? "SIGNED") === "SIGNED";
          let expr;
          if (fn === "idx") {

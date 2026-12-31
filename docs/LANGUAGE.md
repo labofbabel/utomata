@@ -473,8 +473,8 @@ All operators take and return three-channel values; mathematically scalar result
 | `dom_phs(a, b)` | domain phase: positive offset of P inside span, in [0, span) *(alias: `wrp`)* |
 | `dom_del(a, b, c)` | shortest signed displacement from A to B across periodic spans |
 | `fof(a, b)` | linear falloff: 1 at distance 0, 0 at radius and beyond |
-| `idx(a)` | coordinate → cell index: which cell of this field (or formation) a coordinate falls in, per axis, in whole steps from 0; idx(C) is the current cell |
-| `crd(a)` | cell index → coordinate: the centre of that cell, in this field's (or formation's) coord_domain; the inverse of idx |
+| `idx(a, b)` | place → cell number: which cell of this field (or formation) a place falls in, per axis, in whole steps from 0; idx(C) is the current cell. idx(p, #A.dim) counts the cells of #A |
+| `pos(a, b)` | cell number → place: the center of that cell, in this field's (or formation's) coord_domain; the inverse of idx. pos(k, #A.dim) is the place of cell k of #A, as in #A[pos(k, #A.dim)] |
 | `pick(a, b, …)` | pick(i, e0, e1, …): the expression numbered round(i.x), clamped to the choices; pick(idx(C).z, …) chooses by layer. A field computes a costly choice only where it is chosen |
 | `clp(a, b, c)` | clamp into a range (lo,hi — or 0..hi) |
 | `mix(a, b, c)` | linear interpolate a→b by t |

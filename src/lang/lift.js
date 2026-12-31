@@ -19,3 +19,11 @@ export function liftWGSL(parts, type) {
    if (parts.length === 2) return `vec2<${type}>(${parts.join(", ")}).xyy`;
    return `vec3<${type}>(${lift(parts).join(", ")})`;
 }
+
+const F32_MAX = 3.4028234663852886e38;
+
+/** A finite number as a WGSL float: 2 → 2.0, 1e21 → 1e+21. One too large for the GPU is the largest it has. */
+export function floatWGSL(value) {
+   const text = String(Math.min(F32_MAX, Math.max(-F32_MAX, Number(value))));
+   return /[.e]/.test(text) ? text : `${text}.0`;
+}

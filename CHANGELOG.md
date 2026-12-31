@@ -16,6 +16,8 @@ anything that can change how an existing sketch looks. Newest first.
 - A trigger on `#A.step` fires when `#A` steps. `@t(#A.step % 4 == 0)` used to
   fire on every tick while `#A` waited, stopped or between beats. When `#A` takes
   several steps in one tick, none is missed, and the trigger fires once.
+- `crd` is called `pos`: `idx(C)` is the number of a cell, `pos(k)` the place of cell `k`.
+  `crd` is an unknown function now.
 - `mat` is called `arr`, a list of vectors: `light = arr((1, 0.9, 0.7), 0.2);`. `mat`
   is an unknown function now.
 - `mod(a, b)` and `dom_phs(a, b)` are always smaller than `b`, and exact on whole
@@ -42,6 +44,10 @@ anything that can change how an existing sketch looks. Newest first.
 
 **New**
 
+- `pos(k, #A.dim)` and `idx(p, #A.dim)` count the cells of another field, so
+  `#A[pos(k, #A.dim)]` reads cell `k` of `#A` from any field, formation or viewport.
+- `/* … */` is a comment everywhere, over several lines too. It used to take the property
+  after it on the same line along, without a message.
 - 3D fields read viewports: `^cam`, `^cam.depth` and `^cam.normal`. It is the same as
   reading a 2D field with `bound = CLAMP`: every layer sees the same, and a third
   coordinate has no effect.
@@ -67,6 +73,9 @@ anything that can change how an existing sketch looks. Newest first.
 
 **Fixed**
 
+- Numbers from 1000000000000000000000 on work. The GPU used to refuse the field.
+- Text in a block that is no property, such as the `3` in `dim = 4; 3 run = 2;`, is an
+  error. It was skipped, and the property after it was lost.
 - A mistake holds back only its own block. A missing `;` or `}`, or a mistake in a
   macro, used to hold back every change in the program until it was fixed.
 - A block stays while its first line is being edited: without its `#` or its `{` it
@@ -85,6 +94,8 @@ anything that can change how an existing sketch looks. Newest first.
 
 **Faster**
 
+- Fields of one size that read the same viewport share its drawing. Each used to draw
+  it again.
 - A batch no longer waits for the GPU after a trigger that only does `set`,
   `run`, `stop` or `step`.
 - `pick()` in a field's `set` or `run` computes a reducer or a `LATT` only for the

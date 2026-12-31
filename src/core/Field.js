@@ -360,8 +360,8 @@ export class Field {
   }
 
   /** Scheduler calls this per-tick. Dispatches if planStep() said so. */
-  encodeStep(encoder, tick, timeSeconds = 0) {
-    return this._runtime.encodeStep(encoder, tick, timeSeconds);
+  encodeStep(encoder, tick, timeSeconds = 0, drawings) {
+    return this._runtime.encodeStep(encoder, tick, timeSeconds, drawings);
   }
 
   /** Scheduler calls this after the tick to swap ping-pong and publish. */

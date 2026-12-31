@@ -21,7 +21,7 @@
 // on FieldKernel.
 // ============================================================================
 
-import { COLOR, OUTPUT_FORMATS, hasOutput, outputsByViewport } from "../render/viewportOutputs.js";
+import { COLOR, OUTPUT_FORMATS, outputsByViewport } from "../render/viewportOutputs.js";
 import { viewId, viewKeyFor } from "./viewKey.js";
 import { textureKind, viewOfKind, constantView } from "./depTextures.js";
 import { DEFAULT_VIEWPORT_NAME } from "../lang/UtoLexicon.js";
@@ -210,13 +210,13 @@ export class FieldRuntime {
   // set() leaves step 0 and `_fieldStarted` false, so the first scheduled run
   // dispatches index 0 (the SET frame, selected by `sim.step == 0` in WGSL);
   // thereafter the index advances by one per executed run.
-  encodeStep(encoder, tick, timeSeconds = 0) {
+  encodeStep(encoder, tick, timeSeconds = 0, drawings = new Map()) {
     this._steppedThisTick = false;
     if (!this._plan) this.planStep(tick);
     const { step } = this._plan;
     if (step === null || !this.field._isAlive) return false;
 
-    this._renderViewportIntoTextures(encoder, timeSeconds);
+    this._renderViewportIntoTextures(encoder, timeSeconds, drawings);
     if (!this.field._isAlive) return false;
 
     this._steppedThisTick = this._encodeKernelOnce(encoder, {
@@ -726,7 +726,11 @@ export class FieldRuntime {
   // Viewport-rendered textures (one per declared viewport dep)
   // ---------------------------------------------------------------------------
 
-  _renderViewportIntoTextures(encoder, timeSeconds) {
+  /**
+   * `drawings`: what the fields before this one drew in the same pass. All read the
+   * state before the pass, so a drawing of the same size is the same, and is copied.
+   */
+  _renderViewportIntoTextures(encoder, timeSeconds, drawings) {
     const field = this.field;
     const sampleNames = field._kernel?.viewportSampleNames ?? [];
 
@@ -751,9 +755,18 @@ export class FieldRuntime {
         console.warn(`[Field:${field.name}] viewport '${vpName}' not found.`);
         continue;
       }
-      const viewOf = (output) => hasOutput(outputs, output)
-        ? this._ensureViewportTexture(vpName, output)._utView
-        : null;
+      const textures = new Map(outputs.split("+").map((output) => [output, this._ensureViewportTexture(vpName, output)]));
+      const viewOf = (output) => textures.get(output)?._utView ?? null;
+
+      const key = `${vpName} ${field.size[0]}x${field.size[1]}`;
+      const drawn = drawings.get(key);
+      if (drawn && [...textures.keys()].every((output) => drawn.has(output))) {
+        for (const [output, texture] of textures) {
+          encoder.copyTextureToTexture({ texture: drawn.get(output) }, { texture }, [w, h]);
+        }
+        continue;
+      }
+      drawings.set(key, new Map([...(drawn ?? []), ...textures]));
 
       vp.render(encoder, timeSeconds, {
         outputs,
@@ -798,7 +811,8 @@ export class FieldRuntime {
       usage:
         GPUTextureUsage.RENDER_ATTACHMENT |
         GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.COPY_SRC,
+        GPUTextureUsage.COPY_SRC |
+        GPUTextureUsage.COPY_DST,
     });
     // Cached view: used both as render attachment and binding;
     // creating one per dispatch defeated the bind-group cache key.

@@ -67,7 +67,7 @@ for (const [label, table, vector] of [
 }
 
 // pick(i, e0, e1, …): a select() tree on round(i.x), clamped to the
-// choices. idx / crd need the grid, so the tables refuse them (the field
+// choices. idx / pos need the grid, so the tables refuse them (the field
 // and formation emitters lower them).
 for (const [label, table, v] of [
    ["float", WGSL_FUNCTIONS_FLOAT, vf],
@@ -80,7 +80,7 @@ for (const [label, table, v] of [
    assert.equal(call(table, "pick", [v("i"), v("e0")]), label === "int" ? "e0" : "e0", `${label} pick of one choice is that choice`);
    assert.throws(() => call(table, "pick", [v("i")]), /pick\(\) expected at least 2 args/, `${label} pick needs a choice`);
    assert.throws(() => call(table, "idx", [v("a")]), /idx\(\) needs a field or formation grid/, `${label} idx is emitter-lowered`);
-   assert.throws(() => call(table, "crd", [v("a")]), /crd\(\) needs a field or formation grid/, `${label} crd is emitter-lowered`);
+   assert.throws(() => call(table, "pos", [v("a")]), /pos\(\) needs a field or formation grid/, `${label} pos is emitter-lowered`);
 }
 
 assert.equal(

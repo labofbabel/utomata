@@ -23,6 +23,15 @@ const OPENS = { uniform: "=", macro: "=", field: "\\{", formation: "\\{", viewpo
 const PAIR = { ")": "(", "]": "[", "}": "{" };
 
 export const blockId = (block) => `${block.entityKind}:${block.name}`;
+/**
+ * The text with its block comments blanked, each place where it was. One that is
+ * not closed is no comment: while it is typed, it must not reach for the end of the
+ * next one and take the blocks between them along.
+ */
+export const blankComments = (text) => (text.includes("/*")
+   ? text.replace(/\/\/[^\n]*|\/\*(?:(?!\/\*)[\s\S])*?\*\//g, (found) => (found[1] === "/" ? found : found.replace(/[^\n]/g, " ")))
+   : text);
+
 export const withoutComments = (text) => text.replace(/\/\/[^\n]*/g, "");
 
 /** Where a second `name =` begins in what should be one expression: a `;` is missing before it. */
@@ -59,7 +68,7 @@ export function strayText(source, blocks) {
    let at = 0;
    for (const { from, to } of [...blocks, { from: source.length, to: source.length }]) {
       const gap = source.slice(at, Math.max(at, from))
-         .replace(/<!--[\s\S]*?-->|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (comment) => " ".repeat(comment.length));
+         .replace(/<!--[\s\S]*?-->|\/\/[^\n]*/g, (comment) => " ".repeat(comment.length));
       const first = gap.search(/[^\s;]/);
       if (first >= 0) out.push({ from: at + first, to: at + first + /^[^\n]*/.exec(gap.slice(first))[0].trimEnd().length });
       at = Math.max(at, to);

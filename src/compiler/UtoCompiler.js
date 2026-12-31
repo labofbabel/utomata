@@ -57,7 +57,7 @@ import { UTO_BUILTINS, UTO_CONSTANTS, DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME,
 import { lift } from '../lang/lift.js'
 import { sourceLabel, streamNameOf } from '../lang/streams.js'
 import { lightRows } from '../render/viewportValues.js'
-import { SourceRepair, blockId, macroProblem, secondStatement } from './SourceRepair.js'
+import { SourceRepair, blankComments, blockId, macroProblem, secondStatement } from './SourceRepair.js'
 import {
    builtinsForScope,
    normalizeEnum,
@@ -171,7 +171,7 @@ export class UtoCompiler {
     */
 
    compileUtoProgram(sourceText, utomata) {
-      const rawSource = sourceText || "";
+      const rawSource = blankComments(sourceText || "");
       const sourceIndex = UtoSourceIndex.fromSource(rawSource);
 
       // --- Phase -1: a mistake stays in its block ------------------------------
@@ -1242,12 +1242,23 @@ export class UtoCompiler {
 
          const c2 = src[j];
          if (!this._isIdentStart(c2)) {
-            // Junk – skip to end of line / ';'
+            // No property begins here: skip to end of line / ';'
             const nl = src.indexOf("\n", j);
             const semi = src.indexOf(";", j);
             let skipTo = bodyEnd;
             if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
             if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            if (c2 !== ";") {
+               const text = src.slice(j, skipTo).trimEnd();
+               errors.push(UtoSourceError.syntax({
+                  stage: "parse",
+                  entityKind,
+                  name: blockName,
+                  message: `Unexpected '${text.length > 30 ? `${text.slice(0, 30)}…` : text}' in ${entityKind} ${blockName}`,
+                  from: j,
+                  to: j + text.length,
+               }));
+            }
             j = skipTo;
             continue;
          }
@@ -1432,12 +1443,23 @@ export class UtoCompiler {
 
          const c2 = src[j];
          if (!this._isIdentStart(c2)) {
-            // Junk – skip to end of line / ';'
+            // No property begins here: skip to end of line / ';'
             const nl = src.indexOf("\n", j);
             const semi = src.indexOf(";", j);
             let skipTo = bodyEnd;
             if (nl !== -1 && nl < skipTo) skipTo = nl + 1;
             if (semi !== -1 && semi < skipTo) skipTo = semi + 1;
+            if (c2 !== ";") {
+               const text = src.slice(j, skipTo).trimEnd();
+               errors.push(UtoSourceError.syntax({
+                  stage: "parse",
+                  entityKind,
+                  name: blockName,
+                  message: `Unexpected '${text.length > 30 ? `${text.slice(0, 30)}…` : text}' in ${entityKind} ${blockName}`,
+                  from: j,
+                  to: j + text.length,
+               }));
+            }
             j = skipTo;
             continue;
          }
@@ -1991,8 +2013,8 @@ export class UtoCompiler {
             problems.add(`give ${field} the cell to read, e.g. ${field}[0, 0]`);
          } else if (node.type === "reducer" && node.mode !== "abs") {
             problems.add(`give ${field} an absolute region in [ ], since a viewport has no cell to measure from`);
-         } else if (node.type === "call" && (node.name === "idx" || node.name === "crd")) {
-            problems.add(`${node.name}() counts the cells of the field it runs in, and a viewport has none`);
+         } else if (node.type === "call" && (node.name === "idx" || node.name === "pos") && node.args?.length !== 2) {
+            problems.add(`${node.name}() counts the cells of the field it runs in, and a viewport has none; name a size, e.g. ${node.name}(…, #A.dim)`);
          }
       });
 

@@ -53,7 +53,7 @@
 
 import { streamNameOf, viewportKey } from "../lang/streams.js";
 import { poseValueWGSL } from "../render/viewportValues.js";
-import { lift, liftWGSL } from "../lang/lift.js";
+import { floatWGSL, lift, liftWGSL } from "../lang/lift.js";
 import {
    getFunctionTable,
    vec3f,
@@ -528,11 +528,7 @@ export class WGSLFieldExpressionEmitter {
          throw new Error(`[WGSLFieldExpressionEmitter] Cannot emit non-finite float literal "${value}".`);
       }
 
-      if (Number.isInteger(n)) {
-         return `${n}.0`;
-      }
-
-      return `${n}`;
+      return floatWGSL(n);
    }
 
    /**
@@ -657,7 +653,7 @@ export class WGSLFieldExpressionEmitter {
    _emitCall(node, role) {
       const fn = node.name;
 
-      if (fn === "idx" || fn === "crd") return this._emitGridCall(node, role);
+      if (fn === "idx" || fn === "pos") return this._emitGridCall(node, role);
 
       const intValue = role === EXPR_ROLE.VALUE && this.profile.isInt;
 
@@ -701,21 +697,25 @@ export class WGSLFieldExpressionEmitter {
 
    /**
     * idx(a): the cell of this field a coordinate falls in, per axis, in
-    * whole steps from 0 (floor(unit · dim)). crd(a): the centre of cell a, in
+    * whole steps from 0 (floor(unit · dim)). pos(a): the centre of cell a, in
     * this field's coordDom ((a + 0.5) / dim). Inverse of each other on cell
     * centres. A one-cell axis (z of a flat field) is index 0 at the layer
-    * centre, so crd(idx(C)) == C everywhere. Computed in f32 (indices are
-    * exact well past any texture size), then crossed into the value space.
+    * centre, so pos(idx(C)) == C everywhere. A second argument is the dim to
+    * count by, such as #A.dim. Computed in f32 (indices are exact well past
+    * any texture size), then crossed into the value space.
     */
    _emitGridCall(node, role) {
       const fn = node.name;
-      if (!Array.isArray(node.args) || node.args.length !== 1) {
-         throw new Error(`[WGSLFieldExpressionEmitter] ${fn}() expected 1 args, got ${node.args?.length ?? 0}`);
+      const count = node.args?.length ?? 0;
+      if (count !== 1 && count !== 2) {
+         throw new Error(`[WGSLFieldExpressionEmitter] ${fn}() takes a value and, if you like, a size, got ${count} arguments`);
       }
       const a = this.emitCoordVec3Expr(node.args[0]);
-      const dim = this.profile.is3D
-         ? "vec3<f32>(f32(dims.x), f32(dims.y), f32(dims.z))"
-         : "vec3<f32>(f32(dims.x), f32(dims.y), 1.0)";
+      const dim = count === 2
+         ? `max(${this.emitCoordVec3Expr(node.args[1])}, vec3<f32>(1.0))`
+         : this.profile.is3D
+            ? "vec3<f32>(f32(dims.x), f32(dims.y), f32(dims.z))"
+            : "vec3<f32>(f32(dims.x), f32(dims.y), 1.0)";
       const signed = this.profile.isSignedCoordDom;
 
       let expr;

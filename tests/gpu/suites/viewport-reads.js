@@ -103,6 +103,33 @@ ${reading("f", field)}\n${reading("g", viewport)}`);
       t.u.destroy();
    }
 
+   // One drawing serves all fields of its size, in a step where they all read one state.
+   {
+      const field = (name, dim, run) => `#${name} { dim = ${dim}; value_domain = REAL; run = ${run}; }`;
+      const reads = [field("a", "(9, 7)", "add(^v, mlt(#a, 0.1))"), field("b", "(9, 7)", "add(^v, mlt(#b, 0.1))"), field("both", "(9, 7)", "add(^v, ^v.depth)"),
+         field("depth", "(9, 7)", "^v.depth"), field("deep", "(9, 7, 2)", "^v.normal"), field("other", "(8, 7)", "^v"), field("late", "(9, 7)", "^v").replace("run", "every = 2; run")];
+      // #a is in the scene too, so what is drawn changes with every step.
+      const moving = `${SCENE}~m { position = (0, 0, 0.5); scale = 0.5; color = #a; }\n`;
+      const all = await run(reads.join("\n"), moving);
+      const values = {};
+      for (const name of ["a", "b", "both", "depth", "deep", "other", "late"]) values[name] = await all.read(name);
+      check(values.a.length > 0 && values.a.every((v, i) => v === values.b[i]), "two fields of one size see the same");
+      let draws = 0;
+      const vp = all.u.getViewport("v");
+      const render = vp.render;
+      vp.render = function (...args) { draws++; return render.apply(this, args); };
+      await all.u.runBatch({ ticks: 2 });
+      // #a, #both and #deep draw something new, #other has a size of its own; #b, #depth and #late copy.
+      check(draws === 8, "a drawing is made once", `${draws} in 2 steps`);
+      all.u.destroy();
+      for (const [i, name] of ["a", "b", "both", "depth", "deep", "other", "late"].entries()) {
+         const alone = await run(name === "a" ? reads[0] : `${reads[0].replace("(9, 7)", "(9, 7)")}\n${reads[i]}`, moving);
+         const got = await alone.read(name);
+         check(got.length > 0 && got.every((v, k) => v === values[name][k]), `#${name} is the same with and without the others`);
+         alone.u.destroy();
+      }
+   }
+
    await device.queue.onSubmittedWorkDone();
    device.removeEventListener("uncapturederror", onError);
    check(!errors.length, "no GPU errors", errors[0] ?? "");
