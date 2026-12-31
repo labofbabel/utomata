@@ -175,7 +175,7 @@ const viewport = {
    ambientColor: [1, 1, 1],               // fill  (magnitude == intensity)
    diffuseColor: [0, 0, 0],               // light (magnitude == intensity)
 
-   // Lights 2 to 4 of mat(): off unless listed.
+   // Lights 2 to 4 of arr(): off unless listed.
    lightDir2: [1.0, -1.0, -0.5],
    lightDir3: [1.0, -1.0, -0.5],
    lightDir4: [1.0, -1.0, -0.5],

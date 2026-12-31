@@ -413,10 +413,11 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
       // Default i_pos = C (from UtoDefaults): lays instances on a lattice
       // spanning the domain box. Placement is 1:1 in domain coords on all
       // axes — SIGNED [-1,1], UNIT [0,1] — identical to the surface disp slot.
-      const instPosExprWGSL = this._emitVec3Expr(
-         slots.iPos?.ast,
-         { stage: "vertex", uvExpr: "cellUV", uvwExpr: cellUVWExpr }
-      );
+      // i_pos = arr(a, b) places the instance between two points instead.
+      const iPos = slots.iPos?.ast;
+      const isEdge = iPos?.type === "call" && iPos.name === "arr";
+      const [instPosExprWGSL, instEndExprWGSL = null] = (isEdge ? iPos.args : [iPos]).map((ast) =>
+         this._emitVec3Expr(ast, { stage: "vertex", uvExpr: "cellUV", uvwExpr: cellUVWExpr }));
 
       const rotationUnit = this.program?.rotationUnit ?? UTO_DEFAULTS.formation.rotationUnit;
 
@@ -472,6 +473,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
          rotExprWGSL,
          sclExprWGSL,
          instPosExprWGSL,
+         instEndExprWGSL,
          instRotExprWGSL,
          instSclExprWGSL,
          instPivExprWGSL,
@@ -1621,6 +1623,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
       rotExprWGSL,
       sclExprWGSL,
       instPosExprWGSL,
+      instEndExprWGSL,
       instRotExprWGSL,
       instSclExprWGSL,
       instPivExprWGSL,
@@ -1717,7 +1720,16 @@ fn mat4_from_trs(pos: vec3<f32>, rot: vec3<f32>, scl: vec3<f32>) -> mat4x4<f32> 
   );
 }
 
-const INSTANCE_SIZE : vec3<u32> = vec3<u32>(${sx}u, ${sy}u, ${sz}u);
+${instEndExprWGSL ? `// Turns y along \`way\`, and z as far to the front as that allows, so a flat shape
+// on a flat drawing is seen from its broad side.
+fn mat4_along(way: vec3<f32>) -> mat4x4<f32> {
+  let y = way / max(length(way), 1e-30);
+  let front = vec3<f32>(0.0, 0.0, 1.0) - y.z * y;
+  let z = normalize(select(vec3<f32>(0.0, -y.z, 1e-6), front, length(y.xy) > 1e-4));
+  return mat4x4<f32>(vec4<f32>(cross(y, z), 0.0), vec4<f32>(y, 0.0), vec4<f32>(z, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+}
+
+` : ""}const INSTANCE_SIZE : vec3<u32> = vec3<u32>(${sx}u, ${sy}u, ${sz}u);
 const DOMAIN_SPAN : f32 = ${(this.program?.coordDom ?? "SIGNED") === "SIGNED" ? "2.0" : "1.0"};
 
 // Default primitive size = one lattice cell of the domain box: span / dims.
@@ -1781,7 +1793,16 @@ fn vs(
   let instRot   : vec3<f32> = ${instRotExprWGSL};
   let instScale : vec3<f32> = ${instSclExprWGSL};
 
-  let modelInst = mat4_from_trs(instPos, instRot, instScale);
+${instEndExprWGSL ? `  // Between two points: the middle, with the shape's y along the way and as long
+  // as it. i_rotation turns the shape first, i_scale.y = 1 reaches both points,
+  // and x and z are the size of any other instance. No way, no instance.
+  let instEnd : vec3<f32> = ${instEndExprWGSL};
+  let way = instEnd - instPos;
+  let cellSize = primitive_local(vec3<f32>(1.0), dimsXY).y;
+  let stretch = select(vec3<f32>(0.0), vec3<f32>(1.0, length(way) / cellSize, 1.0), length(way) > 0.0);
+  let aimed = mat4_along(way);
+  let modelInst = mat4_from_trs((instPos + instEnd) * 0.5, vec3<f32>(0.0), vec3<f32>(1.0))
+    * aimed * mat4_from_trs(vec3<f32>(0.0), instRot, instScale * stretch);` : `  let modelInst = mat4_from_trs(instPos, instRot, instScale);`}
 
   var gPos = ${posExprWGSL};
   let gRot = ${rotExprWGSL};
@@ -1792,7 +1813,7 @@ fn vs(
 
   let worldPos4 = model * vec4<f32>(primLocal, 1.0);
 
-  let rotInst = mat4_from_trs(
+  let rotInst = ${instEndExprWGSL ? "aimed * " : ""}mat4_from_trs(
     vec3<f32>(0.0),
     instRot,
     vec3<f32>(1.0)

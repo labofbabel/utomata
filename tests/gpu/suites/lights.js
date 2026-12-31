@@ -42,29 +42,29 @@ const LIGHTS = [
 
 // [label, light and direction, the same written another way]
 const SAME = [
-   ["mat() of one row", "light = mat((1, 0.5, 0.2)); light_direction = mat((1, 2, -3));", "light = (1, 0.5, 0.2); light_direction = (1, 2, -3);"],
-   ["one colour for all", "light = (0.4, 0.3, 0.2); light_direction = mat((1, -1, -1), (-1, 0, -1));",
-      "light = mat((0.4, 0.3, 0.2), (0.4, 0.3, 0.2)); light_direction = mat((1, -1, -1), (-1, 0, -1));"],
-   ["one direction for all", "light = mat((0.5, 0, 0), (0, 0.5, 0)); light_direction = (1, -1, -1);", "light = (0.5, 0.5, 0); light_direction = (1, -1, -1);"],
-   ["a black light", "light = mat((0.5, 0.4, 0.3), 0); light_direction = mat((1, -1, -1), 0);", "light = (0.5, 0.4, 0.3); light_direction = (1, -1, -1);"],
-   ["uniforms", "light = mat($u, $u.x); light_direction = mat((1, -1, -1), (-1, 0, -1));",
-      "light = mat((0.2, 0.4, 0.6), 0.2); light_direction = mat((1, -1, -1), (-1, 0, -1));"],
-   ["cells in colours", "light = mat(mlt(#A[0, 0], 0.1), (0, 0, 0.5)); light_direction = mat((1, -1, -1), (-1, 0, -1));",
-      `light = mat(${0.1 * SEEN}, (0, 0, 0.5)); light_direction = mat((1, -1, -1), (-1, 0, -1));`],
-   ["cells in directions", "light = mat(0.5, (0, 0, 0.5)); light_direction = mat((1, -1, -1), (sub(#A[0, 0].x, 6), 0, -1));",
-      `light = mat(0.5, (0, 0, 0.5)); light_direction = mat((1, -1, -1), (${SEEN - 6}, 0, -1));`],
+   ["arr() of one row", "light = arr((1, 0.5, 0.2)); light_direction = arr((1, 2, -3));", "light = (1, 0.5, 0.2); light_direction = (1, 2, -3);"],
+   ["one colour for all", "light = (0.4, 0.3, 0.2); light_direction = arr((1, -1, -1), (-1, 0, -1));",
+      "light = arr((0.4, 0.3, 0.2), (0.4, 0.3, 0.2)); light_direction = arr((1, -1, -1), (-1, 0, -1));"],
+   ["one direction for all", "light = arr((0.5, 0, 0), (0, 0.5, 0)); light_direction = (1, -1, -1);", "light = (0.5, 0.5, 0); light_direction = (1, -1, -1);"],
+   ["a black light", "light = arr((0.5, 0.4, 0.3), 0); light_direction = arr((1, -1, -1), 0);", "light = (0.5, 0.4, 0.3); light_direction = (1, -1, -1);"],
+   ["uniforms", "light = arr($u, $u.x); light_direction = arr((1, -1, -1), (-1, 0, -1));",
+      "light = arr((0.2, 0.4, 0.6), 0.2); light_direction = arr((1, -1, -1), (-1, 0, -1));"],
+   ["cells in colours", "light = arr(mlt(#A[0, 0], 0.1), (0, 0, 0.5)); light_direction = arr((1, -1, -1), (-1, 0, -1));",
+      `light = arr(${0.1 * SEEN}, (0, 0, 0.5)); light_direction = arr((1, -1, -1), (-1, 0, -1));`],
+   ["cells in directions", "light = arr(0.5, (0, 0, 0.5)); light_direction = arr((1, -1, -1), (sub(#A[0, 0].x, 6), 0, -1));",
+      `light = arr(0.5, (0, 0, 0.5)); light_direction = arr((1, -1, -1), (${SEEN - 6}, 0, -1));`],
 ];
 
 // [properties, the code of the error]
 const MISTAKES = [
-   ["light = mat(1, 1, 1, 1, 1);", "WRONG_ARGUMENT_COUNT"],
-   ["light = mat();", "WRONG_ARGUMENT_COUNT"],
-   ["light = mlt(mat(1, 1), 0.5);", "MISPLACED_MAT"],
-   ["light = mat(1, mat(1, 1));", "MISPLACED_MAT"],
-   ["light = mat(1, 1).x;", "MISPLACED_MAT"],
-   ["fill = mat(1, 1);", "MISPLACED_MAT"],
-   ["light = mat(1, C);", "NOT_IN_VIEWPORT"],
-   ["light = mat(1, 1); light_direction = mat(1, 1, 1);", "LIGHT_COUNT"],
+   ["light = arr(1, 1, 1, 1, 1);", "WRONG_ARGUMENT_COUNT"],
+   ["light = arr();", "WRONG_ARGUMENT_COUNT"],
+   ["light = mlt(arr(1, 1), 0.5);", "MISPLACED_ARR"],
+   ["light = arr(1, arr(1, 1));", "MISPLACED_ARR"],
+   ["light = arr(1, 1).x;", "MISPLACED_ARR"],
+   ["fill = arr(1, 1);", "MISPLACED_ARR"],
+   ["light = arr(1, C);", "NOT_IN_VIEWPORT"],
+   ["light = arr(1, 1); light_direction = arr(1, 1, 1);", "LIGHT_COUNT"],
 ];
 
 export default async function lights(report) {
@@ -90,7 +90,7 @@ export default async function lights(report) {
       return values;
    };
    const far = (a, b) => a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0);
-   const list = (n, k) => `mat(${LIGHTS.slice(0, n).map((l) => l[k]).join(", ")})`;
+   const list = (n, k) => `arr(${LIGHTS.slice(0, n).map((l) => l[k]).join(", ")})`;
 
    for (const shape of Object.keys(SHAPES)) {
       const alone = [];
@@ -115,7 +115,7 @@ export default async function lights(report) {
       const u = new Utomata({ device });
       await u.init();
       const four = scene("surface", `light = ${list(4, 0)}; light_direction = ${list(4, 1)};`);
-      const live = scene("surface", `light = mat(mlt(#A[0, 0], 0.1), 1); light_direction = ${list(2, 1)};`);
+      const live = scene("surface", `light = arr(mlt(#A[0, 0], 0.1), 1); light_direction = ${list(2, 1)};`);
       const one = scene("surface", `light = ${LIGHTS[0][0]}; light_direction = ${LIGHTS[0][1]};`);
       for (const source of [four, live, one]) {
          u.compile(source, { set: true });
@@ -137,8 +137,8 @@ export default async function lights(report) {
    {
       const u = new Utomata({ device });
       await u.init();
-      const codes = u.compile("#A { run = mat(1, 1); }\n~s { color = mat(1, 1); }").errors.map((e) => e.code);
-      check("mat() in a field or a formation is an error", codes.join() === "MISPLACED_MAT,MISPLACED_MAT", codes.join() || "none");
+      const codes = u.compile("#A { run = arr(1, 1); }\n~s { color = arr(1, 1); }").errors.map((e) => e.code);
+      check("arr() in a field or a formation is an error", codes.join() === "MISPLACED_ARR,MISPLACED_ARR", codes.join() || "none");
       u.destroy();
    }
 

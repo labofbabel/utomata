@@ -329,9 +329,9 @@ export const UTO_OPERATORS = deepFreeze({
    rand: { arity: [1, 3], aliases: [], category: "random", note: "deterministic per-cell random from a seed, [0,1)" },
    srand: { arity: [1, 3], aliases: [], category: "random", note: "signed deterministic per-cell random from a seed, [−1,1)" },
 
-   // Viewports. A list, not a value: only the whole of `light` or
-   // `light_direction` (UtoCompiler), and never lowered (ViewportProgramBuilder).
-   mat: { arity: [1, 2, 3, 4], aliases: [], category: "viewport", note: "one row per light, up to 4; only as the whole value of light or light_direction" },
+   // A list of vectors, not a value: only the whole of `light`, `light_direction`
+   // or `i_position` (UtoCompiler), taken apart by the code that builds those.
+   arr: { arity: [1, 2, 3, 4], aliases: [], category: "list", note: "a list of vectors: up to 4 lights in light and light_direction, or the two points an instance reaches between in i_position. Only as their whole value" },
 
    // ---- hidden (internal / automatic — not user-facing in the reference) -----
    stp: { arity: [2], aliases: [], category: "domain", hidden: true, note: "step: 0 below edge, 1 at/above" },
@@ -555,7 +555,7 @@ export const UTO_SCHEMA = deepFreeze({
       position:     { kind: "expr", dsl: ["position", "pos"], note: "whole-formation position offset", tags: ["transform"] },
       rotation:     { kind: "expr", dsl: ["rotation", "rot"], note: "whole-formation rotation", tags: ["transform"] },
       scale:        { kind: "expr", dsl: ["scale", "scl"], note: "whole-formation scale", tags: ["transform"] },
-      iPos:         { kind: "expr", dsl: ["i_position", "i_pos"], note: "per-instance position expression", tags: ["instance"] },
+      iPos:         { kind: "expr", dsl: ["i_position", "i_pos"], note: "per-instance position expression; arr(a, b) stretches the instance from a to b", tags: ["instance"] },
       iRot:         { kind: "expr", dsl: ["i_rotation", "i_rot"], note: "per-instance rotation expression", tags: ["instance"] },
       iScl:         { kind: "expr", dsl: ["i_scale", "i_scl"], note: "per-instance scale expression", tags: ["instance"] },
       iPiv:         { kind: "expr", dsl: ["i_pivot", "i_piv"], note: "per-instance pivot point (rotation/scale centre, in primitive-local space)", tags: ["instance"] },
@@ -576,9 +576,9 @@ export const UTO_SCHEMA = deepFreeze({
       up:           { kind: "expr", dsl: ["up"], note: "camera up vector", tags: ["camera"] },
       projection:   { kind: "expr", dsl: ["projection", "proj"], note: "(near, far, fov); fov 0 = orthographic", tags: ["camera"] },
       background:   { kind: "expr", dsl: ["background", "bg"], note: "background colour", tags: ["shading"] },
-      diffuseColor: { kind: "expr", dsl: ["light"], note: "key/diffuse light colour; several lights: mat(a, b, …)", tags: ["shading"] },
+      diffuseColor: { kind: "expr", dsl: ["light"], note: "key/diffuse light colour; several lights: arr(a, b, …)", tags: ["shading"] },
       ambientColor: { kind: "expr", dsl: ["fill"], note: "ambient/fill light colour", tags: ["shading"] },
-      lightDir:     { kind: "expr", dsl: ["light_direction", "light_dir"], note: "directional light direction; one for each light: mat(a, b, …)", tags: ["shading"] },
+      lightDir:     { kind: "expr", dsl: ["light_direction", "light_dir"], note: "directional light direction; one for each light: arr(a, b, …)", tags: ["shading"] },
    },
 });
 

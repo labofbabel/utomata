@@ -51,7 +51,7 @@ import { getOperatorNames } from "../lang/lexiconQueries.js";
 function _assertOperatorVocabularyConsistent() {
    const lex = new Set(getOperatorNames());
 
-   lex.delete("mat");   // a list of lights, taken apart by ViewportProgramBuilder
+   lex.delete("arr");   // a list, taken apart before it is lowered
 
    const tables = [
       ["FLOAT", WGSL_FUNCTIONS_FLOAT],

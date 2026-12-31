@@ -16,12 +16,17 @@ anything that can change how an existing sketch looks. Newest first.
 - A trigger on `#A.step` fires when `#A` steps. `@t(#A.step % 4 == 0)` used to
   fire on every tick while `#A` waited, stopped or between beats. When `#A` takes
   several steps in one tick, none is missed, and the trigger fires once.
+- `mat` is called `arr`, a list of vectors: `light = arr((1, 0.9, 0.7), 0.2);`. `mat`
+  is an unknown function now.
 - `mod(a, b)` and `dom_phs(a, b)` are always smaller than `b`, and exact on whole
   numbers. Some multiples of `b` gave `b` instead of 0: `mod(step, 41)` never was
   0. `dom_idx` was one too low in the same places.
 
 **New**
 
+- `i_position = arr(a, b)` stretches an instance from one point to another, such as
+  an edge between two nodes. `i_scale.x` and `.z` are its thickness, and
+  `i_scale.y = 1` reaches both points.
 - `run(#A, &other)` in a trigger puts another rule in place of a field's `run`,
   from the next step on. The field keeps its values and its step count. All rules
   are compiled with the program, so nothing compiles at the switch.

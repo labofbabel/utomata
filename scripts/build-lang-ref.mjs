@@ -309,11 +309,11 @@ push("In a field it is the camera of the picture `^cam` has in the same step, so
 blank();
 push("### Lights");
 blank();
-push("A viewport has up to four directional lights, which add up. List them with `mat`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.");
+push("A viewport has up to four directional lights, which add up. List them with `arr`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.");
 blank();
-push("```uto\n^main {\n  light = mat((1, 0.9, 0.7), (0.1, 0.2, 0.5));\n  light_direction = mat((1, -1, -0.5), (-1, 0, -1));\n}\n```");
+push("```uto\n^main {\n  light = arr((1, 0.9, 0.7), (0.1, 0.2, 0.5));\n  light_direction = arr((1, -1, -0.5), (-1, 0, -1));\n}\n```");
 blank();
-push("Each row is an expression. `mat` can only be the whole value of these two properties.");
+push("Each row is an expression. `arr` can only be the whole value of these two properties, or of `i_position` in a formation, where `arr(a, b)` stretches an instance from one point to the other.");
 blank();
 
 // ===== Triggers =====

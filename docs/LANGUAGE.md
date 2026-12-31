@@ -212,7 +212,7 @@ Evaluated for every element, on every step.
 | `position` | `(0.0, 0.0, 0.0)` | whole-formation position offset *(short: `pos`)* |
 | `rotation` | `(0.0, 0.0, 0.0)` | whole-formation rotation *(short: `rot`)* |
 | `scale` | `(1.0, 1.0, 1.0)` | whole-formation scale *(short: `scl`)* |
-| `i_position` | `C` | per-instance position expression *(short: `i_pos`)* |
+| `i_position` | `C` | per-instance position expression; arr(a, b) stretches the instance from a to b *(short: `i_pos`)* |
 | `i_rotation` | `(0.0, 0.0, 0.0)` | per-instance rotation expression *(short: `i_rot`)* |
 | `i_scale` | `(1.0, 1.0, 1.0)` | per-instance scale expression *(short: `i_scl`)* |
 | `i_pivot` | `(0.0, 0.0, 0.0)` | per-instance pivot point (rotation/scale centre, in primitive-local space) *(short: `i_piv`)* |
@@ -326,9 +326,9 @@ Moving the camera by hand takes over from `position`, `look` and `up` until the 
 | `up` | `(0, 1, 0)` | camera up vector |
 | `projection` | `(0.1, 100, 0.5)` | (near, far, fov); fov 0 = orthographic *(short: `proj`)* |
 | `background` | `(0.05, 0.05, 0.15)` | background colour *(short: `bg`)* |
-| `light` | `(0, 0, 0)` | key/diffuse light colour; several lights: mat(a, b, …) |
+| `light` | `(0, 0, 0)` | key/diffuse light colour; several lights: arr(a, b, …) |
 | `fill` | `(1, 1, 1)` | ambient/fill light colour |
-| `light_direction` | `(1, -1, -0.5)` | directional light direction; one for each light: mat(a, b, …) *(short: `light_dir`)* |
+| `light_direction` | `(1, -1, -0.5)` | directional light direction; one for each light: arr(a, b, …) *(short: `light_dir`)* |
 
 ### Reading a viewport
 
@@ -359,16 +359,16 @@ In a field it is the camera of the picture `^cam` has in the same step, so a fie
 
 ### Lights
 
-A viewport has up to four directional lights, which add up. List them with `mat`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.
+A viewport has up to four directional lights, which add up. List them with `arr`, one row for each: `light` takes the colours and `light_direction` the directions, in the same order. A single value in either one is used for all.
 
 ```uto
 ^main {
-  light = mat((1, 0.9, 0.7), (0.1, 0.2, 0.5));
-  light_direction = mat((1, -1, -0.5), (-1, 0, -1));
+  light = arr((1, 0.9, 0.7), (0.1, 0.2, 0.5));
+  light_direction = arr((1, -1, -0.5), (-1, 0, -1));
 }
 ```
 
-Each row is an expression. `mat` can only be the whole value of these two properties.
+Each row is an expression. `arr` can only be the whole value of these two properties, or of `i_position` in a formation, where `arr(a, b)` stretches an instance from one point to the other.
 
 ## Triggers
 

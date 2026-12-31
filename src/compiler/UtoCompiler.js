@@ -1846,21 +1846,23 @@ export class UtoCompiler {
          // -------------------------------------------------
          if (node.type === "call" && node.name) {
             const fn = node.name;
-            const isLights = fn === "mat" && node === ast && !node.swizzle
-               && ctx.entityKind === "viewport" && LIGHT_PROPS.includes(ctx.blockKind);
-            if (fn === "mat" && !isLights) {
+            const isWhole = node === ast && !node.swizzle;
+            const isLights = isWhole && ctx.entityKind === "viewport" && LIGHT_PROPS.includes(ctx.blockKind);
+            const isEdge = isWhole && ctx.entityKind === "formation" && ctx.blockKind === "iPos";
+            const count = node.args?.length ?? 0;
+            if (fn === "arr" && !isLights && !isEdge) {
                out.push(UtoSourceError.semantic({
                   stage: "function-check",
                   entityKind: ctx.entityKind,
                   name: ctx.entityName,
                   propName: displayProp,
-                  code: "MISPLACED_MAT",
-                  message: `mat() lists lights: it can only be the whole value of light or light_direction in a viewport, in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+                  code: "MISPLACED_ARR",
+                  message: `arr() is a list, not a value: it can only be the whole of light or light_direction in a viewport, or of i_position in a formation, in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
                   from: ctx.blockStart + (node.range?.from ?? 0),
                   to: ctx.blockStart + (node.range?.to ?? fn.length),
                   extra: { function: fn },
                }));
-            } else if (fn !== "mat" && !UTO_KNOWN_FUNCTIONS.has(fn)) {
+            } else if (fn !== "arr" && !UTO_KNOWN_FUNCTIONS.has(fn)) {
                const range = node.range || node.loc || {};
                const localStart = range.from ?? range.start ?? null;
                const localEnd = range.to ?? range.end ?? null;
@@ -1884,17 +1886,17 @@ export class UtoCompiler {
                   to: end,
                   extra: { function: fn },
                }));
-            } else if (!LOOSE_ARITY.has(fn) && !acceptsArgCount(fn, node.args?.length ?? 0)) {
+            } else if (!LOOSE_ARITY.has(fn) && (fn === "arr" && isEdge ? count !== 2 : !acceptsArgCount(fn, count))) {
                const range = node.range || node.loc || {};
                const from = ctx.blockStart + (range.from ?? range.start ?? 0);
-               const count = node.args?.length ?? 0;
+               const takes = isEdge && fn === "arr" ? "the two points an instance reaches between" : argCountText(fn);
                out.push(UtoSourceError.semantic({
                   stage: "function-check",
                   entityKind: ctx.entityKind,
                   name: ctx.entityName,
                   propName: displayProp,
                   code: "WRONG_ARGUMENT_COUNT",
-                  message: `${fn}() takes ${argCountText(fn)}, got ${count}, in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
+                  message: `${fn}() takes ${takes}, got ${count}, in ${ctx.entityKind} '${ctx.entityName}' ${displayProp}`,
                   from,
                   to: ctx.blockStart + (range.to ?? range.end ?? (range.from ?? 0) + fn.length),
                   extra: { function: fn, given: count },
