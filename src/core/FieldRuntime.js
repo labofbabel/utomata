@@ -741,7 +741,7 @@ export class FieldRuntime {
     const ut = field.utomata;
     if (!ut || typeof ut.getViewport !== "function") return;
 
-    const [w, h] = field.size;
+    const [w, h] = this._pictureSize();
 
     for (const [vpName, outputs] of outputsByViewport(sampleNames)) {
       const vp = typeof ut.getViewportForLookup === "function"
@@ -762,10 +762,22 @@ export class FieldRuntime {
         normalView: viewOf("normal"),
         targetWidth: w,
         targetHeight: h,
+        aspect: field.size[0] === 1 || field.size[1] === 1 ? 1 : w / h,
         clear: true,
         includeDebugOverlay: false,
       });
     }
+  }
+
+  /**
+   * A viewport is drawn at the size of the field that reads it, each layer of a 3D
+   * one. For a row or a column of cells it is a square, of which they see the middle:
+   * drawn one cell high, a row would show next to nothing of the scene.
+   */
+  _pictureSize() {
+    const [w, h] = this.field.size;
+    const square = Math.min(Math.max(w, h), 1024);
+    return [w === 1 ? square : w, h === 1 ? square : h];
   }
 
   /** The texture a drawing of the viewport fills for this field. */
@@ -776,7 +788,7 @@ export class FieldRuntime {
 
     const field = this.field;
     const device = field.device;
-    const [w, h] = field.size;
+    const [w, h] = this._pictureSize();
     const format = OUTPUT_FORMATS[output] ?? (field.utomata.presentationFormat || "bgra8unorm");
 
     const tex = device.createTexture({

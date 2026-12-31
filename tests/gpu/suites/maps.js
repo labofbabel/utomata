@@ -132,7 +132,7 @@ ${field("ALL", `(^cam.g, ${DEPTH}.x, ^cam.normal.z)`)}\n${field("HAZE", `mix(^ca
          const moved = (b, dx, dy) => cells.every(([x, y]) => near(b(x, y), a(edge(x + dx), edge(y + dy)), 0));
          check(`${label}: (2, 0) is two cells to the right, (0, 3) three up, (-1) is (-1, -1)`, moved(r, 2, 0) && moved(up, 0, 3) && moved(l, -1, -1));
          check(`${label}: the picture ends at its edge, whatever the boundary`, moved(wrap, 0, 3));
-         const cell = (v) => Math.round((v * 0.5 + 0.5) * (N - 1));
+         const cell = (v) => Math.floor((v * 0.5 + 0.5) * N);
          check(`${label}: [x, y] is one place for all`, cells.every(([x, y]) => near(z(x, y), a(cell(0.2), cell(0.4)), 0)), show(z(0, 0)));
          t.close();
       }
@@ -168,7 +168,7 @@ ${field("SUM", `#D.MAX[(-1, -1), (1, 1)]{ ${DEPTH} }`)}\n&d = ${DEPTH};\n${field
       await u.init();
       for (const [run, says] of [
          ["^cam.w", "^cam.depth"], ["^cam.xw", "^cam.depth"], ["^cam.a", "^cam.depth"], ["^cam(1, 0).depth", "^cam.depth(…)"],
-         ["^cam(1, 0, 0)", "at most two"], ["^cam.xg", "no .xg"], ["^cam.dept", "no .dept"],
+         ["^cam.xg", "no .xg"], ["^cam.dept", "no .dept"],
       ]) {
          const message = problems(u.compile(`${FRONT}\n#A { run = ${run}; }`)).map((e) => e.message).join();
          check(`${run} is an error that helps`, message.includes(says), message);

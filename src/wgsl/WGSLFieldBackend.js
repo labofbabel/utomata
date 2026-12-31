@@ -323,15 +323,6 @@ export class WGSLFieldBackend {
    }
 
    _buildKernel() {
-      // Viewport-into-field stays 2D-only for now
-      // (viewport textures are 2D render targets; the per-slice semantics
-      // of sampling one into a volume are undecided — refuse loudly).
-      if (this.is3D && (this.viewportNames?.length ?? 0) > 0) {
-         throw new Error(
-            `[WGSLFieldBackend] Viewport sampling (^${this.viewportNames[0]}) is not supported in 3D fields yet.`
-         );
-      }
-
       const { exprs: [setExpr, runExpr, ...ruleExprs], ...decls } =
          this._emitExpressions([this.setAST, this.runAST, ...this.rules.map((rule) => rule.ast)]);
       const code = this._wrapAsKernel({ setExpr, runExpr, ruleExprs, ...decls });

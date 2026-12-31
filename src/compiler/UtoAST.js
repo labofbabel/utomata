@@ -1038,8 +1038,7 @@ export class UtoAST {
   //   ^view  ^view(dx, dy)  ^view[x, y]        colour
   //   ^view.depth, ^view.normal                likewise
   //   ^view.position, .look, .up, .projection  one value of its camera
-  // A viewport is drawn at the size of the field that reads it, so an offset
-  // counts that field's cells.
+  // It is read as a flat field is, so a third coordinate has no effect.
   _parseViewportLookup(viewportName) {
     let map = null;
     const read = this._peek()?.type === '.' ? viewportReadOf(this._peek(1)?.value) : null;
@@ -1067,14 +1066,6 @@ export class UtoAST {
 
     const startTok = this._peek();
     const coords = this._parseLookupCoordList(open, open === '(' ? ')' : ']');
-    if (coords.length > 2) {
-      this._addError({
-        code: "BAD_LOOKUP_COORD_ARITY",
-        message: `^${viewportName} is a flat picture and takes at most two coordinates, got ${coords.length}.`,
-        from: startTok.from,
-        to: this._peek(-1)?.to ?? startTok.to,
-      });
-    }
     return new ViewportLookupNode(viewportName, open === '(' ? "rel" : "abs", coords, map);
   }
 

@@ -978,8 +978,9 @@ export class VUport {
     }
 
     const depthTexture = this._depthFor(encoder, width, height);
+    const aspect = options.aspect ?? width / height;
 
-    const { buffer: computed } = this.encodeValues(encoder, width / height);
+    const { buffer: computed } = this.encodeValues(encoder, aspect);
     this._emitMoveByCode();
 
     // ---------------------------------------------------------------------------
@@ -1002,7 +1003,6 @@ export class VUport {
 
     const sh = this.spec?.shading || this._makeDefaultSpec().shading;
 
-    const aspect = width / height;
     const viewProj = this.camera.getViewProj(aspect);
     const eye = this.camera.eye;
     const target = this.spec.camera.target;

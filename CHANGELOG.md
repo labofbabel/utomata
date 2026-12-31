@@ -21,6 +21,11 @@ anything that can change how an existing sketch looks. Newest first.
 - `mod(a, b)` and `dom_phs(a, b)` are always smaller than `b`, and exact on whole
   numbers. Some multiples of `b` gave `b` instead of 0: `mod(step, 41)` never was
   0. `dom_idx` was one too low in the same places.
+- `^cam[x, y]` in a field reads the cell that holds that place, as `#A[x, y]` does. It
+  used to be the next one for some places.
+- A 1D field sees the middle row of a square drawing of a viewport, and `^cam[x, y]`
+  reaches the other rows. It used to be drawn one cell high, which showed next to
+  nothing of the scene.
 - Shaders are written without repeats (see Faster), which can change the last digits
   of a calculation. Most sketches give the same values to the bit. A chaotic one
   can take another path after many steps.
@@ -37,6 +42,9 @@ anything that can change how an existing sketch looks. Newest first.
 
 **New**
 
+- 3D fields read viewports: `^cam`, `^cam.depth` and `^cam.normal`. It is the same as
+  reading a 2D field with `bound = CLAMP`: every layer sees the same, and a third
+  coordinate has no effect.
 - `i_position = arr(a, b)` stretches an instance from one point to another, such as
   an edge between two nodes. `i_scale.x` and `.z` are its thickness, and
   `i_scale.y = 1` reaches both points.

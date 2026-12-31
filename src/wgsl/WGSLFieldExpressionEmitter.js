@@ -802,28 +802,6 @@ export class WGSLFieldExpressionEmitter {
       );
    }
 
-   emitViewportTexCoord2FromDomainCoord({ x, y, dims }) {
-      // First map field domain coordinate to normalized logical UV.
-      // The input lives in the executing field's coord-space (coordDom).
-      let u = x;
-      let v = y;
-
-      if (this.profile.isSignedCoordDom) {
-         u = `((${u}) * 0.5 + 0.5)`;
-         v = `((${v}) * 0.5 + 0.5)`;
-      }
-
-      // Field/domain convention: v = 0 means bottom.
-      // textureLoad convention: texel y = 0 means top row.
-      // Flip only at viewport-raster sampling boundary.
-      v = `(1.0 - (${v}))`;
-
-      return `vec2<i32>(
-    i32(round(clamp(${u}, 0.0, 0.999999) * f32(max(${dims}.x - 1u, 1u)))),
-    i32(round(clamp(${v}, 0.0, 0.999999) * f32(max(${dims}.y - 1u, 1u))))
-  )`;
-   }
-
    dependencyPolicy(depName) {
       const policy = this.bindingLayout?.depPolicies?.[depName];
 
@@ -1125,45 +1103,9 @@ textureLoad(
             return finish(expr);
          }
 
-         const sample = this.profile.sample;
-
-         if (sample === FIELD_SAMPLE.SOURCE) {
-            const policy = this.dependencyPolicy(node.fieldName);
-            // Map B's position into A's grid, then offset in A's grid.
-            // B's unit position: (ix + 0.5) / dims.<axis>
-            // A's start texel:   floor(B_unit * dimsName.<axis>)
-            // Final A-texel:     (start + d<axis>) mod dimsName.<axis>
-            const srcSx = `i32(floor((f32(ix) + 0.5) / f32(dims.x) * f32(${dimsName}.x)))`;
-            const srcSy = `i32(floor((f32(iy) + 0.5) / f32(dims.y) * f32(${dimsName}.y)))`;
-
-            const ax = this.profile.wrapTexelWith(`((${srcSx}) + i32(round(${dx})))`, `${dimsName}.x`, policy.bound);
-            const ay = this.profile.wrapTexelWith(`((${srcSy}) + i32(round(${dy})))`, `${dimsName}.y`, policy.bound);
-
-            const expr = `${this.loadTexel(texName, `vec2<i32>(${ax}, ${ay})`, policy.bound)}.rgb`;
-
-            return finish(expr);
-         }
-
-         // DST (default). Offset in B's grid,
-         // wrap in B's dims, remap to A via unit coord.
-         const relIx = this.profile.wrapTexel(`(i32(ix) + i32(round(${dx})))`, `dims.x`);
-         const relIy = this.profile.wrapTexel(`(i32(iy) + i32(round(${dy})))`, `dims.y`);
-
-         const relCell = this.profile.emitCellCoord3({
-            ix: `u32(${relIx})`,
-            iy: `u32(${relIy})`,
-            dims: "dims",
-         });
-
-         const texCoord = this.profile.emitTexCoord2FromDomainCoord({
-            x: `(${relCell}).x`,
-            y: `(${relCell}).y`,
-            dims: dimsName,
-         });
-
-         const expr = `${this.loadTexel(texName, texCoord, this.profile.bound)}.rgb`;
-
-         return finish(expr);
+         const policy = this.dependencyPolicy(node.fieldName);
+         const bound = this.profile.sample === FIELD_SAMPLE.SOURCE ? policy.bound : this.profile.bound;
+         return finish(`${this.loadTexel(texName, this._emitNeighbourTexel(coords, dimsName, bound), bound)}.rgb`);
       }
 
       // ------------------------------------------------------------
@@ -1216,14 +1158,20 @@ textureLoad(
       const dimsName = `${texName}Dims`;
       this.usedTextures.add(texName);
 
-      const coords = node.coords ? this._emitLookupCoordExprs(node, { max: 2 }) : null;
-      const texel = coords && node.mode === "rel"
-         ? this._emitViewportNeighbour(coords, dimsName)
-         : this.emitViewportTexCoord2FromDomainCoord({
+      // As a field with bound = CLAMP: a picture does not go round. Its rows start
+      // at the top, those of a field at the bottom.
+      const bound = FIELD_BOUND.CLAMP;
+      const coords = node.coords ? this._emitLookupCoordExprs(node) : null;
+      const cell = coords && node.mode === "rel"
+         ? this._emitNeighbourTexel(coords, dimsName, bound)
+         : this.profile.emitTexCoord2FromDomainCoordIn({
             x: coords?.x ?? "cell.x",
             y: coords?.y ?? "cell.y",
             dims: dimsName,
+            coordDom: this.profile.coordDom,
+            bound,
          });
+      const texel = `(vec2<i32>(0, i32(${dimsName}.y) - 1) + vec2<i32>(1, -1) * ${cell})`;
 
       const sample = `textureLoad(${texName}, ${texel}, 0)`;
       const value = node.map === "depth" ? `vec3<f32>(${sample}.r)` : `${sample}.rgb`;
@@ -1237,16 +1185,26 @@ textureLoad(
    }
 
    /**
-    * The texel some cells away. The picture has one per cell of this field, its
-    * first row at the top. A picture does not go round: beyond its edge is its
-    * edge, whatever the field's own boundary.
+    * The texel of a flat source some cells away from this cell. With sample =
+    * SOURCE the cells are those of the source: this cell's place in it, then the
+    * offset. With DEST they are this field's: the offset, then its place in the source.
     */
-   _emitViewportNeighbour({ x, y }, dims) {
-      const last = (axis) => `(i32(${dims}.${axis}) - 1)`;
-      return `vec2<i32>(
-    clamp(i32(ix) + i32(round(${x})), 0, ${last("x")}),
-    ${last("y")} - clamp(i32(iy) + i32(round(${y})), 0, ${last("y")})
-  )`;
+   _emitNeighbourTexel({ x, y }, dims, bound) {
+      const { profile } = this;
+      if (profile.sample === FIELD_SAMPLE.SOURCE) {
+         const [ax, ay] = [["x", x], ["y", y]].map(([axis, offset]) => {
+            const start = `i32(floor((f32(i${axis}) + 0.5) / f32(dims.${axis}) * f32(${dims}.${axis})))`;
+            return profile.wrapTexelWith(`((${start}) + i32(round(${offset})))`, `${dims}.${axis}`, bound);
+         });
+         return `vec2<i32>(${ax}, ${ay})`;
+      }
+
+      const [ix, iy] = [["x", x], ["y", y]].map(([axis, offset]) =>
+         `u32(${profile.wrapTexelWith(`(i32(i${axis}) + i32(round(${offset})))`, `dims.${axis}`, bound)})`);
+      const cell = profile.emitCellCoord3({ ix, iy, dims: "dims" });
+      return profile.emitTexCoord2FromDomainCoordIn({
+         x: `(${cell}).x`, y: `(${cell}).y`, dims, coordDom: profile.coordDom, bound,
+      });
    }
 
    // ============================================================
