@@ -57,6 +57,7 @@ export class FieldKernel {
     this._lastRejectedKernelKey = null;
     this._kernelInvalidationReason = null;
     this._setRequested = false;     // see requestSet()
+    this.building = null;           // the lowered shader of the build under way
   }
 
   // ---------------------------------------------------------------------------
@@ -151,6 +152,7 @@ export class FieldKernel {
       .finally(() => {
         this._compilePromise = null;
         this._inFlightKernelKey = null;
+        this.building = null;
         field.utomata?.programState?.buildEnded();
 
         // [PROFILER] close full cycle. Status reflects what _markKernel* set.
@@ -330,10 +332,11 @@ export class FieldKernel {
     // [PROFILER] sync WGSL emit
     const __profEmit = field.utomata?.profiler?.start("field.wgslEmit", { field: field.name });
     try {
+      const uniformBindings = field.utomata.getUniformBindings?.(program.uniforms) ?? [];
       kernel = WGSLFieldBackend.compile({
         program,
         uniforms: field.utomata.listUniforms?.() ?? [],
-        uniformBindings: field.utomata.getUniformBindings?.(program.uniforms) ?? [],
+        uniformBindings,
         mode: field.mode,
         store: field.store,
         scale: field.scale,
@@ -344,6 +347,8 @@ export class FieldKernel {
         sample: field.sample,
         depth: field.size?.[2] ?? 1,
       });
+      kernel.uniformNames = uniformBindings.map((b) => b.name);
+      this.building = kernel;
       __profEmit?.end({ wgslChars: kernel?.code?.length ?? 0 });
     } catch (err) {
       __profEmit?.end({ error: true });

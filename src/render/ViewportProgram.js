@@ -36,6 +36,7 @@ export class ViewportProgram {
       this.program = null;       // what the source asks for
       this.built = null;         // { program, key, pipeline, layout, sources }, the last that compiled
       this.promise = null;       // the build under way
+      this.building = null;      // { uniformNames } of that build
       this._tried = null;        // key of the last build, so that a failed one is not repeated
       this._error = null;        // why it failed
       this._free = [];           // { input, output } buffers, one pair per drawing under way
@@ -61,11 +62,13 @@ export class ViewportProgram {
       const key = JSON.stringify([this.program.asts, sources, bindings.map((b) => [b.name, b.index])]);
       if (key === this._tried) return;
       this._tried = key;
+      this.building = { uniformNames: bindings.map((b) => b.name) };
 
       this.promise = this._build(this.program, key, sources, bindings)
          .catch((err) => this._report(err?.message || String(err)))
          .finally(() => {
             this.promise = null;
+            this.building = null;
             this.ensure();   // something changed meanwhile
             this.utomata.programState?.buildEnded();
          });
@@ -97,7 +100,7 @@ export class ViewportProgram {
       const error = await scope;
       if (error || failure) throw new Error(error?.message || failure.message);
       if (this.program === program && !this._destroyed) {
-         this.built = { program, key, pipeline, layout: bindingLayout };
+         this.built = { program, key, pipeline, layout: bindingLayout, uniformNames: uniformBindings.map((b) => b.name) };
       }
    }
 

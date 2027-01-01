@@ -50,12 +50,13 @@ import { UtoReader } from "./UtoReader.js";
 import { UtoProfiler, djb2Hex } from "./UtoProfiler.js";
 import { UtoBlobCodec } from "./UtoBlobCodec.js";
 import { normalizeInitOptions } from "./initOptions.js";
+import { UTO_PARAMETER_SLOTS } from "../wgsl/WGSLProfiles.js";
 import { outputsByViewport } from "../render/viewportOutputs.js";
 import { DEFAULT_FIELD_NAME, DEFAULT_VIEWPORT_NAME, THUMBNAIL_FIELD_NAME } from "../lang/UtoLexicon.js";
 
-const UTO_PARAMETER_CAPACITY = 32;
+const UTO_PARAMETER_CAPACITY = 32;   // names in use by one program
 const UTO_PARAMETER_VEC4_BYTES = 16;
-const UTO_PARAMETER_BUFFER_BYTES = UTO_PARAMETER_CAPACITY * UTO_PARAMETER_VEC4_BYTES;
+const UTO_PARAMETER_BUFFER_BYTES = UTO_PARAMETER_SLOTS * UTO_PARAMETER_VEC4_BYTES;
 
 class UtoParameter {
   constructor(name, value = [0, 0, 0], { version = 1, index = -1 } = {}) {
@@ -164,8 +165,8 @@ export class UtomataOrchestrator {
     this._opening = new Map();   // built-in inputs waiting for permission
 
     this.uniforms = new Map();
-    this._uniformNextIndex = 0;
-    this._uniformPacking = new Float32Array(UTO_PARAMETER_CAPACITY * 4);
+    this._retiredUniforms = new Map();   // deleted, with a slot that a shader may still read
+    this._uniformPacking = new Float32Array(UTO_PARAMETER_SLOTS * 4);
     this._uniformDirtySlots = new Set();
     this._uniformBuffer = null;
     this.outputChannels = new Map(); // keyed outputs (see setOutput)
@@ -1877,7 +1878,9 @@ export class UtomataOrchestrator {
       existing.set(value);
       this._writeUniformSlot(existing);
     } else {
-      const param = new UtoParameter(uniformName, value);
+      const index = this._retiredUniform(uniformName)?.index;
+      this._retiredUniforms.delete(uniformName);
+      const param = new UtoParameter(uniformName, value, { index });
       this.uniforms.set(uniformName, param);
       this._writeUniformSlot(param);
     }
@@ -1922,12 +1925,13 @@ export class UtomataOrchestrator {
     if (!existing) return false;
 
     this.uniforms.delete(uniformName);
-    this._clearUniformSlot(existing.index);
+    if (this._isUniformIndex(existing.index)) this._retiredUniforms.set(uniformName, existing);
     return true;
   }
 
   getUniformBinding(name) {
-    const u = this.uniforms.get(UtoParameter.normalizeName(name));
+    const uniformName = UtoParameter.normalizeName(name);
+    const u = this.uniforms.get(uniformName) ?? this._retiredUniform(uniformName);
     if (u && !this._isUniformIndex(u.index)) {
       u.index = this._allocateUniformIndex();
       this._writeUniformSlot(u);
@@ -1966,7 +1970,7 @@ export class UtomataOrchestrator {
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
       this._uniformDirtySlots = new Set(
-        Array.from({ length: UTO_PARAMETER_CAPACITY }, (_, i) => i)
+        Array.from({ length: UTO_PARAMETER_SLOTS }, (_, i) => i)
       );
     }
 
@@ -1988,14 +1992,41 @@ export class UtomataOrchestrator {
     return buffer;
   }
 
+  /**
+   * A slot belongs to its name for as long as a shader has the number in it: the
+   * last good version of a block, or one that is being built.
+   */
   _allocateUniformIndex() {
-    if (this._uniformNextIndex >= UTO_PARAMETER_CAPACITY) {
-      throw new Error(
-        `Uniform capacity exceeded (${UTO_PARAMETER_CAPACITY}). Use fields/textures or another data API for larger parameter sets.`
-      );
+    const taken = new Set();
+    for (const u of this.uniforms.values()) if (this._isUniformIndex(u.index)) taken.add(u.index);
+
+    if (taken.size < UTO_PARAMETER_CAPACITY) {
+      const inUse = this._uniformNamesInUse();
+      for (const [name, { index }] of this._retiredUniforms) {
+        if (inUse.has(name)) taken.add(index);
+        else this._retiredUniforms.delete(name);
+      }
+      for (let index = 0; index < UTO_PARAMETER_SLOTS; index++) if (!taken.has(index)) return index;
     }
 
-    return this._uniformNextIndex++;
+    throw new Error(
+      `Uniform capacity exceeded (${UTO_PARAMETER_CAPACITY}). Use fields/textures or another data API for larger parameter sets.`
+    );
+  }
+
+  /** A deleted uniform that a shader still reads, or null. */
+  _retiredUniform(name) {
+    const u = this._retiredUniforms.get(name);
+    return u && this._uniformNamesInUse().has(name) ? u : null;
+  }
+
+  _uniformNamesInUse() {
+    const names = new Set();
+    const add = (shader) => shader?.uniformNames?.forEach((name) => names.add(name));
+    for (const { _kernel } of this.fields.values()) { add(_kernel.kernel); add(_kernel.building); }
+    for (const { impl } of this.formations.values()) { add(impl._built?.kernel); add(impl._stager.building); }
+    for (const { program } of this.viewports.values()) { add(program.built); add(program.building); }
+    return names;
   }
 
   _writeUniformSlot(param) {
@@ -2009,19 +2040,8 @@ export class UtomataOrchestrator {
     this._uniformDirtySlots.add(param.index);
   }
 
-  _clearUniformSlot(index) {
-    if (!this._isUniformIndex(index)) return;
-
-    const base = index * 4;
-    this._uniformPacking[base + 0] = 0;
-    this._uniformPacking[base + 1] = 0;
-    this._uniformPacking[base + 2] = 0;
-    this._uniformPacking[base + 3] = 0;
-    this._uniformDirtySlots.add(index);
-  }
-
   _isUniformIndex(index) {
-    return Number.isInteger(index) && index >= 0 && index < UTO_PARAMETER_CAPACITY;
+    return Number.isInteger(index) && index >= 0 && index < UTO_PARAMETER_SLOTS;
   }
 
 

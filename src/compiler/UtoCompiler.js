@@ -2194,8 +2194,8 @@ export class UtoCompiler {
       /** @type {CompiledProgram} */
       const compiledBlocks = UtoCompiler._makeEmptyCompiledProgram(textModel.source);
 
-      // Known symbol sets – start with last-good program
-      const knownUniforms = new Set(Object.keys(prevGood.uniforms || {}));
+      // What the text defines. One whose value has a mistake keeps its last good one.
+      const knownUniforms = new Set(Object.keys(prevGood.uniforms || {}).filter((name) => textModel.uniforms[name]));
 
       const structuralMeta = (def) => ({
          sourceBlockId: def?.sourceBlockId || null,

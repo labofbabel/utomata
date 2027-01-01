@@ -38,6 +38,7 @@ import {
    getConstantNames,
 } from "../lang/lexiconQueries.js";
 
+import { UTO_PARAMETER_SLOTS } from "./WGSLProfiles.js";
 import { UTO_DEFAULTS } from "../lang/UtoDefaults.js";
 import { viewportKey } from "../lang/streams.js";
 import { poseValueWGSL } from "../render/viewportValues.js";
@@ -72,8 +73,6 @@ const MATH_CONSTANTS = new Set(getConstantNames());
 // for a flat field (WGSLProfiles.flatZCoord). It maps to a volume's middle
 // plane, floor(0.5 * depth).
 const FLAT_UNIT_Z = "0.5";
-
-const UTO_FORMATION_PARAMETER_CAPACITY = 32;
 
 // Bilinear field sampling for `sample = INTERPOLATE` (rendering only). Input
 // `uv` is the normalized [0,1] coordinate; clamp-to-edge at the borders. Kernel
@@ -1059,7 +1058,7 @@ var<uniform> ${u.name} : vec4<f32>;`).join("\n");
 
       return /* wgsl */`
 struct UtoParameters {
-  values : array<vec4<f32>, ${UTO_FORMATION_PARAMETER_CAPACITY}>,
+  values : array<vec4<f32>, ${UTO_PARAMETER_SLOTS}>,
 };
 
 @group(3) @binding(${userUniform.binding})

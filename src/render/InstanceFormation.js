@@ -334,14 +334,16 @@ export class InstanceFormation {
 
             let kernel;
             try {
+               const uniformBindings = this.utomata.getUniformBindings?.(this.program?.uniforms) ?? [];
                kernel = WGSLFormationBackend.compileInstance({
                   program: this.program,
                   uniforms: this.utomata.listUniforms?.() ?? [],
-                  uniformBindings: this.utomata.getUniformBindings?.(this.program?.uniforms) ?? [],
+                  uniformBindings,
                   primitive: this.primitive,
                   size: this.size,
                   ...resolveFieldDeps(this),
                });
+               kernel.uniformNames = uniformBindings.map((b) => b.name);
             } catch (err) {
                fail({
                   kind: "formation-lowering",

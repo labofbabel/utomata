@@ -272,13 +272,15 @@ export class SurfaceFormation {
 
         let kernel;
         try {
+          const uniformBindings = this.utomata.getUniformBindings?.(this.program?.uniforms) ?? [];
           kernel = WGSLFormationBackend.compileSurface({
             program: this.program,
             uniforms: this.utomata.listUniforms?.() ?? [],
-            uniformBindings: this.utomata.getUniformBindings?.(this.program?.uniforms) ?? [],
+            uniformBindings,
             ...resolveFieldDeps(this),
             size: this.size,
           });
+          kernel.uniformNames = uniformBindings.map((b) => b.name);
         } catch (err) {
           fail({
             kind: "formation-lowering",

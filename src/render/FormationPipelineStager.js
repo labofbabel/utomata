@@ -55,6 +55,7 @@ export class FormationPipelineStager {
 
       // candidate lifecycle
       this._pipelinePromise = null;
+      this.building = null;      // the lowered shader of the build under way
       this._lastRejectedPipelineKey = null;
       this._lastAcceptedPipelineKey = null;
       this.lastDiagnostics = [];
@@ -79,6 +80,7 @@ export class FormationPipelineStager {
 
       this._pipelinePromise = this._run(device, pipelineKey, hooks).finally(() => {
          this._pipelinePromise = null;
+         this.building = null;
          this.utomata?.programState?.buildEnded();
       });
    }
@@ -172,6 +174,7 @@ export class FormationPipelineStager {
          return reject();
       }
       if (!kernel) return reject();
+      this.building = kernel;
       // Taken after lowering, which may complete the program (fieldDeps).
       const builtKey = hooks.currentKey();
 

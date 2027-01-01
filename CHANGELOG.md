@@ -10,6 +10,12 @@ anything that can change how an existing sketch looks. Newest first.
 - A block with a new mistake no longer repeats an older one that is not in its text
   any more. After `run = foo(1)`, an unfinished `run = add(#, 1` still had
   "Unknown function 'foo'".
+- The limit of 32 `$` uniforms is for one program. It used to count every name since the
+  engine started, so after a few sketches the next gave "Uniform capacity exceeded".
+- A `$` uniform that was taken out and put back works again. A block that read it got 0
+  until its own text was edited.
+- A block that runs on in its last version keeps the value of a `$` uniform that is no
+  longer there. It got 0. "Unknown uniform" shows at once, not one edit later.
 
 ## 0.3.0-beta.2 (2027-01-01)
 

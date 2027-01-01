@@ -22,6 +22,12 @@ const FIELD_DOMAIN = enumConstants("stateDom");
 const FIELD_BOUND = enumConstants("bound");
 const FIELD_SAMPLE = enumConstants("sample");
 
+/**
+ * Places for `$` uniforms in the buffer that all shaders share. A program uses up to
+ * 32: the rest is for blocks that still run an earlier version, with names of their own.
+ */
+export const UTO_PARAMETER_SLOTS = 128;
+
 class BaseFieldProfile {
    /**
     * BaseFieldProfile carries the executing field's mode and policy.

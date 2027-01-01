@@ -35,9 +35,8 @@
 import {
    FloatFieldProfile,
    IntFieldProfile,
+   UTO_PARAMETER_SLOTS,
 } from "./WGSLProfiles.js";
-
-const UTO_FIELD_PARAMETER_CAPACITY = 32;
 
 import {
    WGSLFieldExpressionEmitter,
@@ -404,7 +403,7 @@ export class WGSLFieldBackend {
             ? {
                group: 1,
                binding: 0,
-               capacity: UTO_FIELD_PARAMETER_CAPACITY,
+               capacity: UTO_PARAMETER_SLOTS,
                names: [...this.uniformBindings.keys()],
             }
             : null,
@@ -541,7 +540,7 @@ var ${viewportTexture(vpName)} : texture_2d<f32>;`);
 
       return /* wgsl */`
 struct UtoParameters {
-  values : array<vec4<f32>, ${UTO_FIELD_PARAMETER_CAPACITY}>,
+  values : array<vec4<f32>, ${UTO_PARAMETER_SLOTS}>,
 };
 
 @group(${this.bindingLayout.uniforms.group}) @binding(${this.bindingLayout.uniforms.binding})
