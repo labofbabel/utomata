@@ -515,10 +515,11 @@ export const UTO_GRAMMAR = deepFreeze({
 // Property NAMES here are the internal keys; `dsl` holds what the author writes.
 // -----------------------------------------------------------------------------
 // Keyed by the INTERNAL property name (the field-config / runtime key). `dsl`
-// lists what an author may write: the full name, which the docs and tools use,
-// then the short one if there is one. Renaming a property = edit
-// its `dsl` array; the internal key (and every reader/builder that uses it)
-// never moves. `enum` (for kind:"enum") names the UTO_ENUMS table for values.
+// lists what an author may write. RULE: dsl[0] is the full name, the one that
+// hints, docs, messages and examples show. The rest are aliases: they work the
+// same, without a warning. This holds for every `dsl` list in this file.
+// Renaming a property = edit its `dsl` array; the internal key (and every
+// reader/builder that uses it) never moves. `enum` (for kind:"enum") names the UTO_ENUMS table for values.
 export const UTO_SCHEMA = deepFreeze({
    field: {
       set:      { kind: "expr", dsl: ["set"], note: "initial value; evaluated once when the field is (re)seeded" },

@@ -674,7 +674,7 @@ export class UtoCompiler {
       const sample = this._readFormationSample(def);
       const cull = this._readFormationCull(def);
 
-      // Custom instance geometry. When either i_geo or i_res is authored, the
+      // Custom instance geometry. When either i_geometry or i_resolution is authored, the
       // instance uses playtoh fromVectors(form, lattice) instead of the `shape`
       // preset; an unauthored counterpart falls back to its default.
       const customGeometry = !!(props.iGeo || props.iRes);
@@ -1271,6 +1271,7 @@ export class UtoCompiler {
          // Internal names and wrong-entity props (e.g. coordDom on a viewport)
          // resolve to null and are rejected here.
          const canonicalProp = resolvePropName("viewport", propName);
+         const shownProp = this._shownPropName(entityKind, canonicalProp);
          if (canonicalProp == null) {
             errors.push(UtoSourceError.semantic({
                stage: "parse",
@@ -1297,8 +1298,8 @@ export class UtoCompiler {
                stage: "parse",
                entityKind,
                name: blockName,
-               propName,
-               message: `Expected '=' after '${propName}' in viewport ${blockName}`,
+               propName: shownProp,
+               message: `Expected '=' after '${shownProp}' in viewport ${blockName}`,
                from: j,
                to: j + 1,
             }));
@@ -1331,8 +1332,8 @@ export class UtoCompiler {
                stage: "parse",
                entityKind,
                name: blockName,
-               propName,
-               message: `Missing ';' after '${propName}' in viewport ${blockName}`,
+               propName: shownProp,
+               message: `Missing ';' after '${shownProp}' in viewport ${blockName}`,
                from: exprStart,
                to: exprEnd,
             }));
@@ -1472,6 +1473,7 @@ export class UtoCompiler {
          // Internal names (iPos, coordDom) and unknown props
          // resolve to null and are rejected here.
          const canonicalProp = resolvePropName(entityKind, propName);
+         const shownProp = this._shownPropName(entityKind, canonicalProp);
          if (canonicalProp == null) {
             errors.push(UtoSourceError.semantic({
                stage: "parse",
@@ -1498,8 +1500,8 @@ export class UtoCompiler {
                stage: "parse",
                entityKind,
                name: blockName,
-               propName,
-               message: `Expected '=' after '${propName}' in ${entityKind} ${blockName}`,
+               propName: shownProp,
+               message: `Expected '=' after '${shownProp}' in ${entityKind} ${blockName}`,
                from: j,
                to: j + 1,
             }));
@@ -1532,8 +1534,8 @@ export class UtoCompiler {
                stage: "parse",
                entityKind,
                name: blockName,
-               propName,
-               message: `Missing ';' after '${propName}' in ${entityKind} ${blockName}`,
+               propName: shownProp,
+               message: `Missing ';' after '${shownProp}' in ${entityKind} ${blockName}`,
                from: exprStart,
                to: exprEnd,
             }));
@@ -1711,11 +1713,10 @@ export class UtoCompiler {
       return errs;
    }
 
-   /** A property as the source spells it, for messages. */
-   _authoredPropName(entityKind, blockName, propName) {
+   /** A property as messages name it: in full, whichever name the source has. */
+   _shownPropName(entityKind, propName) {
       if (propName == null) return propName;
-      return this._sourceIndex?.getProperty(entityKind, blockName, propName)?.sourceName
-         ?? propAcceptedNames(entityKind, propName)[0];
+      return propAcceptedNames(entityKind, propName)[0];
    }
 
    /**
@@ -1749,7 +1750,8 @@ export class UtoCompiler {
          }
          for (const prop of block.properties ?? []) {
             if (prop.occurrence > 0) {
-               warn(block, prop, "DUPLICATE_PROPERTY", `${block.entityKind} ${block.name}: ${prop.sourceName}`, prop.sourceName);
+               const shown = this._shownPropName(block.entityKind, resolvePropName(block.entityKind, prop.sourceName) ?? prop.sourceName);
+               warn(block, prop, "DUPLICATE_PROPERTY", `${block.entityKind} ${block.name}: ${shown}`, shown);
             }
          }
       }
@@ -1773,7 +1775,7 @@ export class UtoCompiler {
          if (!rec?.src) return;
          if (normalizeEnum(enumKind, rec.src)) return;
 
-         const displayProp = this._authoredPropName(entityKind, entityName, propName);
+         const displayProp = this._shownPropName(entityKind, propName);
          const accepted = enumAcceptedNames(enumKind);
          const acceptedText = accepted.length ? ` Expected: ${accepted.join(", ")}.` : "";
          const displayFallback = enumDisplayName(enumKind, fallback);
@@ -1800,7 +1802,7 @@ export class UtoCompiler {
       const warnMissingRefs = ({ entityKind, entityName, propName, rec }) => {
          if (!rec?.ast) return;
 
-         const displayProp = this._authoredPropName(entityKind, entityName, propName);
+         const displayProp = this._shownPropName(entityKind, propName);
          const seenFields = new Set();
          const seenStreams = new Set();
          const seenViewports = new Set();
@@ -1881,7 +1883,7 @@ export class UtoCompiler {
          const n = parseInt(rec.src, 10);
          if (Number.isFinite(n) && n >= min) return;
 
-         const displayProp = this._authoredPropName(entityKind, entityName, propName);
+         const displayProp = this._shownPropName(entityKind, propName);
          warnings.push(UtoSourceError.warning({
             stage: "authoring",
             entityKind,
@@ -1899,7 +1901,7 @@ export class UtoCompiler {
       const warnNotNumbers = ({ entityKind, entityName, propName, rec, fallback }) => {
          const example = `(${fallback.map((n) => +n.toFixed(4)).join(", ")})`;
          if (!rec?.src?.trim() || staticNumbers(rec.src)) return;
-         const displayProp = this._authoredPropName(entityKind, entityName, propName);
+         const displayProp = this._shownPropName(entityKind, propName);
          warnings.push(UtoSourceError.warning({
             stage: "authoring",
             entityKind,
@@ -1995,7 +1997,7 @@ export class UtoCompiler {
     * "at its own cell" has no meaning there.
     */
    _checkViewportExpression(ast, { name, propName, prop }) {
-      const displayProp = this._authoredPropName("viewport", name, propName);
+      const displayProp = this._shownPropName("viewport", propName);
       const problems = new Set();
 
       walkWithLocals(ast, (node, locals) => {
@@ -2031,7 +2033,7 @@ export class UtoCompiler {
    _checkUnknownFunctionsInAST(ast, ctx) {
       const out = [];
       if (!ast) return out;
-      const displayProp = this._authoredPropName(ctx.entityKind, ctx.entityName, ctx.blockKind);
+      const displayProp = this._shownPropName(ctx.entityKind, ctx.blockKind);
 
       UtoAST.walk(ast, (node) => {
          // -------------------------------------------------
@@ -2214,7 +2216,7 @@ export class UtoCompiler {
          baseStart
       }) => {
          if (!ast || !Array.isArray(ast.errors) || !ast.errors.length) return;
-         const displayProp = this._authoredPropName(entityKind, blockName, propName);
+         const displayProp = this._shownPropName(entityKind, propName);
 
          for (const e of ast.errors) {
             const r = e.range || {};
@@ -2250,7 +2252,7 @@ export class UtoCompiler {
          if (!expr || typeof expr !== "string") return false;
 
          let hasError = false;
-         const displayProp = this._authoredPropName(entityKind, blockName, propName);
+         const displayProp = this._shownPropName(entityKind, propName);
 
          for (const m of expr.matchAll(/&([A-Za-z_][A-Za-z0-9_]*)?/g)) {
             const macro = m[1];
@@ -2520,7 +2522,7 @@ export class UtoCompiler {
                });
             } else if (propName === "iTex" && !(ast.type === "lookup" && ast.fieldName && !ast.coords)) {
                formationHasError = true;
-               const displayProp = this._authoredPropName("formation", name, propName);
+               const displayProp = this._shownPropName("formation", propName);
                errors.push(UtoSourceError.semantic({
                   stage: "resolve",
                   entityKind: "formation",
@@ -2645,7 +2647,7 @@ export class UtoCompiler {
                   stage: "resolve",
                   entityKind: "viewport",
                   name,
-                  propName: this._authoredPropName("viewport", name, "lightDir"),
+                  propName: this._shownPropName("viewport", "lightDir"),
                   code: "LIGHT_COUNT",
                   message: `viewport ${name}: ${rows[0]} lights and ${rows[1]} directions. Give as many of each, or one for all.`,
                   from: p.start,
@@ -3462,11 +3464,11 @@ export class UtoCompiler {
 
    // Read a static numeric vec3 from a formation prop's AST (a literal vector of
    // scalars), falling back per-channel. Non-constant expressions fall back to
-   // the default — i_geo/i_res are static geometry params.
+   // the default — i_geometry/i_resolution are static geometry params.
    _readVec3Prop(prop, fallback = [0, 0, 0]) {
       // Raw block props carry a `.src` string (e.g. "(1, 0.5, 0.2)"), not a
       // pre-parsed AST. iGeo/iRes are static numeric tuples, so parse the
-      // literal directly. (Reading `.ast` here was the i_geo/i_res regression:
+      // literal directly. (Reading `.ast` here was the i_geometry/i_resolution regression:
       // it never matched, so custom geometry silently fell back to the default
       // — which mirrors the QUAD preset, hence "reverts to default quad".)
       const src = (typeof prop?.src === "string") ? prop.src.trim() : "";

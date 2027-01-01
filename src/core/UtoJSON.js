@@ -38,7 +38,7 @@ const PROP_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const isValueKey = (key) => key[0] === "&" || key[0] === "$";
 const ENTITY = { "#": "field", "~": "formation", "^": "viewport" };
 
-/** One name for all spellings of a property: `pos` and `position` are the same. */
+/** One name for a property, whichever of its names the source has. */
 const propId = (key, name) => {
    const internal = resolvePropName(ENTITY[key[0]], name);
    return internal === null ? name : propAcceptedNames(ENTITY[key[0]], internal)[0];

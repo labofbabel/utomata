@@ -167,7 +167,7 @@ const viewport = {
    projection: [0.1, 100.0, 0.5],
 
    // INTERNAL VUport config — NOT DSL-authorable (no lexicon entry).
-   projectionMode: enumDefault("projection"),   // derived: applied when proj.z == 0 (ORTHO)
+   projectionMode: enumDefault("projection"),   // derived: applied when projection.z == 0 (ORTHO)
    baseFovY: (45 * Math.PI) / 180,              // internal; never a DSL prop
 
    background: [0.05, 0.05, 0.15],

@@ -30,6 +30,7 @@ import assert from "node:assert/strict";
 import { UTO, UTO_IDENTIFIERS } from "../../src/lang/UtoLexicon.js";
 import { resolvePropName, normalizeEnum, resolveFieldMode } from "../../src/lang/lexiconQueries.js";
 import { UTO_DEFAULTS, FORMATION_EXPR_SLOTS } from "../../src/lang/UtoDefaults.js";
+import { Feeder } from "../../src/lang/feeder.js";
 import { buildFormationProgram } from "../../src/compiler/FormationProgramBuilder.js";
 
 const ENTITIES = ["field", "formation", "viewport"];
@@ -52,7 +53,8 @@ for (const [kind, e] of Object.entries(UTO.enums)) {
       );
    }
 }
-// A property has its full name first, and may have one short name.
+// A property has its full name first, the one tools show, and may have one short
+// name.
 const SHORT = {
    field: { stateDom: ["value_domain", "val_dom"], coordDom: ["coord_domain", "coord_dom"] },
    formation: {
@@ -77,6 +79,18 @@ for (const entity of ENTITIES) {
       }
    }
 }
+// The same for everything else that is read by name, and the feed keeps the order.
+for (const reads of [UTO.fieldReads, UTO.viewportReads, ...Object.values(UTO.schema)]) {
+   for (const [name, { dsl }] of Object.entries(reads)) {
+      for (const alias of dsl.slice(1)) assert.ok(alias.length < dsl[0].length, `${name}: ${dsl[0]} is the full name of ${alias}`);
+   }
+}
+for (const [name, { dsl }] of Object.entries(UTO.viewportReads)) {
+   if (UTO.schema.viewport[name]) assert.deepEqual([...dsl], [...UTO.schema.viewport[name].dsl], `^cam.${dsl[0]}`);
+}
+for (const s of Feeder.byCategory("property")) assert.deepEqual([...s.dsl], [...UTO.schema[s.meta.entity][s.internal].dsl], s.internal);
+// What is no longer recommended says so, for tools that offer names.
+assert.deepEqual(Feeder.byCategory("constant").filter((s) => s.meta.legacy).map((s) => s.internal), ["TWO_PI"]);
 
 // ---------------------------------------------------------------------------
 // 2 + 3. resolvePropName is strict and total: DSL spelling -> internal, and

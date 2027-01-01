@@ -110,11 +110,12 @@ const note = (s) =>
 const propsOf = (entity, kinds) =>
    byCat("property").filter((s) => s.meta.entity === entity && kinds.includes(s.meta.kind));
 
-// The full name leads; the short one is named once, after the description.
-const shortName = (s) => (s.dsl.length > 1 ? ` *(short: ${s.dsl.slice(1).map(code).join(", ")})*` : "");
+// The short names, once for all properties.
+const shortNames = new Map();
+for (const s of byCat("property")) if (s.dsl.length > 1) shortNames.set(s.dsl[0], s.dsl.slice(1));
 
 function valueTable(entity, kinds, heading, blurb) {
-   const rows = propsOf(entity, kinds).map((s) => [code(s.dsl[0] ?? s.internal), nonEnumDefault(s.meta), note(s) + shortName(s)]);
+   const rows = propsOf(entity, kinds).map((s) => [code(s.dsl[0] ?? s.internal), nonEnumDefault(s.meta), note(s)]);
    if (!rows.length) return;
    push(`### ${heading}`);
    blank();
@@ -139,7 +140,7 @@ function modeTables(entity, heading, blurb) {
    for (const s of enums) {
       push(`#### ${code(s.dsl[0] ?? s.internal)}`);
       blank();
-      push(note(s) + shortName(s));
+      push(note(s));
       blank();
       table(["Value", "Description"], (ENUM_VALUES[s.meta.enum] ?? []).map((v) =>
          [code(v.spelling) + (v.isDefault ? " *(default)*" : ""), v.note]));
@@ -303,7 +304,7 @@ push("```");
 blank();
 push("Fields and formations also read where its camera is, one value for the whole viewport:");
 blank();
-table(["Form", "Gives"], byCat("viewportRead").filter((s) => !s.meta.map).map((s) => [s.dsl.map((d) => code(`^cam.${d}`)).join(", "), s.note]));
+table(["Form", "Gives"], byCat("viewportRead").filter((s) => !s.meta.map).map((s) => [code(`^cam.${s.dsl[0]}`), s.note]));
 blank();
 push("In a field it is the camera of the picture `^cam` has in the same step, so a field that moves the camera reads the place of the step before. In a formation it is the camera as the picture is drawn. A viewport cannot read another viewport.");
 blank();
@@ -315,6 +316,13 @@ push("```uto\n^main {\n  light = arr((1, 0.9, 0.7), (0.1, 0.2, 0.5));\n  light_d
 blank();
 push("Each row is an expression. `arr` can only be the whole value of these two properties, or of `i_position` in a formation, where `arr(a, b)` stretches an instance from one point to the other.");
 blank();
+
+// ===== Short names =====
+push("## Short names");
+blank();
+push("These properties also have a short name, which works the same:");
+blank();
+table(["Property", "Short"], [...shortNames].map(([full, short]) => [code(full), short.map(code).join(", ")]));
 
 // ===== Triggers =====
 push("## Triggers");

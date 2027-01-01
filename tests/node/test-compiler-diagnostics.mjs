@@ -157,15 +157,15 @@ function compiles(source) {
       assert.deepEqual(twice.map((e) => e.code), ["DUPLICATE_PROPERTY"], `${name} and ${short} together`);
       for (const written of [name, short]) {
         const [err] = compile(`${sigil}A { ${written} ${value}; }`).errors;
-        assert.equal(err.propName, written);
-        assert.match(err.message, new RegExp(`'${written}'`));
+        assert.equal(err.propName, name);
+        assert.match(err.message, new RegExp(`'${name}'`));
       }
     }
   }
   for (const written of ["pos", "position"]) {
     for (const bad of ["nope(1)", "nope", "&nope", "#nope"]) {
       const [err] = compile(`~A { ${written} = ${bad}; }`).errors;
-      assert.equal(err.propName, written, bad);
+      assert.equal(err.propName, "position", bad);
       assert.equal(err.propertyId, "formation:A_0:prop:position_0");
     }
   }
@@ -219,29 +219,38 @@ assert.ok(compiles(`~A { rot_unit = UNIT; }`), "UNIT rot_unit accepted without i
 assert.ok(compiles(`~A { rot_unit = TAU; }`), "TAU rot_unit accepted without identifier diagnostic");
 assert.ok(compiles(`~A { shape = CUBE; i_geo = (1,0,-0.4); i_res = (0,2,0); }`), "formation static instance props are not expression-checked");
 
-// Diagnostics use DSL property spellings while still resolving source-index ids.
+// Diagnostics name a property in full, whichever name the source has, and still
+// resolve source-index ids.
 {
   const err = compile(`~A { i_scl = nope(1); }`).errors[0];
   assert.equal(err.code, "UNKNOWN_FUNCTION");
-  assert.equal(err.propName, "i_scl");
-  assert.equal(err.sourcePath, "formation:A.i_scl");
+  assert.equal(err.propName, "i_scale");
+  assert.equal(err.sourcePath, "formation:A.i_scale");
   assert.equal(err.propertyId, "formation:A_0:prop:iScl_0");
-  assert.match(err.message, / i_scl$/);
+  assert.match(err.message, / i_scale$/);
+  for (const source of ["~A { pos (1); }", "~A { pos = 1 }", "^A { pos (1); }", "^A { pos = 1 }", "^A { pos = C; }",
+    "~A { pos = 1; pos = 2; }", "~A { i_tex = 1; }", "~A { i_geo = #B; }", "~A { rot_unit = NOPE; }", "#A { val_dom = NOPE; }"]) {
+    const [found, ...more] = compile(source).errors;
+    assert.ok(found && !more.length, source);
+    const full = { pos: "position", i_tex: "i_texture", i_geo: "i_geometry", rot_unit: "rotation_unit", val_dom: "value_domain" }[source.match(/\w+(?= [=(])/)[0]];
+    assert.equal(found.propName, full, source);
+    assert.match(found.message, new RegExp(`\\b${full}\\b`), source);
+  }
 }
 
 {
   const err = compile(`~A { rot_unit SIGNED; }`).errors[0];
-  assert.equal(err.propName, "rot_unit");
-  assert.equal(err.sourcePath, "formation:A.rot_unit");
-  assert.match(err.message, /'rot_unit'/);
+  assert.equal(err.propName, "rotation_unit");
+  assert.equal(err.sourcePath, "formation:A.rotation_unit");
+  assert.match(err.message, /'rotation_unit'/);
 }
 
 {
   const err = compile(`^cam { light_dir = (1,-1,0) }`).errors[0];
-  assert.equal(err.propName, "light_dir");
-  assert.equal(err.sourcePath, "viewport:cam.light_dir");
+  assert.equal(err.propName, "light_direction");
+  assert.equal(err.sourcePath, "viewport:cam.light_direction");
   assert.equal(err.propertyId, "viewport:cam_0:prop:lightDir_0");
-  assert.match(err.message, /'light_dir'/);
+  assert.match(err.message, /'light_direction'/);
 }
 
 // Problems inside a trigger's body are reported by compile(). The action is
@@ -385,9 +394,9 @@ for (const body of [
   assert.ok(diagnostics.every((e) => e.kind === "warning"));
   assert.equal(diagnostics[0].propName, "mode");
   assert.equal(diagnostics[2].propName, "shape");
-  assert.equal(diagnostics[3].propName, "rot_unit");
+  assert.equal(diagnostics[3].propName, "rotation_unit");
   assert.match(diagnostics[3].message, /default "TAU"/);
-  assert.equal(diagnostics[4].propName, "col");
+  assert.equal(diagnostics[4].propName, "color");
 }
 
 {

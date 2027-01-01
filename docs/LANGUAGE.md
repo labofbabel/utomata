@@ -63,7 +63,7 @@ field numeric type: F32 (default), I32 (deterministic fixed-point), F16 / U8 (na
 
 #### `value_domain`
 
-interpretation domain of stored values *(short: `val_dom`)*
+interpretation domain of stored values
 
 | Value | Description |
 | --- | --- |
@@ -73,7 +73,7 @@ interpretation domain of stored values *(short: `val_dom`)*
 
 #### `coord_domain`
 
-interpretation domain of coordinates *(short: `coord_dom`)*
+interpretation domain of coordinates
 
 | Value | Description |
 | --- | --- |
@@ -198,8 +198,8 @@ Fixed values, set once in the `~formation { … }` block. Not re-evaluated as th
 | Property | Default | Description |
 | --- | --- | --- |
 | `dim` | `(1, 1, 1)` | formation-domain dimensions |
-| `i_geometry` | `(1, 0, -0.4615385)` | custom instance geometry form [profile, bias, silhouette], plain numbers only; overrides shape *(short: `i_geo`)* |
-| `i_resolution` | `(0, 2, 0)` | custom instance geometry resolution [rings, segments, twist], plain numbers only; overrides shape *(short: `i_res`)* |
+| `i_geometry` | `(1, 0, -0.4615385)` | custom instance geometry form [profile, bias, silhouette], plain numbers only; overrides shape |
+| `i_resolution` | `(0, 2, 0)` | custom instance geometry resolution [rings, segments, twist], plain numbers only; overrides shape |
 
 ### Formation expressions
 
@@ -207,16 +207,16 @@ Evaluated for every element, on every step.
 
 | Property | Default | Description |
 | --- | --- | --- |
-| `color` | `(1.0, 1.0, 1.0)` | per-element colour expression *(short: `col`)* |
-| `displace` | `C` | surface displacement expression *(short: `disp`)* |
-| `position` | `(0.0, 0.0, 0.0)` | whole-formation position offset *(short: `pos`)* |
-| `rotation` | `(0.0, 0.0, 0.0)` | whole-formation rotation *(short: `rot`)* |
-| `scale` | `(1.0, 1.0, 1.0)` | whole-formation scale *(short: `scl`)* |
-| `i_position` | `C` | per-instance position expression; arr(a, b) stretches the instance from a to b *(short: `i_pos`)* |
-| `i_rotation` | `(0.0, 0.0, 0.0)` | per-instance rotation expression *(short: `i_rot`)* |
-| `i_scale` | `(1.0, 1.0, 1.0)` | per-instance scale expression *(short: `i_scl`)* |
-| `i_pivot` | `(0.0, 0.0, 0.0)` | per-instance pivot point (rotation/scale centre, in primitive-local space) *(short: `i_piv`)* |
-| `i_texture` |  | a field or input stream shown on each instance as a picture, laid flat over it from the front and multiplied by color; its name only, e.g. #A *(short: `i_tex`)* |
+| `color` | `(1.0, 1.0, 1.0)` | per-element colour expression |
+| `displace` | `C` | surface displacement expression |
+| `position` | `(0.0, 0.0, 0.0)` | whole-formation position offset |
+| `rotation` | `(0.0, 0.0, 0.0)` | whole-formation rotation |
+| `scale` | `(1.0, 1.0, 1.0)` | whole-formation scale |
+| `i_position` | `C` | per-instance position expression; arr(a, b) stretches the instance from a to b |
+| `i_rotation` | `(0.0, 0.0, 0.0)` | per-instance rotation expression |
+| `i_scale` | `(1.0, 1.0, 1.0)` | per-instance scale expression |
+| `i_pivot` | `(0.0, 0.0, 0.0)` | per-instance pivot point (rotation/scale centre, in primitive-local space) |
+| `i_texture` |  | a field or input stream shown on each instance as a picture, laid flat over it from the front and multiplied by color; its name only, e.g. #A |
 
 ### Formation modes
 
@@ -245,7 +245,7 @@ instance primitive shape (lazy default QUAD downstream)
 
 #### `rotation_unit`
 
-how rotation values are interpreted *(short: `rot_unit`)*
+how rotation values are interpreted
 
 | Value | Description |
 | --- | --- |
@@ -255,7 +255,7 @@ how rotation values are interpreted *(short: `rot_unit`)*
 
 #### `coord_domain`
 
-how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1) *(short: `coord_dom`)*
+how the C/UV projection coordinate maps (UNIT 0..1 vs SIGNED −1..1)
 
 | Value | Description |
 | --- | --- |
@@ -321,14 +321,14 @@ Moving the camera by hand takes over from `position`, `look` and `up` until the 
 
 | Property | Default | Description |
 | --- | --- | --- |
-| `position` | `(0, 0, 2.4142)` | camera position *(short: `pos`)* |
+| `position` | `(0, 0, 2.4142)` | camera position |
 | `look` | `(0, 0, 0)` | camera look-at point |
 | `up` | `(0, 1, 0)` | camera up vector |
-| `projection` | `(0.1, 100, 0.5)` | (near, far, fov); fov 0 = orthographic *(short: `proj`)* |
-| `background` | `(0.05, 0.05, 0.15)` | background colour *(short: `bg`)* |
+| `projection` | `(0.1, 100, 0.5)` | (near, far, fov); fov 0 = orthographic |
+| `background` | `(0.05, 0.05, 0.15)` | background colour |
 | `light` | `(0, 0, 0)` | key/diffuse light colour; several lights: arr(a, b, …) |
 | `fill` | `(1, 1, 1)` | ambient/fill light colour |
-| `light_direction` | `(1, -1, -0.5)` | directional light direction; one for each light: arr(a, b, …) *(short: `light_dir`)* |
+| `light_direction` | `(1, -1, -0.5)` | directional light direction; one for each light: arr(a, b, …) |
 
 ### Reading a viewport
 
@@ -350,10 +350,10 @@ Fields and formations also read where its camera is, one value for the whole vie
 
 | Form | Gives |
 | --- | --- |
-| `^cam.position`, `^cam.pos` | where the camera is, also after it was moved by hand |
+| `^cam.position` | where the camera is, also after it was moved by hand |
 | `^cam.look` | the point the camera looks at, also after it was moved by hand |
 | `^cam.up` | the camera's up direction, of length 1 |
-| `^cam.projection`, `^cam.proj` | the camera's (near, far, fov) |
+| `^cam.projection` | the camera's (near, far, fov) |
 
 In a field it is the camera of the picture `^cam` has in the same step, so a field that moves the camera reads the place of the step before. In a formation it is the camera as the picture is drawn. A viewport cannot read another viewport.
 
@@ -369,6 +369,31 @@ A viewport has up to four directional lights, which add up. List them with `arr`
 ```
 
 Each row is an expression. `arr` can only be the whole value of these two properties, or of `i_position` in a formation, where `arr(a, b)` stretches an instance from one point to the other.
+
+## Short names
+
+These properties also have a short name, which works the same:
+
+| Property | Short |
+| --- | --- |
+| `value_domain` | `val_dom` |
+| `coord_domain` | `coord_dom` |
+| `color` | `col` |
+| `displace` | `disp` |
+| `position` | `pos` |
+| `rotation` | `rot` |
+| `scale` | `scl` |
+| `i_position` | `i_pos` |
+| `i_rotation` | `i_rot` |
+| `i_scale` | `i_scl` |
+| `i_pivot` | `i_piv` |
+| `i_texture` | `i_tex` |
+| `i_geometry` | `i_geo` |
+| `i_resolution` | `i_res` |
+| `rotation_unit` | `rot_unit` |
+| `projection` | `proj` |
+| `background` | `bg` |
+| `light_direction` | `light_dir` |
 
 ## Triggers
 

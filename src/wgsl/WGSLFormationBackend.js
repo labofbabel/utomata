@@ -410,10 +410,10 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
          { stage: "vertex", whole: true, uvExpr: "uvIn" }
       );
 
-      // Default i_pos = C (from UtoDefaults): lays instances on a lattice
+      // Default i_position = C (from UtoDefaults): lays instances on a lattice
       // spanning the domain box. Placement is 1:1 in domain coords on all
-      // axes — SIGNED [-1,1], UNIT [0,1] — identical to the surface disp slot.
-      // i_pos = arr(a, b) places the instance between two points instead.
+      // axes — SIGNED [-1,1], UNIT [0,1] — identical to the surface displace slot.
+      // i_position = arr(a, b) places the instance between two points instead.
       const iPos = slots.iPos?.ast;
       const isEdge = iPos?.type === "call" && iPos.name === "arr";
       const [instPosExprWGSL, instEndExprWGSL = null] = (isEdge ? iPos.args : [iPos]).map((ast) =>
@@ -806,7 +806,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
    // The zero-vector here is only an unreachable safety for a missing AST.
    _emitVec3Expr(ast, ctx) {
       if (!ast) return "vec3<f32>(0.0, 0.0, 0.0)";
-      // A bare number fills all three components: `scl = 0.5` is `(0.5)`.
+      // A bare number fills all three components: `scale = 0.5` is `(0.5)`.
       return vec3f(this._emitTypedArg(ast, ctx));
    }
 
@@ -890,7 +890,7 @@ var ${dep}Tex : ${this._depTextureType(dep)};`)
    _emitCall(node, ctx) {
       const fn = node.name;
 
-      // idx / xdi: the formation's own grid (its dim, its coord_dom), the
+      // idx / xdi: the formation's own grid (its dim, its coord_domain), the
       // same rule as in a field. See WGSLFieldExpressionEmitter._emitGridCall.
       if (fn === "idx" || fn === "xdi") {
          const count = node.args?.length ?? 0;
@@ -1465,9 +1465,9 @@ ${layered ? `  // Stratum coordinate: sheet k of LAYERS, centred in its layer. T
   let model = mat4_from_trs(pos, rot, scl);
 
   let uv = uvIn;
-  // Absolute placement: disp IS the vertex position, 1:1 in domain coords on
+  // Absolute placement: displace IS the vertex position, 1:1 in domain coords on
   // all three axes (SIGNED spans [-1,1], UNIT [0,1] — same box as instances).
-  // Default disp = C is the flat plane spanning the domain.
+  // Default displace = C is the flat plane spanning the domain.
   var displaced = displace_at(uv${layered ? ", w" : ""});
 
   let worldPos4 = model * vec4<f32>(displaced, 1.0);
@@ -1505,7 +1505,7 @@ ${smooth ? `  var N = normalize(in.normal);` : `  let dpx = dpdx(in.worldPos);
   var N   = normalize(cross(dpx, dpy));`}
 
   // Normal sign is resolved identically here and in the instance shader so a
-  // given light_dir lights both consistently. When double-sided (default) the
+  // given light_direction lights both consistently. When double-sided (default) the
   // normal is oriented toward the viewer, which is winding-independent — unlike
   // front_facing, which the surface and instance geometry builders disagree on.
   if (camera.doubleSided > 0.5) {
@@ -1798,9 +1798,9 @@ ${decls}
   let instPiv : vec3<f32> = ${iPiv};
   let primLocal = primitive_local(localPos - instPiv, dimsXY);
 
-  // Absolute placement: i_pos IS the instance position, 1:1 in domain coords
+  // Absolute placement: i_position IS the instance position, 1:1 in domain coords
   // on all three axes (SIGNED spans [-1,1], UNIT [0,1] — same box as the
-  // surface disp slot). Default i_pos = C lays the lattice across the domain.
+  // surface displace slot). Default i_position = C lays the lattice across the domain.
   let instPos : vec3<f32> = ${iPos};
 
   let instRot   : vec3<f32> = ${iRot};
@@ -1862,7 +1862,7 @@ fn shade(in : VSOut, isFront : bool) -> Shaded {
   var N = normalize(in.worldNrm);
 
   // Normal sign is resolved identically here and in the surface shader so a
-  // given light_dir lights both consistently. When double-sided (default) the
+  // given light_direction lights both consistently. When double-sided (default) the
   // normal is oriented toward the viewer, which is winding-independent — unlike
   // front_facing, which the surface and instance geometry builders disagree on.
   if (camera.doubleSided > 0.5) {

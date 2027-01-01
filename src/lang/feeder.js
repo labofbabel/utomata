@@ -120,7 +120,7 @@ function operators() {
 
 function constants() {
    return Object.entries(UTO.constants).map(([name, c]) =>
-      rec(name, c.dsl ?? [name], "constant", c.note, c.tags, {})
+      rec(name, c.dsl ?? [name], "constant", c.note, c.tags, { legacy: (c.tags ?? []).includes("legacy") })
    );
 }
 

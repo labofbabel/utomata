@@ -543,7 +543,7 @@ patchProgram(source, {
 - Keys are names with their sigil; values are expressions as text. Comments and
   layout are not part of the JSON.
 - Property names are spelled as in the source. `patchProgram` finds a property
-  by either spelling (`position` or `pos`) and leaves the source's as it is.
+  by its full or its short name and leaves the source's as it is.
 - `patchProgram` returns the source with only those parts changed. The rest
   stays as written, comments included; a comment on the last line of something
   removed goes with it. New definitions go after the last of their kind.

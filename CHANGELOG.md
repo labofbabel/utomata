@@ -5,6 +5,14 @@ anything that can change how an existing sketch looks. Newest first.
 
 ## Unreleased
 
+**Changed**
+
+- Messages name a property in full, whichever name the sketch has: `position` for
+  `pos`. This goes for `property` in `program.messages` too. The short names work as
+  before.
+- In `feeder.json`, a constant has `meta.legacy`, as an operator does. It is true for
+  `TWO_PI`; use `TAU`.
+
 **Fixed**
 
 - A block with a new mistake no longer repeats an older one that is not in its text

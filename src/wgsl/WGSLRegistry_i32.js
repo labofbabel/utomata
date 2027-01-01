@@ -215,7 +215,7 @@ export const WGSL_FUNCTIONS_INT = {
     return `_q_fof3(${vec3i(a[0])}, ${vec3i(a[1])})`;
   },
   // idx / xdi convert between a coordinate and whole cell steps of the grid
-  // the expression runs in (its dim and coord_dom), so they are lowered by
+  // the expression runs in (its dim and coord_domain), so they are lowered by
   // the field and formation emitters, which know that grid. Reaching the
   // table means a host without one.
   idx: () => { throw new Error("idx() needs a field or formation grid; it is lowered by the expression emitter."); },

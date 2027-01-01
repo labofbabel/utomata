@@ -468,7 +468,7 @@ ${inner}
    // ---- absolute: a region in the running field's coordinates ----------------
    //
    // Corners (BOX) or centre ± radius (RAD) are written in the running
-   // field's coord_dom. SOURCE walks the source's texels inside that region
+   // field's coord_domain. SOURCE walks the source's texels inside that region
    // ("integrate over the source": each reached once); DEST walks the
    // running field's texels and resamples the source at each.
 
